@@ -23,7 +23,7 @@ Every captured shot produces one directory (`<session>/swing_<NNNN>/`) holding t
 | `summary` block | `swing_doc_reader.cpp` `summaryFromRoot()` → `summaryJson()`, called by `saveDocument()` |
 | `review` | `swing_doc_writer.cpp` `editReview()` (`RecordingRepository::editReview`: a merge of rating / note / club / `excluded` / `clubOverride`); seeded by `writeDocument()` |
 | `launchMonitor` (and a follow-club rewrite of `capture.club`) | `swing_doc_writer.cpp` `updateLaunchMonitor()` (`RecordingRepository::completeCapture`, IM-4), `lmRawBlock()`; field table `src/LaunchMonitor/launch_monitor_reading.cpp` |
-| Device-only document | `swing_doc_writer.cpp` `writeDeviceOnlySwing()` (`RecordingRepository::create`); its rows derived again by `refreshLaunchMonitorRows()` (`writeAnalysis` with no analysis) |
+| Device-only document | `swing_doc_writer.cpp` `writeDeviceOnlySwing()` (`RecordingRepository::create`), called by its `Shot` (`Shot::completeCapture` with the device-only facts, for a shot with no document: #396 step 92); its rows derived again by `refreshLaunchMonitorRows()` (`writeAnalysis` with no analysis) |
 | Phone clip `streams[]` element (`origin`) | `swing_doc_writer.cpp` `updateStreamOrigin()` (`RecordingRepository::completeCapture` with a `StreamArrival`); caller `src/Gui/shot/ppcp_clip_filer.cpp` |
 | `archive` block (stubbed swings) | `src/Export/session_archiver.cpp` `stubOf()` |
 | JSON-era → `.ppsw` conversion | `SwingStore::convertDir` via `SwingDocWriter::convertToPpsw` (`RecordingRepository::convert`); in-app `src/Gui/settings/library_converter.cpp`, CLI `tools/storage/pps_convert_library.cpp`, the archiver |
@@ -199,7 +199,7 @@ The document kinds, by writer:
 | `swing.id` / `index` | str / int | Folder name and index within the session. |
 | `session.dir` | str | Session folder name. ⚠ A device-only swing written **before step 1.2** has `session.id` instead. |
 | `athlete.name` / `uuid` | str | Athlete record. |
-| `athlete.handedness` | `"Right"` \| `"Left"` | Drives lead-arm sign throughout analysis. Not written on a device-only swing. |
+| `athlete.handedness` | `"Right"` \| `"Left"` | Drives lead-arm sign throughout analysis. Written on a device-only swing too since #396 step 92 (the golfer's, for reading the launch monitor's figures); one written before has none and reads `""`. |
 | `athlete.heightM` | float m, optional | **Added 2026-09-26.** Athlete height. Written when known by the one header writer, so since step 1.2 on every capture (before, only the analysis-only header wrote it and a normal capture lacked it). The analysis reads the height from `analysisContext`; this copy is for older readers and for the legacy context of a document without the block. |
 
 `athlete.sex` / `athlete.dob` are read (the club set for the launch-monitor arc radius; the legacy context's club set) but no writer puts them in a document; every reader takes their absence (the men's set). The club set a swing was analysed with is recorded in `analysisContext.athlete.clubSet` instead — no sex, no date of birth (IM-7).
@@ -518,7 +518,7 @@ Reserved and not written today: the exporter serialises `poseStreams` (`pose_mov
 | Field | Type | Notes |
 |---|---|---|
 | `thumbnail.file` / `t_us` | str / int µs | Impact-nearest JPEG (≤ 480 px) + its window-relative frame time. Absent when none was written. |
-| `review.club` | str | The club the shot is graded as — step 1 of the club resolver (`review.club`, else `capture.club.name`, else the `DRIVER` stub; `club_vocabulary.h`). Distinct from `capture.club`. **Seeded at capture since 2026-08-09**: `writeSwingJson` fills it when the block has no club, with the session's active club, else the athlete's preferred club, else the stub — so on a live capture it is not necessarily a human pick. Overwritten by `updateReview` (the swing-edit popover) and by a follow-Premier club rewrite when it was not hand-set. Device-only swings seed it with the session's club. |
+| `review.club` | str | The club the shot is graded as — step 1 of the club resolver (`review.club`, else `capture.club.name`, else the `DRIVER` stub; `club_vocabulary.h`). Distinct from `capture.club`. **Seeded at capture since 2026-08-09**: `writeSwingJson` fills it when the block has no club, with the session's active club, else the athlete's preferred club, else the stub — so on a live capture it is not necessarily a human pick. Overwritten by `updateReview` (the swing-edit popover) and by a follow-Premier club rewrite when it was not hand-set. Device-only swings seed it with the club the shot carried at its trigger (since #396 step 92; with follow-club, the club the device named for the reading), never the app's club when the reading lands. |
 | `review.rating` | int 0–5 | 0 = unrated. Seeded `0`. |
 | `review.note` | str | Free text. Seeded `""`. |
 | `review.excluded` | bool, optional | **Added 2026-10-13.** The launch monitor board's *Leave out*: left out of the board's means, spreads, grades and ellipses. Written only when `true`; clearing removes the key (`updateShotAnnotations`). |
@@ -590,13 +590,13 @@ When a reading has no capture to go into, it makes the whole document (`writeDev
 | Block | In a device-only swing |
 |---|---|
 | `schema` | `pinpoint.swing/2`. |
-| `shotKind` | `"deviceOnly"` on a **standalone** shot (since step 1.8). **Absent** on the rescue of a failed camera shot (`onShotFailed`, or a claimed reading for a shot with no document): a phone clip may still join that folder. An older device-only swing has none either. Without it the shot is told apart by its content (no streams, a `launchMonitor` block), as before. |
+| `shotKind` | `"deviceOnly"` on a **standalone** shot (since step 1.8). **Absent** on the rescue of a failed camera shot (a reading for a shot capture wrote no document for): a phone clip may still join that folder. An older device-only swing has none either. Without it the shot is told apart by its content (no streams, a `launchMonitor` block), as before. |
 | `clock` | `{ t0_us: 0, unit, wallclock }` — `wallclock` = the reading's `readAtMs`. |
 | `window` | `{ start_us: 0, end_us: 0 }` — zero-length. There was nothing to capture, and a fabricated span would put a scrubber on a shot with no frames. ⚠ Written before step 1.2 as `{ startUs, endUs }`. |
 | `swing` | `{ index, id }`. |
 | `session` | `{ dir: <session folder> }`. ⚠ Written before step 1.2 as `{ id }`. |
-| `athlete` | `{ uuid, name }` — no handedness. |
-| `capture` | `{ sessionType, shotSource: "launchMonitor", impactUs: -1 }` — nothing else (no host, no club). The device says a ball was struck, never when. |
+| `athlete` | `{ uuid, name, handedness }` — the shot's own golfer (its session's athlete, bound at the trigger; none for the Unassigned owner) and that golfer's handedness, as a camera shot records them, since #396 step 92. ⚠ Written before as `{ uuid, name }`: no handedness, read as `""` (not backfilled). |
+| `capture` | `{ sessionType, shotSource: "launchMonitor", impactUs: -1 }` — nothing else (no host, no club). The device says a ball was struck, never when. `sessionType` is the one the shot was hit in (bound at its trigger, since #396 step 92; `-1` when the shot carried none). |
 | `analysisContext` | **absent**: the device-only meta carries no athlete facts or bag, so the shot reads as the legacy context. |
 | `streams` | **`[]`** — the fact, not a failure. `hasVideo` derives from it. |
 | `thumbnail` | **absent** — an empty block would point at a file never written. |

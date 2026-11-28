@@ -269,13 +269,51 @@ void Shot::correctLabel(const QVector<LabelCorrection> &corrections, const Label
 }
 
 WriteResult Shot::completeCapture(const lm::LaunchMonitorReading &reading, const QJsonObject &followedClub,
-                                  bool *clubReplaced)
+                                  bool *clubReplaced, const DeviceOnlyMeta *ifNoDocument)
 {
     if (clubReplaced)
         *clubReplaced = false;
-    return finish(m_doors.recordings ? m_doors.recordings->completeCapture(m_ref, reading, followedClub, clubReplaced)
-                                     : noDoor(),
-                  Event::CaptureCompleted, "completeCapture");
+    if (!m_doors.recordings)
+        return finish(noDoor(), Event::CaptureCompleted, "completeCapture");
+    const WriteResult w = m_doors.recordings->completeCapture(m_ref, reading, followedClub, clubReplaced);
+    if (w.status != WriteResult::Status::NoDocument || !ifNoDocument)
+        return finish(w, Event::CaptureCompleted, "completeCapture");
+
+    // The shot's first document, from its reading alone (#396 step 92; R-REC-8).
+    DeviceOnlyMeta meta = *ifNoDocument;
+    meta.standalone = m_kind && *m_kind == recording::ShotKind::DeviceOnly;   // added for the reading alone
+    // THE GOLFER IS THE SHOT'S: its Session's athlete, bound when it was hit (the session capture allocated it in at its
+    // trigger), never whoever is current when the reading lands. Its name, its id and its handedness (J-101), from its
+    // record, as a camera shot records them; none for the Unassigned owner, which records no golfer (J-67).
+    meta.athleteName.clear();
+    meta.athleteUuid.clear();
+    meta.handedness.reset();
+    // ITS CLUB AND SESSION TYPE ARE ITS OWN TOO: as they were at its trigger (ShotTriggerFacts), never the app's state
+    // when the reading lands (a club changed, or the session ended, since). With follow-club the club the device named
+    // for this very reading is the shot's (R-REC-2(a)). A shot that carried none (listed from disk) records none.
+    meta.club        = m_trigger ? m_trigger->club : QString();
+    meta.sessionType = m_trigger ? m_trigger->sessionType : -1;
+    if (const QString named = followedClub.value(QStringLiteral("name")).toString().trimmed(); !named.isEmpty())
+        meta.club = named;
+    const auto *session = qobject_cast<const Session *>(parent());
+    if (const Athlete *golfer = session ? session->athlete() : nullptr; golfer && !golfer->isUnassigned()) {
+        meta.athleteName = golfer->record().name;
+        meta.athleteUuid = golfer->id().toString();
+        meta.handedness  = golfer->record().handedness;
+    }
+    const WriteResult created = m_doors.recordings->create(m_ref, reading, meta);
+    if (!created.ok()) {
+        ppWarn() << "[Shot] completeCapture: the device-only document not saved for" << m_ref.toString() << "-"
+                 << created.error;
+        return created;
+    }
+    m_summaryRead      = false;
+    m_measurementsRead = false;
+    ppInfo() << "[Shot] completeCapture: the device-only document written for" << m_ref.toString();
+    // EVT-01 is its Session's, once (D19): the shot's first document has landed.
+    if (auto *session = qobject_cast<Session *>(parent()))
+        session->shotDocumentWritten(m_ref);
+    return created;
 }
 
 WriteResult Shot::completeCapture(const StreamArrival &arrival)

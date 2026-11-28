@@ -157,7 +157,7 @@ Item {
 
     Connections {
         target: launchMonitor
-        function onReadingApplied(swingDir) {
+        function onReadingApplied() {
             root.lmReceived = true
             if (launchMonitor.configured && appSettings.launchMonitorChimeEnabled)
                 lmTing.play()

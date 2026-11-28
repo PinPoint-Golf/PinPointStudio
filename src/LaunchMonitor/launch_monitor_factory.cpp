@@ -21,6 +21,16 @@
 #include "gcquad_monitor.h"
 #include "gspro_monitor.h"
 #include "premier_monitor.h"
+// The stand-in connector exists only in the capture test rig's build: its generated header says so, and nothing else has it.
+#if __has_include("pp_capture_rig.h")
+#  include "pp_capture_rig.h"
+#endif
+#ifndef PP_STANDIN_LAUNCH_MONITOR
+#  define PP_STANDIN_LAUNCH_MONITOR 0
+#endif
+#if PP_STANDIN_LAUNCH_MONITOR
+#  include "launch_monitor_standin.h"
+#endif
 
 #include <QCoreApplication>
 
@@ -38,7 +48,11 @@ LaunchMonitorBase *makeLaunchMonitor(Kind kind, QObject *parent)
     case Kind::None:
         break;
     }
+#if PP_STANDIN_LAUNCH_MONITOR
+    return new StandInLaunchMonitor(parent);   // the capture test rig's: it hands on what the rig gives it
+#else
     return new InertLaunchMonitor(parent);
+#endif
 }
 
 QList<Kind> availableKinds()

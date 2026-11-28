@@ -48,6 +48,29 @@ Session *App::sessionAt(const QString &folder) const
     return nullptr;
 }
 
+Session *App::sessionOf(const SessionId &id) const
+{
+    if (id.isNull())
+        return nullptr;
+    Athlete *athlete = m_currentAthlete ? m_currentAthlete() : nullptr;
+    if (athlete)
+        if (Session *s = athlete->session(id))
+            return s;
+    // A session belongs to its athlete whoever is current (J-67), as sessionAt.
+    if (m_athletes)
+        for (Athlete *a : m_athletes())
+            if (a && a != athlete)
+                if (Session *s = a->session(id))
+                    return s;
+    return nullptr;
+}
+
+Shot *App::shotOf(const ShotRef &ref) const
+{
+    Session *s = ref.isNull() ? nullptr : sessionOf(ref.session());
+    return s ? s->shot(ref) : nullptr;
+}
+
 // ── ShotCommandDoor (refactor step 3.4b-i) ──────────────────────────────────────────────────────────────────
 //
 // The folder translated once, here, through the athlete that holds it (sessionAt; DEC-90); the command run on the
@@ -98,10 +121,18 @@ ForwardResult App::excludeReading(const QString &sessionFolder, const ShotRef &s
 
 ForwardResult App::completeCapture(const QString &sessionFolder, const ShotRef &shot,
                                    const lm::LaunchMonitorReading &reading, const QJsonObject &followedClub,
-                                   bool *clubReplaced)
+                                   bool *clubReplaced, const DeviceOnlyMeta *ifNoDocument)
 {
     return forward(shotAt(sessionFolder, shot),
-                   [&](Shot &s) { return s.completeCapture(reading, followedClub, clubReplaced); });
+                   [&](Shot &s) { return s.completeCapture(reading, followedClub, clubReplaced, ifNoDocument); });
+}
+
+ForwardResult App::completeCapture(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
+                                   const QJsonObject &followedClub, bool *clubReplaced,
+                                   const DeviceOnlyMeta *ifNoDocument)
+{
+    return forward(shotOf(shot),
+                   [&](Shot &s) { return s.completeCapture(reading, followedClub, clubReplaced, ifNoDocument); });
 }
 
 ForwardResult App::completeCapture(const QString &sessionFolder, const ShotRef &shot, const StreamArrival &arrival)

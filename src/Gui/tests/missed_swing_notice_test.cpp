@@ -70,6 +70,8 @@ static LaunchMonitorReading fsx(const char *id)   // FSX2020's LastShot.CSV: no 
 }
 
 static const QString kId = QString::fromLatin1(MissedSwingNotice::kId);
+// The session the paired shots are in: the pairing names a shot by its ShotRef, never its folder (#396 step 92).
+static const pinpoint::SessionId kSession = pinpoint::SessionId::create();
 
 // One rig: the pairing, the notice and the centre, wired as main.cpp and the controller wire them.
 struct Rig {
@@ -117,7 +119,7 @@ int main(int argc, char **argv)
         checkInt("an event (it hides itself)", R.nc.data(R.nc.index(0, 0), NotificationCenter::KindRole).toInt(),
                  NotificationCenter::Event);
         g_now = at(57.5);
-        R.pairing.noteSwingDir(QStringLiteral("/lib/s/swing_0001"));
+        R.pairing.noteShot(pinpoint::ShotRef(kSession, 1));
         R.notice.setPipelineBusy(false);                 // finishShot: the buffer resumes
         g_now = at(58.0);
         checkBool("swing 3's reading, struck after the pipeline went idle, is discarded but not told",
@@ -131,9 +133,9 @@ int main(int argc, char **argv)
         R.notice.setPipelineBusy(true);
         R.pairing.noteShotDetected();
         checkBool("parked while the shot analyses", R.offer(fsx("101")), false);
-        R.pairing.noteSwingDir(QStringLiteral("/lib/s/swing_0001"));
+        R.pairing.noteShot(pinpoint::ShotRef(kSession, 1));
         R.pairing.noteShotDetected();
-        R.pairing.noteSwingDir(QStringLiteral("/lib/s/swing_0002"));
+        R.pairing.noteShot(pinpoint::ShotRef(kSession, 2));
         checkBool("claimed into a saved swing", R.offer(fsx("102")), false);
         checkInt("nothing on screen", R.told(), 0);
         checkBool("the same paired shot restated later, still busy, is not a missed swing",

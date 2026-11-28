@@ -27,9 +27,7 @@
 #include "../../LaunchMonitor/inferred/standalone_gate.h"
 #include "shot_list_model.h"
 #include "../../Core/post_shot_trace.h"   // [PostShot] (refactor 3.7-S)
-#include "../../Stores/swing_paths.h"
-#include "../../DomainModel/recording_repository.h"
-#include "../../App/shot_command_door.h"   // the Shot's late part (step 3.4b-i)
+#include "../../App/shot_command_door.h"   // the Shot's command for its reading (step 3.4b-i; #396 step 92)
 
 #include "gspro_monitor.h"
 #include "../../Vocabulary/LaunchMonitor/lm_device.h"
@@ -37,8 +35,6 @@
 #include "premier_monitor.h"
 
 #include <QDateTime>
-#include <QDir>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <QUrl>
 
@@ -139,8 +135,8 @@ void LaunchMonitorController::reconfigure()
             connect(pm, &ForesightPremierMonitor::readingUpdated,
                     this, &LaunchMonitorController::onReadingUpdated);
         // A new connector's shot ids mean nothing to the old one's folders.
-        m_shotDirs.clear();
-        m_shotDirOrder.clear();
+        m_shots.clear();
+        m_shotOrder.clear();
         m_heldUpdates.clear();
         if (auto *gs = qobject_cast<GsProMonitor *>(m_monitor)) {
             connect(gs, &GsProMonitor::clientsChanged,
@@ -357,21 +353,30 @@ QString LaunchMonitorController::deviceName() const
 void LaunchMonitorController::onShotDetected(qint64 impactUtcMs)
 {
     m_destinationHasDoc = true;   // assume the pipeline will produce one, until it says otherwise
-    m_destinationShotId = -1;
     m_pairing.noteShotDetected(impactUtcMs > 0 ? std::optional<qint64>(impactUtcMs) : std::nullopt);
 }
 
-void LaunchMonitorController::onShotProcessed(int shotId, const QString &swingDir)
+void LaunchMonitorController::onShotProcessed(const pinpoint::ShotRef &shot)
 {
-    Q_UNUSED(shotId)
-    if (swingDir.isEmpty())
+    if (shot.isNull())
         return;
     m_destinationHasDoc = true;
-    if (const auto parked = m_pairing.noteSwingDir(swingDir))
-        applyToSwing(swingDir, *parked);
+    if (const auto parked = m_pairing.noteShot(shot))
+        applyToSwing(shot, *parked);
 }
 
-void LaunchMonitorController::onShotFailed(const QString &swingDir, int shotId)
+void LaunchMonitorController::onShotDropped()
+{
+    // "If the shot has been dropped then there is no reason to save" (the owner, 28 Nov 2026; #396 step 92; GU-3: a
+    // shot the golfer drops needs no record beyond the prompt they answered). Its reading is never written.
+    if (m_pairing.hasParked())
+        ppInfo() << "LaunchMonitor: the shot was dropped; the reading held for it is discarded";
+    else if (m_pairing.armed())
+        ppInfo() << "LaunchMonitor: the shot was dropped; its reading, if it comes, is discarded";
+    m_pairing.noteShotDropped();
+}
+
+void LaunchMonitorController::onShotFailed(const pinpoint::ShotRef &shot)
 {
     // NOT the end of the shot. The processor allocates the swing folder BEFORE it runs
     // analysis or export, so a shot with no cameras and no IMUs — the whole point of
@@ -382,7 +387,7 @@ void LaunchMonitorController::onShotFailed(const QString &swingDir, int shotId)
     // No setting gates this. The app DETECTED a shot and the monitor MEASURED it; there
     // is nothing to be cautious about, which is what separates it from a standalone shot
     // arriving with nothing else going on at all.
-    if (swingDir.isEmpty()) {
+    if (shot.isNull()) {
         if (m_pairing.hasParked())
             ppWarn() << "LaunchMonitor: shot failed with no folder allocated; reading discarded";
         m_pairing.noteShotFailed();
@@ -390,9 +395,8 @@ void LaunchMonitorController::onShotFailed(const QString &swingDir, int shotId)
     }
 
     m_destinationHasDoc = false;
-    m_destinationShotId = shotId;
-    if (const auto parked = m_pairing.noteSwingDir(swingDir))
-        writeDeviceOnly(swingDir, *parked, QString(), 0, QString(), m_destinationShotId);
+    if (const auto parked = m_pairing.noteShot(shot))
+        writeDeviceOnly(shot, *parked);
 }
 
 void LaunchMonitorController::onReadingAvailable(const LaunchMonitorReading &reading)
@@ -431,87 +435,53 @@ void LaunchMonitorController::onReadingAvailable(const LaunchMonitorReading &rea
         // yet. onShotProcessed() will flush it.
         m_missedSwing.hear(offer, reading);   // this shot has its swing
         return;
+    case ShotPairing::Disposition::Absorbed:
+        // The reading of a shot the golfer dropped (onShotDropped): never written, and nothing else — not a standalone
+        // shot, not a missed swing (hear() remembers it as a shot that had its swing).
+        m_missedSwing.hear(offer, reading);
+        ppInfo() << "LaunchMonitor: reading" << reading.deviceShotId
+                 << "is the dropped shot's; discarded, as the golfer chose";
+        return;
     case ShotPairing::Disposition::Claimed:
         m_missedSwing.hear(offer, reading);
         // The destination is known. Whether it already holds a document decides which
         // way the reading goes in — the shot may have failed before this arrived.
         if (m_destinationHasDoc)
-            applyToSwing(offer.swingDir, reading);
+            applyToSwing(offer.shot, reading);
         else
-            writeDeviceOnly(offer.swingDir, reading, QString(), 0, QString(), m_destinationShotId);
+            writeDeviceOnly(offer.shot, reading);
         return;
     }
 }
 
-bool LaunchMonitorController::writeDeviceOnly(const QString &swingDir,
-                                              const LaunchMonitorReading &r,
-                                              const QString &swingId, int swingIndex,
-                                              const QString &sessionId, int existingShotId,
-                                              bool standalone)
+bool LaunchMonitorController::writeDeviceOnly(const pinpoint::ShotRef &shot, const LaunchMonitorReading &r)
 {
+    // Only the reading's wall clock. Everything else is the Shot's own, as bound when it was hit (#396 step 92): its
+    // golfer (its Session's athlete), its club and its session type (ShotTriggerFacts), its identity and its kind —
+    // never the app's state now, which a switch of golfer, a change of club or an End before a late reading would make
+    // another. With follow-club the club the device named for this reading goes with it, as for a late part.
     pinpoint::DeviceOnlyMeta meta;
-    // Only a standalone shot records its kind (DeviceOnlyMeta::standalone): its folder is its own.
-    meta.standalone = standalone;
-    // The rescue path is handed a folder somebody else allocated, so it reads the
-    // identity back off the path rather than being told: <session>/<swing_NNNN>.
-    // Path text only (refactor 6.1b, P11): the folder's own name and its parent's, never a look at the disk. The folder
-    // was allocated by capture (or handed over by the rescue path) inside its session's, so its parent is the session's.
-    const QString swingName = QFileInfo(QDir::cleanPath(swingDir)).fileName();
-    meta.swingId    = swingId.isEmpty() ? swingName : swingId;
-    meta.sessionId  = sessionId.isEmpty() ? swingName : sessionId;
-    if (sessionId.isEmpty()) {
-        const QString parentName = QFileInfo(pinpoint::sessionFolderOf(swingDir)).fileName();
-        if (!parentName.isEmpty()) meta.sessionId = parentName;
-    }
-    meta.swingIndex = swingIndex;
-    if (swingIndex == 0) {
-        // The rescue path's folder is capture's allocation: its swing number is the folder's, read by
-        // SwingPaths, the one reader of a swing folder's name (step 2.7b, lint A3). 0 when the folder is
-        // not a "swing_NNNN" one, which is only an ordering hint. The session's folder name above stays
-        // provenance (DeviceOnlyMeta::sessionId), never read back as a key.
-        meta.swingIndex = pinpoint::SwingPaths::swingNumberOf(swingName);
-    }
-    if (m_athletes) {
-        meta.athleteName = m_athletes->currentName();
-        meta.athleteUuid = m_athletes->currentUuid();
-    }
-    if (m_session) {
-        meta.club        = m_session->activeClub();
-        meta.sessionType = m_session->activeSessionType();
-    }
     meta.wallclockMs = r.readAtMs > 0 ? r.readAtMs : QDateTime::currentMSecsSinceEpoch();
 
-    if (!m_repo) {
-        ppWarn() << "LaunchMonitor: cannot write a device-only shot to" << swingDir
-                 << ": no recording repository";
-        return false;
-    }
-    // The edge (DEC-90): the folder this shot was handed (its own allocation's, or a failed camera
-    // shot's on the rescue path) to its key, once.
-    const pinpoint::ShotRef     shot = m_repo->shotOfFolder(swingDir);
-    const pinpoint::WriteResult w    = m_repo->create(shot, r, meta);
+    // Through the Shot (#396 step 92): it writes its first document from the reading, and its Session announces it
+    // (EVT-01), which the carousel follows (a rescued shot's card becomes its Shot's row) and the capture service hears
+    // (the shot in flight is saved after all).
+    const QString named = followedClub(r);
+    const pinpoint::WriteResult w = completeCapture(shot, r, named.isEmpty() ? QJsonObject() : captureClubFor(named),
+                                                    nullptr, &meta);
     if (!w.ok()) {
-        ppWarn() << "LaunchMonitor: cannot write a device-only shot to" << swingDir << ":" << w.error;
+        ppWarn() << "LaunchMonitor: cannot write a device-only shot for" << shot.toString() << ":" << w.error;
         return false;
     }
-    // EVT-01's moment (D19): this is the shot's first document — a standalone shot's, or a camera shot's that
-    // wrote none (the rescue path). It fires from its readings (BRIEF-NOTES U12).
-    if (m_documentWritten)
-        m_documentWritten(shot);
 
-    // The carousel follows that EVT-01 itself (refactor step 5.2; R-QML-5): a standalone shot's row is made, and a camera
-    // shot that saved nothing — whose card the processor already made (existingShotId) — becomes its Shot's row in
-    // place: one row for one swing, never two.
-    Q_UNUSED(existingShotId);
-
-    ppInfo() << "LaunchMonitor: device-only shot" << r.deviceShotId << "written to" << swingDir;
-    rememberShotDir(r.deviceShotId, swingDir);
+    ppInfo() << "LaunchMonitor: device-only shot" << r.deviceShotId << "written for" << shot.toString();
+    rememberShot(r.deviceShotId, shot);
 
     m_lastReading = summaryOf(r) + QStringLiteral(" · ") + tr("monitor only");
     emit lastReadingChanged();
 
-    emit deviceOnlyShotSaved(swingDir);
-    emit readingApplied(swingDir);
+    emit deviceOnlyShotSaved();
+    emit readingApplied();
     return true;
 }
 
@@ -551,11 +521,10 @@ bool LaunchMonitorController::createStandaloneShot(const LaunchMonitorReading &r
         return false;
     }
 
-    return writeDeviceOnly(made.folder, reading, made.swingName, made.shot.swingNumber(),
-                           made.sessionFolderName, /*existingShotId*/ -1, /*standalone*/ true);
+    return writeDeviceOnly(made.shot, reading);   // added device-only: its Shot records it standalone
 }
 
-bool LaunchMonitorController::applyToSwing(const QString &swingDir, const LaunchMonitorReading &r)
+bool LaunchMonitorController::applyToSwing(const pinpoint::ShotRef &shot, const LaunchMonitorReading &r)
 {
     pinpoint::PostShotTrace::Scope trace("lm.ball");   // [PostShot] (3.7-S): the reading into its swing, on this thread
     // Following Premier's club: followDeviceClub() set it as the reading arrived, which is
@@ -567,54 +536,53 @@ bool LaunchMonitorController::applyToSwing(const QString &swingDir, const Launch
     const QString club = followedClub(r);
     const QJsonObject captureClub = club.isEmpty() ? QJsonObject() : captureClubFor(club);
     bool clubReplaced = false;
-    const pinpoint::WriteResult w = completeCapture(swingDir, r, captureClub, &clubReplaced);
+    const pinpoint::WriteResult w = completeCapture(shot, r, captureClub, &clubReplaced);
     if (!w.ok()) {
-        const QString why = m_repo ? w.error : QStringLiteral("no recording repository");
-        ppWarn() << "LaunchMonitor: cannot write reading to" << swingDir << ":" << why;
+        const QString why = w.error;
+        ppWarn() << "LaunchMonitor: cannot write reading to" << shot.toString() << ":" << why;
         emit saveFailed(tr("The launch monitor's reading"), why);
         return false;
     }
     if (clubReplaced) {
-        ppInfo() << "LaunchMonitor: swing" << swingDir << "was analysed before Premier named its club;"
+        ppInfo() << "LaunchMonitor: swing" << shot.toString() << "was analysed before Premier named its club;"
                  << "the device's club" << club << "is stored beside the captured one and the swing re-analysed";
         if (m_reanalyse)
-            m_reanalyse(swingDir);
+            m_reanalyse(shot);
     }
 
     // The carousel's row re-reads its Shot on the write's EVT-22 (refactor step 5.2), keeping the selection and its
     // place. The phase-grid sidecar is guarded on swing.json's size and mtime, which the rewrite just moved, so the
     // measures table regenerates on its next read rather than serving a grid with no launch monitor rows in it.
-    rememberShotDir(r.deviceShotId, swingDir);
+    rememberShot(r.deviceShotId, shot);
 
     m_lastReading = summaryOf(r);
     emit lastReadingChanged();
 
     pinpoint::PostShotTrace::Scope traceApplied("lm.applied");
-    emit readingApplied(swingDir);
+    emit readingApplied();
     return true;
 }
 
-pinpoint::WriteResult LaunchMonitorController::completeCapture(const QString &swingDir, const LaunchMonitorReading &r,
-                                                               const QJsonObject &captureClub, bool *clubReplaced)
+pinpoint::WriteResult LaunchMonitorController::completeCapture(const pinpoint::ShotRef &shot,
+                                                               const LaunchMonitorReading &r,
+                                                               const QJsonObject &captureClub, bool *clubReplaced,
+                                                               const pinpoint::DeviceOnlyMeta *ifNoDocument)
 {
     if (clubReplaced)
         *clubReplaced = false;
-    if (!m_repo)
-        return pinpoint::WriteResult{};
     pinpoint::PostShotTrace::Scope trace("lm.write");   // [PostShot]: the Shot's command, its lock and its document
-    const pinpoint::ShotRef shot = m_repo->shotOfFolder(swingDir);
-    // The Shot's own command (EVT-22), through its Session, ONLY (refactor 6.1a, 5.1's N-2): the reading lands in the
-    // Shot's measurements, which it reads again on its own event. Since 5.1 every library athlete's folder reaches its
-    // Session (App::sessionAt), so a shot no Session holds (a folder no athlete lists, a shot trashed meanwhile) or no
-    // door is refused with its reason (the caller's saveFailed and the log), and nothing is written behind the Shot.
-    if (m_commands) {
-        const pinpoint::ForwardResult f =
-            m_commands->completeCapture(pinpoint::sessionFolderOf(swingDir), shot, r, captureClub, clubReplaced);
+    // The Shot's own command, through its Session, ONLY (refactor 6.1a, 5.1's N-2; #396 step 92): a late part (EVT-22),
+    // or with `ifNoDocument` its first document (EVT-01). The Shot is the one the capture service allocated (its ref
+    // handed over with its folder: no edge translation here). Since 5.1 every library athlete's folder reaches its
+    // Session (App::sessionAt), so a shot no Session holds (a folder no athlete lists, a shot trashed or withdrawn
+    // meanwhile) or no door is refused with its reason, and nothing is written behind the Shot.
+    if (m_commands && !shot.isNull()) {
+        const pinpoint::ForwardResult f = m_commands->completeCapture(shot, r, captureClub, clubReplaced, ifNoDocument);
         if (f.reached)
             return f.result;
     }
     return pinpoint::WriteResult{ pinpoint::WriteResult::Status::Failed,
-                                  m_commands ? QStringLiteral("No session holds that swing (%1).").arg(swingDir)
+                                  m_commands ? QStringLiteral("No session holds that swing (%1).").arg(shot.toString())
                                              : QStringLiteral("No shot door to reach the swing's session.") };
 }
 
@@ -682,15 +650,15 @@ QJsonObject LaunchMonitorController::captureClubFor(const QString &club) const
     };
 }
 
-void LaunchMonitorController::rememberShotDir(const QString &deviceShotId, const QString &swingDir)
+void LaunchMonitorController::rememberShot(const QString &deviceShotId, const pinpoint::ShotRef &shot)
 {
-    if (deviceShotId.isEmpty() || swingDir.isEmpty())
+    if (deviceShotId.isEmpty() || shot.isNull())
         return;
-    if (!m_shotDirs.contains(deviceShotId))
-        m_shotDirOrder.append(deviceShotId);
-    m_shotDirs.insert(deviceShotId, swingDir);
-    while (m_shotDirOrder.size() > 32)
-        m_shotDirs.remove(m_shotDirOrder.takeFirst());
+    if (!m_shots.contains(deviceShotId))
+        m_shotOrder.append(deviceShotId);
+    m_shots.insert(deviceShotId, shot);
+    while (m_shotOrder.size() > 32)
+        m_shots.remove(m_shotOrder.takeFirst());
 }
 
 void LaunchMonitorController::onReadingUpdated(const LaunchMonitorReading &reading)
@@ -702,14 +670,14 @@ void LaunchMonitorController::onReadingUpdated(const LaunchMonitorReading &readi
                  << "arrived before its swing was saved; it goes in with the ball data";
         return;
     }
-    const QString dir = m_shotDirs.value(reading.deviceShotId);
-    if (dir.isEmpty()) {
+    const pinpoint::ShotRef to = m_shots.value(reading.deviceShotId);
+    if (to.isNull()) {
         // A shot no swing claimed — dropped by the pairing, or never ours. Nothing to amend.
         ppInfo() << "LaunchMonitor: a fuller reading (club data or carry) for" << reading.deviceShotId
                  << "belongs to no swing here; discarded";
         return;
     }
-    m_heldUpdates.insert(dir, reading);
+    m_heldUpdates.insert(to, reading);
     flushUpdates();
 }
 
@@ -721,10 +689,10 @@ void LaunchMonitorController::setPipelineBusy(bool busy)
         flushUpdates();
 }
 
-void LaunchMonitorController::onSwingRewritten(const QString &swingDir)
+void LaunchMonitorController::onSwingRewritten()
 {
-    if (m_heldUpdates.contains(swingDir))
-        flushUpdates();
+    if (!m_heldUpdates.isEmpty())
+        flushUpdates();   // a held update waits on its shot's re-analysis (m_folderHeld); this is its retry
 }
 
 void LaunchMonitorController::flushUpdates()
@@ -732,27 +700,28 @@ void LaunchMonitorController::flushUpdates()
     if (m_pipelineBusy || m_heldUpdates.isEmpty())
         return;
     // Keys first: the writes below emit signals, and nothing should be iterating the hash then.
-    const QStringList dirs = m_heldUpdates.keys();
-    for (const QString &dir : dirs) {
-        if (m_folderHeld && m_folderHeld(dir))
+    const QList<pinpoint::ShotRef> shots = m_heldUpdates.keys();
+    for (const pinpoint::ShotRef &shot : shots) {
+        if (m_folderHeld && m_folderHeld(shot))
             continue;                   // the re-analysis write goes first; onSwingRewritten retries
-        const LaunchMonitorReading r = m_heldUpdates.take(dir);
+        const LaunchMonitorReading r = m_heldUpdates.take(shot);
         pinpoint::PostShotTrace::Scope trace("lm.club");   // [PostShot] (3.7-S): a late reading into an earlier swing
 
-        const pinpoint::WriteResult w = completeCapture(dir, r);
+        const pinpoint::WriteResult w = completeCapture(shot, r);
         if (!w.ok()) {
-            const QString why = m_repo ? w.error : QStringLiteral("no recording repository");
-            ppWarn() << "LaunchMonitor: cannot write the club data for" << r.deviceShotId << "to" << dir << ":" << why;
+            const QString why = w.error;
+            ppWarn() << "LaunchMonitor: cannot write the club data for" << r.deviceShotId << "to" << shot.toString()
+                     << ":" << why;
             emit saveFailed(tr("The launch monitor's late club data"), why);
             continue;
         }
-        ppInfo() << "LaunchMonitor: club data for" << r.deviceShotId << "written to" << dir;
+        ppInfo() << "LaunchMonitor: club data for" << r.deviceShotId << "written to" << shot.toString();
         // The carousel's row follows the write's EVT-22 (refactor step 5.2).
         m_lastReading = summaryOf(r);
         emit lastReadingChanged();
         // Nothing in QML reloads on this any more: the row follows the write's EVT-22 itself (refactor 5.2), the owner
         // regrades the shot on the same event (3.7-a), and the replay reads its slice again through the Shot (5.7c).
         pinpoint::PostShotTrace::Scope traceRewritten("lm.rewritten");
-        emit readingUpdatedForSwing(dir);
+        emit readingUpdatedForSwing();
     }
 }

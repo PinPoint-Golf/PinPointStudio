@@ -1125,19 +1125,16 @@ int main(int argc, char *argv[])
     LaunchMonitorController   launchMonitorController(&appSettings, &shotModel,
                                                       &athleteController, &sessionController,
                                                       &cameraManager);
-    launchMonitorController.setRecordingRepository(&recordingRepository);
-    launchMonitorController.setShotCommands(&appObject);   // a late reading is its Shot's completeCapture (3.4b-i)
+    // Every reading is its Shot's completeCapture (3.4b-i; #396 step 92): a late part, or a shot's first document from
+    // the reading alone (device-only), which its Session announces (EVT-01). The controller writes no shot file.
+    launchMonitorController.setShotCommands(&appObject);
     // One allocator (D10): a standalone device-only shot goes into the running session, added by the capture
-    // service to the Session it captures into (Session::addShot: DEC-142); its document's landing is EVT-01's
-    // moment (D19), reported back to that Session.
+    // service to the Session it captures into (Session::addShot: DEC-142); its Shot then writes its document.
     launchMonitorController.setShotMaker([&shotProcessor] {
         pinpoint::SwingAllocation a;
         shotProcessor.addDeviceOnlyShot(&a);
         return LaunchMonitorController::NewShot{ a.ok() ? a.shot : pinpoint::ShotRef(), a.swingFolder, a.swingName,
                                                  a.sessionFolderName, a.result.error };
-    });
-    launchMonitorController.setDocumentWritten([&shotProcessor](const pinpoint::ShotRef &shot) {
-        shotProcessor.shotDocumentWritten(shot);
     });
     // Disk-backed replay of saved shots (MP4 + swing.json) — independent of the
     // live SwingWindow that ShotProcessor owns for the just-captured shot.
@@ -1360,17 +1357,28 @@ int main(int argc, char *argv[])
                      &launchMonitorController, [&launchMonitorController, &shotProcessor] {
         launchMonitorController.setPipelineBusy(shotProcessor.busy());
     });
-    launchMonitorController.setFolderBusyCheck([&reanalysisController](const QString &dir) {
-        return reanalysisController.holds(dir);
+    // The launch monitor names a shot by its ShotRef (#396 step 92); the re-analysis queue keeps its swings by folder,
+    // so the folder is the Shot's own (Shot::folder), asked here, never the controller's.
+    const auto folderOfShot = [&appObject](const pinpoint::ShotRef &shot) {
+        const pinpoint::Shot *s = appObject.shotOf(shot);
+        return s ? s->folder() : QString();
+    };
+    launchMonitorController.setFolderBusyCheck([&reanalysisController, folderOfShot](const pinpoint::ShotRef &shot) {
+        const QString dir = folderOfShot(shot);
+        return !dir.isEmpty() && reanalysisController.holds(dir);
     });
     // Following Premier's club corrected a swing analysed under the old one: analyse it again.
-    launchMonitorController.setReanalyseRequest([&reanalysisController](const QString &dir) {
-        reanalysisController.reanalyse(QVariantList{ dir });
+    launchMonitorController.setReanalyseRequest([&reanalysisController, folderOfShot](const pinpoint::ShotRef &shot) {
+        const QString dir = folderOfShot(shot);
+        if (!dir.isEmpty())
+            reanalysisController.reanalyse(QVariantList{ dir });
     });
     QObject::connect(&reanalysisController, &ReanalysisController::reanalysed,
-                     &launchMonitorController, &LaunchMonitorController::onSwingRewritten);
-    QObject::connect(&shotProcessor, &ShotProcessor::shotProcessed,
-                     &launchMonitorController, &LaunchMonitorController::onShotProcessed);
+                     &launchMonitorController, [&launchMonitorController] { launchMonitorController.onSwingRewritten(); });
+    QObject::connect(&shotProcessor, &ShotProcessor::shotProcessed, &launchMonitorController,
+                     [&launchMonitorController, &shotProcessor] {
+        launchMonitorController.onShotProcessed(shotProcessor.lastShot());
+    });
     // The processor allocates the swing folder before it runs anything, so a shot that
     // produced no document still has somewhere for a reading to go. analysisFailed is
     // NOT wired here: it fires while export may still succeed, and the join's shotFailed
@@ -1378,9 +1386,13 @@ int main(int argc, char *argv[])
     QObject::connect(&shotProcessor, &ShotProcessor::shotFailed,
                      &launchMonitorController,
                      [&launchMonitorController, &shotProcessor](const QString &) {
-        launchMonitorController.onShotFailed(shotProcessor.lastSwingDir(),
-                                            shotProcessor.lastShotId());
+        launchMonitorController.onShotFailed(shotProcessor.lastShot());
     });
+    // A shot the golfer dropped (End or Close anyway before its analysis was done, a quit): its reading is never
+    // written (#396 step 92). The controller as the context: a drop from ~ShotProcessor (declared first, destroyed
+    // last) never reaches a destroyed controller.
+    QObject::connect(&shotProcessor, &ShotProcessor::shotDropped,
+                     &launchMonitorController, &LaunchMonitorController::onShotDropped);
     QObject::connect(&shotProcessor,  &ShotProcessor::busyChanged,
                      &shotController, [&shotController, &shotProcessor] {
         shotController.setProcessorBusy(shotProcessor.busy());
@@ -1598,7 +1610,7 @@ int main(int argc, char *argv[])
         });
 
         QObject::connect(&launchMonitorController, &LaunchMonitorController::deviceOnlyShotSaved,
-                         &notificationCenter, [&notificationCenter](const QString &) {
+                         &notificationCenter, [&notificationCenter] {
             // ⚠ REPLACES the analysis failure rather than stacking under it, as
             // the old deviceOnlyToast deliberately did: "Shot analysis failed"
             // describes the pipeline, and telling somebody their shot failed
@@ -1606,6 +1618,9 @@ int main(int argc, char *argv[])
             // they look.
             notificationCenter.dismiss(QStringLiteral("shot.analysis.failed"));
             notificationCenter.dismiss(QStringLiteral("shot.analysis.incomplete"));
+            // …and "Shot N not saved": a reading that lands after the shot was said not saved saves it after all
+            // (#396 step 92). Two notices that contradict each other would leave the golfer to guess which is true.
+            notificationCenter.dismiss(QStringLiteral("shot.not-saved"));
 
             N::Notification n;
             n.id       = QStringLiteral("shot.saved.device-only");

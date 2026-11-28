@@ -187,7 +187,16 @@ WriteResult SwingStoreRecordingRepository::create(const ShotRef &shot,
     WriteResult refused;
     if (refusedByLock(lock, &refused))
         return refused;
-    return create(swingDir, reading, meta);
+    // The shot's identity is its own (#396 step 92): its folder's name, its swing number and its session folder's name,
+    // wherever the caller left one empty.
+    DeviceOnlyMeta m = meta;
+    if (m.swingId.isEmpty())
+        m.swingId = QFileInfo(QDir::cleanPath(swingDir)).fileName();
+    if (m.swingIndex == 0)
+        m.swingIndex = shot.swingNumber();
+    if (m.sessionId.isEmpty())
+        m.sessionId = QFileInfo(sessionFolderOf(swingDir)).fileName();
+    return create(swingDir, reading, m);
 }
 
 WriteResult SwingStoreRecordingRepository::create(const QString &swingDir,

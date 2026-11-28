@@ -105,9 +105,16 @@ public:
     virtual ForwardResult setDeclaredClub(const QString &sessionFolder, const ShotRef &shot, const QString &club) = 0;
     virtual ForwardResult correctClub(const QString &sessionFolder, const ShotRef &shot, const QString &club) = 0;
     virtual ForwardResult excludeReading(const QString &sessionFolder, const ShotRef &shot, bool excluded) = 0;
+    // A reading into its Shot (Shot::completeCapture): a late part, or with `ifNoDocument` the first document of a shot
+    // capture wrote none for (the device-only Recording, EVT-01; #396 step 92).
     virtual ForwardResult completeCapture(const QString &sessionFolder, const ShotRef &shot,
                                           const lm::LaunchMonitorReading &reading, const QJsonObject &followedClub,
-                                          bool *clubReplaced) = 0;
+                                          bool *clubReplaced, const DeviceOnlyMeta *ifNoDocument = nullptr) = 0;
+    // The same for a caller that names the shot by its ShotRef alone (the launch monitor: #396 step 92): its Session is
+    // found by the ref's SessionId, through whichever library athlete holds it (J-67). No folder is named.
+    virtual ForwardResult completeCapture(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
+                                          const QJsonObject &followedClub, bool *clubReplaced,
+                                          const DeviceOnlyMeta *ifNoDocument = nullptr) = 0;
     virtual ForwardResult completeCapture(const QString &sessionFolder, const ShotRef &shot,
                                           const StreamArrival &arrival) = 0;
     virtual ForwardResult setMarkupTruth(const QString &sessionFolder, const ShotRef &shot, TruthView view,

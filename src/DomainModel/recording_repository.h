@@ -34,7 +34,7 @@
 //                     before M2) resolves to D3's derived id (DEC-150)
 //   swingFolder       the shot's folder, as a property (its media, its log lines)
 //   create            the FIRST write: header + streams (+ analysis) and the seeded review club;
-//                     or a shot the launch monitor alone recorded
+//                     or a shot the launch monitor alone recorded (written by its Shot: #396 step 92)
 //   completeCapture   a LATE part of the Recording (IM-4: capture writes in stages): a launch
 //                     monitor reading (which may carry the club the device named: follow-club), or
 //                     a phone clip's stream origin
@@ -68,7 +68,8 @@
 //
 // THE WRITER CONTRACT (R-REC-1; DEC-86): capture CREATES the shot (create, then its late parts through
 // completeCapture); after that only the Shot writes it — until step 3, today's callers of R-REC-3 on its
-// behalf (below); everything else READS. The only other writes are one-off migrations Mark approves
+// behalf (below); everything else READS. A shot capture wrote no document for is created by its Shot instead, from a
+// launch-monitor reading (the device-only create, through Shot::completeCapture: #396 step 92). The only other writes are one-off migrations Mark approves
 // (backfillAnalysisContext).
 //
 // A SHOT THAT CANNOT BE RESOLVED — a null ShotRef, or one whose session is not open in the session
@@ -155,15 +156,31 @@ struct NewRecording {
     QString reviewClub;
 };
 
+// WHAT A SHOT CARRIED AT ITS TRIGGER (#396 step 92): the club the golfer had declared and the session's type, as the
+// capture service read them when the shot was allocated (Session::addShot). Kept by the Shot, in memory, until its
+// document records them: the device-only document a late reading writes takes them from here, never from the app's
+// state when the reading lands (the shot owns its facts). sessionType is SessionController's type (-1: unknown).
+struct ShotTriggerFacts {
+    QString club;
+    int     sessionType = -1;
+};
+
 // Who a launch-monitor-only shot belongs to and where it sits: everything its document needs that
-// the reading cannot supply.
+// the reading cannot supply. Its Shot writes it (Shot::completeCapture on a shot with no document: #396 step 92): the
+// caller fills the wall clock; the Shot its kind, its golfer (its Session's athlete), its club and its session type
+// (ShotTriggerFacts), all as bound at the trigger; the repository the shot's identity from its ShotRef and folder.
 struct DeviceOnlyMeta {
     QString swingId;              // "swing_0007"
     int     swingIndex = 0;
     QString sessionId;            // the session FOLDER name, for the draw-from filter
     QString athleteName;
     QString athleteUuid;          // what a norm COHORT is resolved through
-    QString club;                 // the app's selected club, not the device's code
+    // THE GOLFER'S HANDEDNESS (J-101; the owner, 28 Nov 2026: "critical to interpreting the LM data, so it should be in
+    // the shot"): the athlete record's spelling, the shot's own golfer's (its Session's athlete, never the Unassigned
+    // owner's), written as the header's athlete.handedness. Unset: not written, as before #396 step 92
+    // (an older device-only document reads "" and the readers' existing rules apply; nothing is guessed).
+    std::optional<QString> handedness;
+    QString club;                 // the shot's club at its trigger (ShotTriggerFacts; the Shot fills it), not the device's code
     int     sessionType = -1;
     qint64  wallclockMs = 0;      // when the reading was taken
     // A STANDALONE shot: the launch monitor's own, in a folder it allocated, which no capture or

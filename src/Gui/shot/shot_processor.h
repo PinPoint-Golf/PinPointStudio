@@ -193,9 +193,6 @@ public:
     // demand (today's behaviour). The allocation's ShotRef (null when none could be made), its folder and
     // names in `allocation`.
     pinpoint::ShotRef addDeviceOnlyShot(pinpoint::SwingAllocation *allocation);
-    // A shot's first document has landed (EVT-01's moment, D19): the launch monitor's device-only write.
-    // Its Session announces it (Session::shotDocumentWritten); nothing for a shot it does not hold.
-    void shotDocumentWritten(const pinpoint::ShotRef &shot);
 
     QString stateName()   const;
     bool    busy()        const { return m_state != State::Idle; }
@@ -220,11 +217,9 @@ public:
     // all — which is exactly when a launch monitor reading has somewhere to go and the
     // rest of the pipeline does not. Empty when no shot has been processed.
     QString lastSwingDir() const { return m_swingDir; }
-    // The carousel row id the last processed shot was given. landShot() runs even when
-    // everything else failed, so a shot that produced no document still HAS a card —
-    // with no swingDir. A launch monitor filling that folder turns that card into its
-    // Shot's row (EVT-01 for the same shot), never a second one. -1 when none processed.
-    int lastShotId() const { return m_lastShotId; }
+    // …and its Shot: the allocation's ShotRef, null when the allocation failed or its session went (the launch monitor's
+    // reading reaches that Shot by it: #396 step 92).
+    pinpoint::ShotRef lastShot() const { return m_shot; }
 
     // User-initiated skip (ESC). Only meaningful mid-replay: the shot is
     // already on the carousel and saved by the time the replay runs, so
@@ -297,6 +292,10 @@ signals:
     // (ProfilerController::logGpuMem). Nothing recomputes on it; nothing else may connect to it.
     void shotDocumentAnnounced(const pinpoint::ShotRef &shot);
     void shotFailed(const QString &error);
+    // A shot in flight was DROPPED before its document (#396 step 92): "End anyway" or "Close anyway" before its
+    // analysis was done, a quit, a teardown, or a buffer gone at the pause. Nothing of it is saved, so the launch
+    // monitor lets go of its reading (ShotPairing::noteShotDropped). Never for a shot whose document landed.
+    void shotDropped();
     void swingSaved(const QString &path);
     void swingSaveFailed(const QString &error);
     // ⚠ A CONDITION, NOT AN EVENT, AND A DIFFERENT FAULT FROM THE ABOVE.
@@ -377,7 +376,6 @@ private:
         bool                               loop     = false;
     };
 
-    int  m_lastShotId = -1;
 
     void setState(State s);
     void setAnalysisProgress(double p);
@@ -537,6 +535,10 @@ private:
     bool    m_shotSessionHeld = false;   // a use held on m_shotSession while the shot is in flight (Session::addUse)
     void    allocateAtTrigger();
     void    withdrawDroppedShot();
+    // A first document its Session announced (EVT-01): the join's, or the launch monitor's device-only one written
+    // through the Shot (#396 step 92). This shot's then counts as landed (its terminal statement says saved, and a
+    // later drop never withdraws it); another's (a standalone shot) is logged for the GPU memory line as the join's is.
+    void    onShotAnnounced(const pinpoint::ShotRef &shot);
     void    letGoOfShotSession();       // the use dropped, once the shot is settled or dropped
     pinpoint::ShotRef   m_shot;          // the allocation's ShotRef: the join's write is keyed by it (step 2.4)
     pinpoint::WriteResult m_allocResult;   // why the allocation failed, when it did (J-22: a held lock's words)

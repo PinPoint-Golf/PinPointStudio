@@ -90,6 +90,10 @@ public:
     Session  *session() const { return m_state.sessionOnScreen(); }
 
     Q_INVOKABLE pinpoint::Session *sessionAt(const QString &folder) const;
+    // The Session `id` names and the Shot `ref` names, through whichever library athlete holds it (J-67): for a caller
+    // that holds a ShotRef and no folder (#396 step 92). Null: no athlete of the library holds it.
+    Session *sessionOf(const SessionId &id) const;
+    Shot    *shotOf(const ShotRef &ref) const;
 
     // ── ShotCommandDoor (refactor step 3.4b-i) ──────────────────────────────────────────────────────────────
     ForwardResult rate(const QString &sessionFolder, const ShotRef &shot, int stars) override;
@@ -99,7 +103,10 @@ public:
     ForwardResult excludeReading(const QString &sessionFolder, const ShotRef &shot, bool excluded) override;
     ForwardResult completeCapture(const QString &sessionFolder, const ShotRef &shot,
                                   const lm::LaunchMonitorReading &reading, const QJsonObject &followedClub,
-                                  bool *clubReplaced) override;
+                                  bool *clubReplaced, const DeviceOnlyMeta *ifNoDocument = nullptr) override;
+    ForwardResult completeCapture(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
+                                  const QJsonObject &followedClub, bool *clubReplaced,
+                                  const DeviceOnlyMeta *ifNoDocument = nullptr) override;
     ForwardResult completeCapture(const QString &sessionFolder, const ShotRef &shot,
                                   const StreamArrival &arrival) override;
     ForwardResult setMarkupTruth(const QString &sessionFolder, const ShotRef &shot, TruthView view,

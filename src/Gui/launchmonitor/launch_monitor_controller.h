@@ -38,18 +38,25 @@ class NotificationCenter;
 class CameraManager;
 class SessionController;
 class ShotListModel;
-namespace pinpoint { class RecordingRepository; class ShotCommandDoor; struct WriteResult; }
+namespace pinpoint { class ShotCommandDoor; struct DeviceOnlyMeta; struct WriteResult; }
 
 // The launch monitor's place in the app (QML context property `launchMonitor`).
 //
-// Owns the connector, applies the attribution rule, and writes a claimed reading into
-// the shot's swing.json. The ImuManager analogue, and much smaller than one, because a
-// file-polling source has nothing to enumerate, select or register with the buffer.
+// Owns the connector, applies the attribution rule, and hands a claimed reading to the shot it belongs to. The
+// ImuManager analogue, and much smaller than one, because a file-polling source has nothing to enumerate, select or
+// register with the buffer.
 //
-// Five things wire into it from main.cpp:
+// ⚠ IT WRITES NO SHOT FILE (#396 step 92; P11, R-REC-1). Every reading reaches its Shot through the Shot's own command,
+// Shot::completeCapture, by the door (setShotCommands): a late part of a shot that has its document (EVT-22), or the
+// first document of a shot capture wrote none for — the device-only Recording (the rescue of a failed camera shot, or a
+// standalone shot), which the Shot writes and its Session announces (EVT-01).
+//
+// Six things wire into it from main.cpp:
 //   ShotController::shotDetected   → arm for this swing (with its impact on the wall clock)
-//   ShotProcessor::shotProcessed   → a swingDir exists; flush anything parked
-//   ShotProcessor::shotFailed      → drop anything parked for a swing that died
+//   ShotProcessor::shotProcessed   → its document exists; flush anything parked
+//   ShotProcessor::shotFailed      → no document: a reading rescues the shot (its Shot's first document), or, with no
+//                                    Shot allocated, is dropped
+//   ShotProcessor::shotDropped     → the golfer dropped the shot: its reading is let go (ShotPairing::noteShotDropped)
 //   ShotProcessor::busyChanged     → write held club updates once the pipeline is idle, and tell a swing
 //                                    struck while it was busy (MissedSwingNotice)
 //   ReanalysisController::reanalysed → write a club update that waited on a re-analysis
@@ -134,17 +141,16 @@ public:
 
     // Whether the re-analysis queue still owes a write to a folder. A club update for such a
     // folder waits for onSwingRewritten() rather than racing that write. Optional.
-    void setFolderBusyCheck(std::function<bool(const QString &)> holds) { m_folderHeld = std::move(holds); }
+    // The shot is named by its ShotRef (#396 step 92): the composition root asks the Shot for whatever it keeps by folder.
+    void setFolderBusyCheck(std::function<bool(const pinpoint::ShotRef &)> holds) { m_folderHeld = std::move(holds); }
     // Queue a swing for re-analysis (ReanalysisController::reanalyse). Used when following
     // Premier's club changed the club of a swing that was already analysed. Optional.
-    void setReanalyseRequest(std::function<void(const QString &)> request) { m_reanalyse = std::move(request); }
-    // The one door to the swing files (main.cpp's): a device-only shot is created through it, and
-    // every reading is folded in through completeCapture (IM-4). Without one nothing is written.
-    void setRecordingRepository(pinpoint::RecordingRepository *repo) { m_repo = repo; }
-    // THE SHOT'S COMMAND FOR ITS LATE READING (refactor step 3.4b-i; src/App/shot_command_door.h): a reading folded
-    // into a shot that already has its document FORWARDS to that Shot (Shot::completeCapture, EVT-22), which saves
-    // it; this controller writes it itself only for a shot no Session holds, or with no door (N1's interim). The
-    // device-only document stays capture's create (J-15). main.cpp sets `app`.
+    void setReanalyseRequest(std::function<void(const pinpoint::ShotRef &)> request) { m_reanalyse = std::move(request); }
+    // THE SHOT'S COMMAND FOR ITS READING (refactor step 3.4b-i; #396 step 92; src/App/shot_command_door.h): every
+    // reading FORWARDS to its Shot (Shot::completeCapture), which saves it — a late part (EVT-22), or a shot's first
+    // document from the reading alone (the device-only Recording, EVT-01). A shot no Session holds, or no door, is
+    // refused with its reason (the log, and saveFailed for a late part): nothing is written behind the Shot. main.cpp
+    // sets `app`.
     void setShotCommands(pinpoint::ShotCommandDoor *door) { m_commands = door; }
     // ONE ALLOCATOR (D10: DEC-157): a standalone device-only shot goes into the RUNNING session, with the
     // next swing number, never a folder of its own — added by the capture service, which holds the Session
@@ -158,9 +164,6 @@ public:
         QString           error;
     };
     void setShotMaker(std::function<NewShot()> addShot) { m_addShot = std::move(addShot); }
-    // EVT-01's moment (D19: DEC-168): a device-only document — the first document of its shot — has
-    // landed. Reported to the capture service, whose Session announces it (ShotProcessor::shotDocumentWritten).
-    void setDocumentWritten(std::function<void(const pinpoint::ShotRef &)> written) { m_documentWritten = std::move(written); }
     // A reading discarded because a ball was struck while the last shot was still analysing is told to the golfer
     // through `sink` (#281's stopgap; MissedSwingNotice), never while `quiet` says a session is being reviewed.
     // Without a sink nothing is told.
@@ -176,12 +179,16 @@ public slots:
     // it is checked against a reading's own contact time when the connector states one
     // (Foresight Premier), which is what catches a shot the device dropped.
     void onShotDetected(qint64 impactUtcMs = 0);
-    void onShotProcessed(int shotId, const QString &swingDir);
-    // The shot produced no document. `swingDir` is the folder the processor allocated
-    // before it gave up — empty only when even that failed. A reading for this shot is
-    // still worth keeping: a ball WAS struck and the monitor measured it, so the folder
-    // becomes a device-only swing rather than being left empty.
-    void onShotFailed(const QString &swingDir, int shotId);
+    // The shot's document is written: `shot` is its Shot (ShotProcessor::lastShot). The pairing names a shot by its
+    // ShotRef, never by its folder (#396 step 92).
+    void onShotProcessed(const pinpoint::ShotRef &shot);
+    // The shot produced no document. `shot` is the Shot the processor allocated at the trigger — null only when even
+    // that failed. A reading for this shot is still worth keeping: a ball WAS struck and the monitor measured it, so the
+    // Shot gets its first document from it, device-only, rather than none.
+    void onShotFailed(const pinpoint::ShotRef &shot);
+    // The golfer dropped the shot in flight (ShotProcessor::shotDropped): nothing of it is saved, so its reading is
+    // never written — let go if parked, absorbed if it comes later, never a standalone shot or a missed-swing notice.
+    void onShotDropped();
 
     // ShotProcessor::busyChanged. A club update arriving while a shot is in flight is held
     // until the pipeline is idle: it lands ~0.7 s after the NEXT shot's contact, exactly when
@@ -189,7 +196,7 @@ public slots:
     // known freeze.
     void setPipelineBusy(bool busy);
     // ReanalysisController::reanalysed. A held club update for that folder can go in now.
-    void onSwingRewritten(const QString &swingDir);
+    void onSwingRewritten();
 
     // Rebuild the connector from settings. Called on construction and whenever the
     // configured kind or path changes.
@@ -202,14 +209,14 @@ signals:
     // A reading has been WRITTEN to a shot. The toolbar dot and the chime hang off
     // this rather than off the file changing: the light means "brought in", not
     // "noticed", and a reading we could not attribute must not flash anything.
-    void readingApplied(const QString &swingDir);
+    void readingApplied();
     // A shot the capture pipeline could not record was saved from the monitor's reading
     // alone. Distinct from readingApplied so the UI can say which happened — "analysis
     // failed" is the wrong thing to tell somebody whose shot was saved.
-    void deviceOnlyShotSaved(const QString &swingDir);
+    void deviceOnlyShotSaved();
     // A shot's reading was REPLACED by a fuller one after the fact (Foresight Premier's club
     // data, which lands a shot late). Everything showing that swing re-reads it; no chime.
-    void readingUpdatedForSwing(const QString &swingDir);
+    void readingUpdatedForSwing();
     // A reading — the shot's own, or its late club data — could not be written into its swing (DEC-126; refactor step
     // 3.7-a): logged, and the composition root tells the golfer. `what` names it; `why` is the error.
     void saveFailed(const QString &what, const QString &why);
@@ -219,25 +226,20 @@ private:
     // Create a whole shot from the reading, because nothing else saw it. Returns false
     // — quietly, it is not an error — whenever the preconditions are not met.
     bool createStandaloneShot(const pinpoint::lm::LaunchMonitorReading &reading);
-    // Write a device-only document into an ALREADY ALLOCATED folder and put it on the
-    // carousel. Shared by the rescue path and the standalone path.
-    // `existingShotId`: the processor's card for the shot (the rescue path), -1 for none (the
-    // standalone path). Unused since refactor 5.2: the carousel follows the document's EVT-01,
-    // turning that card into the Shot's row itself.
-    // `standalone` records the shot kind (DeviceOnlyMeta::standalone): true only for the
-    // standalone path, whose folder no phone clip can join.
-    bool writeDeviceOnly(const QString &swingDir, const pinpoint::lm::LaunchMonitorReading &r,
-                         const QString &swingId, int swingIndex, const QString &sessionId,
-                         int existingShotId, bool standalone = false);
-    // Write to swing.json and refresh the carousel row. Returns false (and logs) when
-    // the document cannot be updated.
-    bool applyToSwing(const QString &swingDir, const pinpoint::lm::LaunchMonitorReading &r);
+    // The reading as a shot's FIRST document (the device-only Recording), written by its Shot (completeCapture with
+    // the golfer's facts): an allocated shot that has none. Shared by the rescue path (a failed camera shot) and the
+    // standalone path (a Shot added for the reading). The carousel follows its EVT-01, turning the rescued shot's card
+    // into its Shot's row. Which kind it records is the Shot's: standalone only when it was added device-only.
+    bool writeDeviceOnly(const pinpoint::ShotRef &shot, const pinpoint::lm::LaunchMonitorReading &r);
+    // A reading folded into the shot's document, through its Shot (EVT-22). Returns false (and logs, and saveFailed)
+    // when it is not saved.
+    bool applyToSwing(const pinpoint::ShotRef &shot, const pinpoint::lm::LaunchMonitorReading &r);
 
     // ── Late club data (Foresight Premier) ──────────────────────────────────
     void onReadingUpdated(const pinpoint::lm::LaunchMonitorReading &reading);
     // Write every held update the pipeline and the re-analysis queue allow.
     void flushUpdates();
-    void rememberShotDir(const QString &deviceShotId, const QString &swingDir);
+    void rememberShot(const QString &deviceShotId, const pinpoint::ShotRef &shot);
 
     // ── Following the device's club (launchmonitor/premierFollowClub) ───────
     // The PinPoint club this reading names, or empty: the setting is off, the reading is not
@@ -258,36 +260,34 @@ private:
     // createStandaloneShot — a shot is only ours to record while the user says they are
     // hitting, and no buffer state can answer that when there are no devices to register.
     CameraManager                 *m_cameras   = nullptr;
-    // The capture service's: a standalone shot added to the running session, and a first document reported
-    // (see setShotMaker).
+    // The capture service's: a standalone shot added to the running session (see setShotMaker).
     std::function<NewShot()>                        m_addShot;
-    std::function<void(const pinpoint::ShotRef &)>  m_documentWritten;
     pinpoint::lm::LaunchMonitorBase *m_monitor = nullptr;   // never null — see makeLaunchMonitor
     pinpoint::lm::ShotPairing      m_pairing;
     // Whether the destination the pairing knows about actually holds a document. False
     // when the processor allocated a folder and then wrote nothing into it, which is the
     // case a launch monitor can rescue.
     bool                           m_destinationHasDoc = true;
-    // The row the processor already created for a shot that produced no document.
-    int                            m_destinationShotId = -1;
     QString                        m_lastReading;
-    // Which folder each recent reading went into, by the device's shot id, so a later,
-    // fuller reading for the same shot finds its swing. Bounded: an update comes one shot
-    // late, so a handful is plenty; 32 survives a burst of standalone shots.
-    QHash<QString, QString>        m_shotDirs;
-    QStringList                    m_shotDirOrder;
-    // Updates waiting for the pipeline to go idle, by folder. The latest per folder wins.
-    QHash<QString, pinpoint::lm::LaunchMonitorReading> m_heldUpdates;
+    // Which Shot each recent reading went into, by the device's shot id, so a later, fuller reading for the same shot
+    // finds its swing. Bounded: an update comes one shot late, so a handful is plenty; 32 survives a burst of standalone
+    // shots.
+    QHash<QString, pinpoint::ShotRef> m_shots;
+    QStringList                    m_shotOrder;
+    // Updates waiting for the pipeline to go idle, by Shot. The latest per shot wins.
+    QHash<pinpoint::ShotRef, pinpoint::lm::LaunchMonitorReading> m_heldUpdates;
     bool                           m_pipelineBusy = false;
     // Which discarded readings are swings the app missed while analysing, and the notice for them (#281).
     MissedSwingNotice              m_missedSwing;
-    std::function<bool(const QString &)> m_folderHeld;
-    std::function<void(const QString &)> m_reanalyse;
-    pinpoint::RecordingRepository       *m_repo = nullptr;
+    std::function<bool(const pinpoint::ShotRef &)> m_folderHeld;
+    std::function<void(const pinpoint::ShotRef &)> m_reanalyse;
     pinpoint::ShotCommandDoor           *m_commands = nullptr;
-    // A late reading into the shot at `swingDir`: its Shot's command, else (N1) today's write.
-    pinpoint::WriteResult completeCapture(const QString &swingDir, const pinpoint::lm::LaunchMonitorReading &r,
-                                          const QJsonObject &captureClub = {}, bool *clubReplaced = nullptr);
+    // A reading into the Shot `shot`: its Shot's command, or refused. `ifNoDocument`: the device-only document's facts,
+    // for a shot that has no document (writeDeviceOnly).
+    pinpoint::WriteResult completeCapture(const pinpoint::ShotRef &shot,
+                                          const pinpoint::lm::LaunchMonitorReading &r,
+                                          const QJsonObject &captureClub = {}, bool *clubReplaced = nullptr,
+                                          const pinpoint::DeviceOnlyMeta *ifNoDocument = nullptr);
     QString                        m_unknownClubCode;   // logged once per code, not per shot
     // Remembered so a connector rebuilt from a settings change is told again
     // without waiting for the next club selection.

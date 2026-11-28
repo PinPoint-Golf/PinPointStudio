@@ -145,7 +145,7 @@ Shot *Session::addShot(recording::ShotKind kind, WriteResult *result)
     return s;
 }
 
-Shot *Session::addShot(recording::ShotKind kind, SwingAllocation *allocation)
+Shot *Session::addShot(recording::ShotKind kind, SwingAllocation *allocation, const ShotTriggerFacts &trigger)
 {
     SwingAllocation none;
     SwingAllocation &out = allocation ? *allocation : none;
@@ -166,6 +166,7 @@ Shot *Session::addShot(recording::ShotKind kind, SwingAllocation *allocation)
     loadShots();   // the listing (if first) sees the new folder; hold() keeps the one instance either way
     Shot *s = hold(a.shot, kind);
     s->m_kind = kind;   // the caller says what it allocated for
+    s->m_trigger = trigger;   // what it carried at its trigger, until its document records it
     return s;
 }
 

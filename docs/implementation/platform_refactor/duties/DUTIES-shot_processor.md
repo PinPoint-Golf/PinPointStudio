@@ -80,9 +80,13 @@ Each known bug is written to its right behaviour and run as its own test, expect
 (`capture_rig_xfail_<issue>`): #53's capture half as it
 stands under the ruling: a shot whose impact lies before ready (a detector's or a phone's back-dated impact) is taken,
 and saved with no frame before its impact. (#281 is by design: rig ONE1. A swing just after ready with a short pre-roll
-is not designed for: the golfer takes longer than that to get ready to hit.) Not reached: a late launch-monitor reading (#192), which needs
-a stand-in launch monitor (under the headless switch no connector starts), and the edits of a card with no document at
-End (#235 (1)), which has no ruled right behaviour (moved to #396 step 91). #188's two cases are ordinary pins since
+is not designed for: the golfer takes longer than that to get ready to hit.) A late launch-monitor reading (#192) is reached since #396
+step 92, through the stand-in launch monitor (`StandInLaunchMonitor`, made by `makeLaunchMonitor` in the rig's build
+only): rig LM1 and LM2 (the live row names its device before End, the reading parked or claimed: #192 does not
+reproduce), LM3 and LM4 (a camera-less shot rescued by its reading: its Shot's device-only document, with the golfer's
+handedness, EVT-01), LM5 (a dropped shot's reading: nothing written, no missed-swing notice), LM6 (a late reading after a switch of golfer:
+the document names the golfer who hit the shot), LM7 (after a change of club and End: the shot's club and session type). The edits of a card with
+no document at End (#235 (1)) are refused since #396 step 91. #188's two cases are ordinary pins since
 #396 step 90 (E1, E2).
 
 ## What changes when #379 lands

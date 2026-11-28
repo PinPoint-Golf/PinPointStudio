@@ -57,7 +57,9 @@ public:
     ForwardResult excludeReading(const QString &, const ShotRef &s, bool excluded) override
     { ReviewEdit e; e.excluded = excluded; return edit(s, e); }
     ForwardResult completeCapture(const QString &, const ShotRef &, const lm::LaunchMonitorReading &, const QJsonObject &,
-                                  bool *) override { return {}; }
+                                  bool *, const DeviceOnlyMeta * = nullptr) override { return {}; }
+    ForwardResult completeCapture(const ShotRef &, const lm::LaunchMonitorReading &, const QJsonObject &, bool *,
+                                  const DeviceOnlyMeta * = nullptr) override { return {}; }
     ForwardResult completeCapture(const QString &, const ShotRef &s, const StreamArrival &arrival) override
     {
         if (s.isNull()) return {};

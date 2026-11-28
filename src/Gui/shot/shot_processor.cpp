@@ -316,7 +316,10 @@ void ShotProcessor::allocateAtTrigger()
     }
     pinpoint::SwingAllocation alloc;
     if (m_openSessionObject && !session.isNull())
-        m_openSessionObject->addShot(pinpoint::recording::ShotKind::Captured, &alloc);
+        // What the shot carries from its trigger (#396 step 92): the declared club and the session's type, so a late
+        // launch-monitor reading writes them, not whatever the app holds by then.
+        m_openSessionObject->addShot(pinpoint::recording::ShotKind::Captured, &alloc,
+                                     pinpoint::capture::triggerFactsOf(m_session, m_sessionType));
     else
         alloc.result = { pinpoint::WriteResult::Status::Failed,
                          session.isNull() ? QStringLiteral("no session could be started")
@@ -345,6 +348,8 @@ void ShotProcessor::letGoOfShotSession()
 
 void ShotProcessor::withdrawDroppedShot()
 {
+    if (!m_shotDocumentLanded)
+        emit shotDropped();   // the launch monitor lets go of its reading: the shot is never saved (#396 step 92)
     if (!allocated() || m_shotDocumentLanded) {
         clearAllocation();
         return;
@@ -1358,6 +1363,10 @@ pinpoint::Session *ShotProcessor::openSession() const { return m_openSessionObje
 void ShotProcessor::setOpenSession(pinpoint::Session *session)
 {
     m_openSessionObject = session;
+    // Every first document its shots get (EVT-01), whoever wrote it: the join, or a reading through the Shot (#396 step
+    // 92). The shot in flight is always in a session that was open here (allocateAtTrigger), so this hears it too.
+    if (session)
+        connect(session, &pinpoint::Session::shotAdded, this, &ShotProcessor::onShotAnnounced, Qt::UniqueConnection);
     const auto entry = session ? session->entry() : std::nullopt;
     m_openSession    = session ? session->id() : pinpoint::SessionId();
     m_openSessionDir = entry ? entry->folder : QString();
@@ -1466,24 +1475,25 @@ pinpoint::ShotRef ShotProcessor::addDeviceOnlyShot(pinpoint::SwingAllocation *al
     out = {};
     const pinpoint::SessionId session = captureSession();
     if (m_openSessionObject && !session.isNull())
-        m_openSessionObject->addShot(pinpoint::recording::ShotKind::DeviceOnly, &out);   // DEC-142
+        // DEC-142. The reading is its trigger: the club and the session's type now.
+        m_openSessionObject->addShot(pinpoint::recording::ShotKind::DeviceOnly, &out,
+                                     pinpoint::capture::triggerFactsOf(m_session, -1));
     else
         out.result = { pinpoint::WriteResult::Status::Failed, QStringLiteral("no session to record it in") };
     return out.ok() ? out.shot : pinpoint::ShotRef();
 }
 
-void ShotProcessor::shotDocumentWritten(const pinpoint::ShotRef &shot)
+void ShotProcessor::onShotAnnounced(const pinpoint::ShotRef &shot)
 {
-    // A launch monitor filling the folder of the shot in flight (onShotFailed's device-only write) saves it after all:
-    // the terminal statement then says saved, and a later drop never withdraws it.
-    if (!shot.isNull() && shot == m_shot)
-        m_shotDocumentLanded = true;
-    for (pinpoint::Session *s : { m_openSessionObject.data(), m_shotSession.data() })
-        if (s && s->id() == shot.session()) {
-            if (s->shotDocumentWritten(shot))   // EVT-01, once per shot (D19)
-                emit shotDocumentAnnounced(shot);   // [GpuMem] (3.7-I): main.cpp logs a line
+    // The join announces its own (it set m_shotDocumentLanded first, and emits shotDocumentAnnounced in its trace).
+    if (!shot.isNull() && shot == m_shot) {
+        if (m_shotDocumentLanded)
             return;
-        }
+        // A launch monitor's reading wrote this shot's first document through its Shot (the rescue: a shot capture saved
+        // nothing for): saved after all, so the terminal statement says saved, and a later drop never withdraws it.
+        m_shotDocumentLanded = true;
+    }
+    emit shotDocumentAnnounced(shot);   // [GpuMem] (3.7-I): main.cpp logs a line
 }
 
 void ShotProcessor::onLibraryChanged()
@@ -1920,8 +1930,6 @@ void ShotProcessor::onSwingDocWritten()
              << "notify" << (tEmit - tDetail) << "ms,"
              << "addShot" << (tRow - tEmit) << "ms,"
              << "total" << tRow << "ms";
-
-    m_lastShotId = newShotId;
 
     // "Reviewable on disk": analysis + export both succeeded AND a swing.json was
     // actually written — that is the swing the UI promotes straight into Review for

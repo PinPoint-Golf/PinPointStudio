@@ -89,6 +89,7 @@
 #include "../../Stores/session_diagnostics_files.h"
 #include "../../Stores/session_files.h"
 #include "../../Stores/session_store.h"
+#include "../../Stores/swing_doc.h"
 #include "../../Stores/swing_store.h"
 #include "../../Stores/swing_store_repository.h"
 #include "../../Gui/diagnostics/session_diagnostics_model.h"
@@ -103,6 +104,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -111,6 +113,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QThreadPool>
+#include <QUuid>
 
 #include <atomic>
 #include <cstdio>
@@ -640,54 +643,36 @@ static void carouselView()
     card.club = QStringLiteral("7 IRON");
     const int cardId = live.landShot(card, /*documentWritten*/ false);
     const int rowsWithCard = live.rowCount();
-    // V8b (refactor 5.10): the golfer edits the card while nothing is saved for it — the rating, the note, the board's
-    // exclusion, the declared club and the board's club correction.
+    // V8b (#235 (1); the owner, 28 Nov 2026, #396 step 91): a card with no document takes no edit — the rating, the
+    // note, the board's exclusion, the declared club and the board's club correction are each refused, and the card
+    // shows none of them. (The card's edits handed to the Shot as its document lands, refactor 5.10's V8c, went with
+    // that ruling: nothing is kept on a card to hand over. shot_list_model_test V12 pins the refusal and its words.)
     live.setRating(cardId, 4);
     live.setNote(cardId, QStringLiteral("thin, off the toe"));
     live.setLmExcluded(cardId, true);
     live.setClub(cardId, QStringLiteral("6 IRON"));
     live.setLmClubOverride(cardId, QStringLiteral("5 IRON"));
     const QModelIndex cardIx = live.index(0);
-    check(QStringLiteral("V8b the card shows the golfer's edits while nothing is saved"),
-          live.data(cardIx, ShotListModel::RatingRole).toInt() == 4
-              && live.data(cardIx, ShotListModel::NoteRole).toString() == QStringLiteral("thin, off the toe")
-              && live.data(cardIx, ShotListModel::LmExcludedRole).toBool()
-              && live.data(cardIx, ShotListModel::RecordedClubRole).toString() == QStringLiteral("6 IRON")
-              && live.data(cardIx, ShotListModel::ClubRole).toString() == QStringLiteral("5 IRON"));
+    check(QStringLiteral("V8b a card with no document takes no edit: none is shown"),
+          live.data(cardIx, ShotListModel::RatingRole).toInt() == 0
+              && live.data(cardIx, ShotListModel::NoteRole).toString().isEmpty()
+              && !live.data(cardIx, ShotListModel::LmExcludedRole).toBool()
+              && live.data(cardIx, ShotListModel::RecordedClubRole).toString() == QStringLiteral("7 IRON"));
     rig.events.clear();
     if (rescued) rig.listen(rescued);
     DeviceOnlyMeta meta;
     meta.swingId    = QFileInfo(a.swingFolder).fileName();
     meta.swingIndex = rescued ? rescued->swingNumber() : 0;
-    meta.club       = QStringLiteral("8 IRON");   // the document carries a club of its own: the golfer's later edit wins
+    meta.club       = QStringLiteral("8 IRON");
     const bool wrote = rescued && rig.recordings->create(rescued->ref(), reading("V8"), meta).ok();
     if (wrote) s->shotDocumentWritten(rescued->ref());
     check(QStringLiteral("V8 the card, then its document: one row, the same id, now its Shot's"),
           wrote && rowsWithCard == 2 && live.rowCount() == 2 && live.idOfShotRef(rescued->ref()) == cardId
               && !live.data(live.index(0), ShotListModel::SwingDirRole).toString().isEmpty());
-    // V8c: the card's edits are handed to the Shot (its own commands) as the document lands — on the Shot, in the saved
-    // document, and on the row, which reads them from the Shot.
-    const ShotSummary rs = rescued ? rescued->summary() : ShotSummary();
-    check(QStringLiteral("V8c the card's edits are the Shot's: rating, note, exclusion, declared club, correction"),
-          rs.rating == 4 && rs.note == QStringLiteral("thin, off the toe") && rs.lmExcluded
-              && rs.club == QStringLiteral("6 IRON") && rs.lmClubOverride == QStringLiteral("5 IRON"));
     const QJsonObject rv8 = wrote ? reviewOf(rig, rescued->ref()) : QJsonObject();
-    check(QStringLiteral("V8c …saved in the document's review block"),
-          rv8.value(QStringLiteral("rating")).toInt() == 4
-              && rv8.value(QStringLiteral("note")).toString() == QStringLiteral("thin, off the toe")
-              && rv8.value(QStringLiteral("excluded")).toBool()
-              && rv8.value(QStringLiteral("club")).toString() == QStringLiteral("6 IRON")
-              && rv8.value(QStringLiteral("clubOverride")).toString() == QStringLiteral("5 IRON"));
-    check(QStringLiteral("V8c …the row shows them, read from the Shot"),
-          live.data(live.index(0), ShotListModel::RatingRole).toInt() == 4
-              && live.data(live.index(0), ShotListModel::NoteRole).toString() == QStringLiteral("thin, off the toe")
-              && live.data(live.index(0), ShotListModel::LmExcludedRole).toBool()
-              && live.data(live.index(0), ShotListModel::RecordedClubRole).toString() == QStringLiteral("6 IRON")
-              && live.data(live.index(0), ShotListModel::ClubRole).toString() == QStringLiteral("5 IRON"));
-    std::printf("    V8c events: %s\n", qPrintable(rig.events.join(QStringLiteral(", "))));
-    check(QStringLiteral("V8c …each handed edit is the Shot's event (club EVT-21, correction EVT-04, exclusion EVT-05)"),
-          wrote && rig.events.contains(ev("EVT-21", rescued->ref())) && rig.events.contains(ev("EVT-04", rescued->ref()))
-              && rig.events.contains(ev("EVT-05", rescued->ref())));
+    check(QStringLiteral("V8b …and nothing refused on the card reaches the document"),
+          wrote && rv8.value(QStringLiteral("rating")).toInt() == 0 && rv8.value(QStringLiteral("note")).toString().isEmpty()
+              && !rv8.value(QStringLiteral("excluded")).toBool() && !rig.events.contains(ev("EVT-21", rescued->ref())));
 
     // V7: the Session trashed by its Athlete (EVT-20): the view empties.
     capture.clear();
@@ -1253,8 +1238,9 @@ static void measurementsFollowTheShot()
 
 // ── C19: a reading spelled another way still reaches its Shot (refactor 6.1a fix round; Windows is the primary platform) ──
 //
-// The controller names the swing by the folder the device's shot was filed under (a path string) and translates it at
-// the edge: RecordingRepository::shotOfFolder, then the door's Athlete::sessionAt. A trailing separator, a doubled one,
+// A caller that names the swing by its folder (a path string) translates it at the edge: RecordingRepository::shotOfFolder,
+// then the door's Athlete::sessionAt. (The launch monitor holds the capture service's ShotRef since #396 step 92, and
+// names the session by its folder only.) A trailing separator, a doubled one,
 // a "." step, and on Windows a backslash or another case (C:\ against c:/) is the SAME folder, and must never refuse
 // a reading (sameFolder: cleaned, and case-insensitive on Windows).
 static void spellingsReachTheShot()
@@ -1298,7 +1284,7 @@ static void spellingsReachTheShot()
 #endif
     double speed = 80.0;
     for (const QString &spelt : spellings) {
-        // As LaunchMonitorController::completeCapture does it: the repository's edge, then the door.
+        // The repository's edge, then the door.
         speed += 1.0;
         lm::LaunchMonitorReading r = reading("c19");
         r.clubheadSpeed = speed;
@@ -1310,6 +1296,125 @@ static void spellingsReachTheShot()
         check(QStringLiteral("C19e \"%1\": the same Shot, reached and saved (club speed %2)").arg(spelt).arg(got),
               found == ref && f.reached && f.result.ok() && got == speed);
     }
+}
+
+// ── C20: a shot capture wrote nothing for gets its first document from its reading, through its Shot (#396 step 92) ──
+//
+// The launch monitor writes no shot file. A reading into a Shot with no document is refused (NoDocument) unless the
+// caller hands the device-only facts: then the Shot writes the device-only Recording (R-REC-8) through the repository,
+// with its own golfer (its Session's athlete, whatever the caller says) and that golfer's handedness (J-101), its
+// identity from its ShotRef and folder, and its kind from how it was added;
+// its Session announces it (EVT-01, once; never EVT-22), and a later reading is a late part (EVT-22). A device-only
+// document with no handedness (one written before it was recorded) reads "", and nothing is guessed.
+static void firstDocumentFromTheReading()
+{
+    std::printf("\nC20: a shot with no document: its first document from its reading, through its Shot\n");
+    Rig rig;
+    Session *s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+    check(QStringLiteral("C20a a session"), s != nullptr);
+    if (!s) return;
+    QStringList added;
+    QObject::connect(s, &Session::shotAdded, s, [&](const ShotRef &r) { added << ev("EVT-01", r); }, Qt::DirectConnection);
+    AthleteRecord lefty = rig.athlete->record();
+    lefty.handedness = QStringLiteral("Left");
+    check(QStringLiteral("C20a2 the session's golfer is left-handed"), rig.athlete->editRecord(lefty).ok());
+
+    SwingAllocation a;
+    Shot *shot = s->addShot(recording::ShotKind::Captured, &a);   // a camera shot that saved nothing
+    check(QStringLiteral("C20b an allocated camera shot, no document"), shot && !QFile::exists(a.swingFolder + QStringLiteral("/swing.json")));
+    if (!shot) return;
+    rig.listen(shot);
+    const ShotRef ref = shot->ref();
+
+    WriteResult w = shot->completeCapture(reading("d20"));
+    check(QStringLiteral("C20c without the device-only facts: refused (NoDocument), nothing written, no event"),
+          w.status == WriteResult::Status::NoDocument && SwingStore::load(a.swingFolder).isEmpty() && rig.events.isEmpty()
+              && added.isEmpty());
+
+    DeviceOnlyMeta meta;
+    meta.athleteName = QStringLiteral("Someone Else");   // the caller's golfer is not the shot's: never written
+    meta.athleteUuid = AthleteId(QUuid::createUuid()).toString();
+    meta.handedness  = QStringLiteral("Right");
+    meta.club        = QStringLiteral("7I");
+    meta.sessionType = 0;
+    w = shot->completeCapture(reading("d20"), QJsonObject(), nullptr, &meta);
+    const QJsonObject root = SwingStore::load(a.swingFolder);
+    check(QStringLiteral("C20d with them: the device-only document is written (%1)").arg(w.error),
+          w.changed() && root[QStringLiteral("capture")].toObject()[QStringLiteral("shotSource")].toString() == QStringLiteral("launchMonitor"));
+    check(QStringLiteral("C20e …its own golfer, the session's athlete, with that golfer's handedness (not the caller's)"),
+          root[QStringLiteral("athlete")].toObject()[QStringLiteral("handedness")].toString() == QStringLiteral("Left")
+              && root[QStringLiteral("athlete")].toObject()[QStringLiteral("name")].toString() == QStringLiteral("Command Golfer")
+              && root[QStringLiteral("athlete")].toObject()[QStringLiteral("uuid")].toString() == rig.athlete->id().toString());
+    check(QStringLiteral("C20f …its identity its own: %1 #%2 in %3")
+              .arg(root[QStringLiteral("swing")].toObject()[QStringLiteral("id")].toString())
+              .arg(root[QStringLiteral("swing")].toObject()[QStringLiteral("index")].toInt())
+              .arg(root[QStringLiteral("session")].toObject()[QStringLiteral("dir")].toString()),
+          root[QStringLiteral("swing")].toObject()[QStringLiteral("id")].toString() == a.swingName
+              && root[QStringLiteral("swing")].toObject()[QStringLiteral("index")].toInt() == ref.swingNumber()
+              && root[QStringLiteral("session")].toObject()[QStringLiteral("dir")].toString() == QFileInfo(s->entry()->folder).fileName());
+    check(QStringLiteral("C20g …no kind recorded for a camera shot rescued (a phone clip may still join it); device-only by its document"),
+          !root.contains(QStringLiteral("shotKind")) && shot->documentIsDeviceOnly());
+    check(QStringLiteral("C20h its Session announces it once (EVT-01), and the Shot emits no EVT-22"),
+          added == QStringList{ ev("EVT-01", ref) } && rig.events.isEmpty());
+    check(QStringLiteral("C20i its summary reads the reading's device, and the handedness"),
+          shot->summary().ok && !shot->summary().lmDevice.isEmpty());
+    check(QStringLiteral("C20j a saved shot is never withdrawn"), !s->withdrawShot(ref).ok());
+
+    lm::LaunchMonitorReading later = reading("d20");
+    later.clubheadSpeed = 84.0;
+    w = shot->completeCapture(later, QJsonObject(), nullptr, &meta);
+    check(QStringLiteral("C20k a later reading is a late part: EVT-22, no second EVT-01"),
+          w.changed() && rig.events == QStringList{ ev("EVT-22", ref) } && added.size() == 1);
+
+    // A standalone shot: added for the reading alone, so its document records its kind.
+    SwingAllocation b;
+    Shot *standalone = s->addShot(recording::ShotKind::DeviceOnly, &b);
+    w = standalone ? standalone->completeCapture(reading("d21"), QJsonObject(), nullptr, &meta) : WriteResult{};
+    check(QStringLiteral("C20l a standalone shot records its kind (shotKind deviceOnly)"),
+          w.changed() && SwingStore::load(b.swingFolder)[QStringLiteral("shotKind")].toString() == QStringLiteral("deviceOnly"));
+
+    // Backwards compatible: a device-only document with no handedness (as the store wrote it before step 92) reads "".
+    SwingAllocation c;
+    Shot *older = s->addShot(recording::ShotKind::Captured, &c);
+    DeviceOnlyMeta none = meta;
+    none.handedness.reset();
+    w = older ? rig.recordings->create(older->ref(), reading("d22"), none) : WriteResult{};
+    const PersistedShot back = SwingDocReader::readSwingJson(c.swingFolder);
+    check(QStringLiteral("C20m an older device-only document with no handedness reads \"\" (\"%1\")").arg(back.handedness),
+          w.changed() && !SwingStore::load(c.swingFolder)[QStringLiteral("athlete")].toObject().contains(QStringLiteral("handedness"))
+              && back.ok && back.handedness.isEmpty());
+
+    // Its club and session type are the ones it carried at its trigger (ShotTriggerFacts), never the caller's.
+    SwingAllocation e;
+    Shot *hit = s->addShot(recording::ShotKind::Captured, &e, ShotTriggerFacts{ QStringLiteral("7 IRON"), 2 });
+    DeviceOnlyMeta later7 = meta;
+    later7.club        = QStringLiteral("DRIVER");   // the app's club by the time the reading lands: never written
+    later7.sessionType = 0;
+    w = hit ? hit->completeCapture(reading("d24"), QJsonObject(), nullptr, &later7) : WriteResult{};
+    const QJsonObject r24 = SwingStore::load(e.swingFolder);
+    check(QStringLiteral("C20o the club and the session type it was hit with: \"%1\", %2")
+              .arg(r24[QStringLiteral("review")].toObject()[QStringLiteral("club")].toString())
+              .arg(r24[QStringLiteral("capture")].toObject()[QStringLiteral("sessionType")].toInt(-99)),
+          w.changed() && r24[QStringLiteral("review")].toObject()[QStringLiteral("club")].toString() == QStringLiteral("7 IRON")
+              && r24[QStringLiteral("capture")].toObject()[QStringLiteral("sessionType")].toInt(-99) == 2);
+    // With follow-club, the club the device named for this reading is the shot's.
+    SwingAllocation f5;
+    Shot *followed = s->addShot(recording::ShotKind::Captured, &f5, ShotTriggerFacts{ QStringLiteral("7 IRON"), 2 });
+    w = followed ? followed->completeCapture(reading("d25"), QJsonObject{ { QStringLiteral("name"), QStringLiteral("5 IRON") } },
+                                             nullptr, &later7)
+                 : WriteResult{};
+    check(QStringLiteral("C20p follow-club: the club the device named for the reading"),
+          w.changed() && SwingStore::load(f5.swingFolder)[QStringLiteral("review")].toObject()[QStringLiteral("club")].toString()
+                             == QStringLiteral("5 IRON"));
+
+    // Through the door, as the launch monitor reaches it: the same.
+    SwingAllocation d;
+    Shot *viaDoor = s->addShot(recording::ShotKind::Captured, &d);
+    const ForwardResult f = viaDoor ? rig.app->completeCapture(s->entry()->folder, viaDoor->ref(), reading("d23"),
+                                                               QJsonObject(), nullptr, &meta)
+                                    : ForwardResult{};
+    check(QStringLiteral("C20n through the door: reached, written, announced"),
+          f.reached && f.result.changed() && added.contains(ev("EVT-01", viaDoor->ref())));
 }
 
 int main(int argc, char **argv)
@@ -1334,6 +1439,7 @@ int main(int argc, char **argv)
     lateWriteAfterASwitch();
     measurementsFollowTheShot();
     spellingsReachTheShot();
+    firstDocumentFromTheReading();
     std::printf("\n%s: %d of %d checks failed\n", g_fail ? "FAIL" : "PASS", g_fail, g_run);
     return g_fail ? 1 : 0;
 }

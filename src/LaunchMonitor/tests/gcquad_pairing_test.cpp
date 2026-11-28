@@ -44,6 +44,13 @@ LaunchMonitorReading readingWithId(const QString &id, double clubSpeedMph = 90.0
     return r;
 }
 
+// The shot a swing became: one session, its swing number `n` (the pairing names a shot by its ShotRef, never a folder).
+pinpoint::ShotRef shotNo(int n)
+{
+    static const pinpoint::SessionId session = pinpoint::SessionId::create();
+    return pinpoint::ShotRef(session, n);
+}
+
 QByteArray csvFor(const QString &shotId, double clubSpeedMps = 38.978607)
 {
     return QByteArray("Shot ID, Club, Club head Speed (m/s), Total Spin (rpm)\r\n")
@@ -71,7 +78,7 @@ TEST(ShotPairing, DiscardsAReadingWhenNothingIsArmed)
     ShotPairing p;
     const auto offer = p.offerReading(readingWithId(QStringLiteral("1")));
     EXPECT_EQ(offer.disposition, ShotPairing::Disposition::Discarded);
-    EXPECT_TRUE(offer.swingDir.isEmpty());
+    EXPECT_TRUE(offer.shot.isNull());
 }
 
 TEST(ShotPairing, ParksAReadingThatArrivesBeforeTheSwingIsOnDisk)
@@ -86,7 +93,7 @@ TEST(ShotPairing, ParksAReadingThatArrivesBeforeTheSwingIsOnDisk)
     EXPECT_TRUE(p.hasParked());
     EXPECT_FALSE(p.armed());                       // claimed, so no longer waiting
 
-    const auto flushed = p.noteSwingDir(QStringLiteral("/lib/a/s1/swing_0001"));
+    const auto flushed = p.noteShot(shotNo(1));
     ASSERT_TRUE(flushed.has_value());
     EXPECT_EQ(flushed->deviceShotId.toStdString(), "1");
     EXPECT_FALSE(p.hasParked());
@@ -98,11 +105,11 @@ TEST(ShotPairing, ClaimsOutrightWhenTheReadingArrivesDuringReplay)
     // running. There is nothing to park — write it now.
     ShotPairing p;
     p.noteShotDetected();
-    EXPECT_FALSE(p.noteSwingDir(QStringLiteral("/lib/a/s1/swing_0002")).has_value());
+    EXPECT_FALSE(p.noteShot(shotNo(2)).has_value());
 
     const auto offer = p.offerReading(readingWithId(QStringLiteral("2")));
     EXPECT_EQ(offer.disposition, ShotPairing::Disposition::Claimed);
-    EXPECT_EQ(offer.swingDir.toStdString(), "/lib/a/s1/swing_0002");
+    EXPECT_EQ(offer.shot, shotNo(2));
     EXPECT_FALSE(p.hasParked());
 }
 
@@ -117,7 +124,7 @@ TEST(ShotPairing, ANewShotDisplacesASwingStillWaiting)
     const auto offer = p.offerReading(readingWithId(QStringLiteral("77")));
     ASSERT_EQ(offer.disposition, ShotPairing::Disposition::Parked);
 
-    const auto flushed = p.noteSwingDir(QStringLiteral("/lib/a/s1/swing_B"));
+    const auto flushed = p.noteShot(shotNo(3));
     ASSERT_TRUE(flushed.has_value());
     EXPECT_EQ(flushed->deviceShotId.toStdString(), "77");   // it went to B
 }
@@ -148,7 +155,7 @@ TEST(ShotPairing, WaitsIndefinitelyWithNoTimeout)
 
 TEST(ShotPairing, DropsAParkedReadingWhenTheShotFails)
 {
-    // Analysis or export failed, so no swingDir will ever arrive. The reading has
+    // Analysis or export failed, so no Shot will ever be known. The reading has
     // nowhere to go and must not attach itself to the next swing.
     ShotPairing p;
     p.noteShotDetected();
@@ -158,13 +165,13 @@ TEST(ShotPairing, DropsAParkedReadingWhenTheShotFails)
     p.noteShotFailed();
     EXPECT_FALSE(p.hasParked());
     EXPECT_FALSE(p.armed());
-    EXPECT_FALSE(p.noteSwingDir(QStringLiteral("/lib/a/s1/swing_next")).has_value());
+    EXPECT_FALSE(p.noteShot(shotNo(4)).has_value());
 }
 
 TEST(ShotPairing, AParkedReadingDoesNotLeakIntoTheNextSwing)
 {
     // Same hazard by the other route: the shot never reported failure, it just never
-    // produced a swingDir before the next ball was struck.
+    // reached its Shot before the next ball was struck.
     ShotPairing p;
     p.noteShotDetected();
     ASSERT_EQ(p.offerReading(readingWithId(QStringLiteral("4"))).disposition,
@@ -172,7 +179,7 @@ TEST(ShotPairing, AParkedReadingDoesNotLeakIntoTheNextSwing)
 
     p.noteShotDetected();                                  // next swing
     EXPECT_FALSE(p.hasParked());
-    EXPECT_FALSE(p.noteSwingDir(QStringLiteral("/lib/a/s1/swing_next")).has_value());
+    EXPECT_FALSE(p.noteShot(shotNo(4)).has_value());
 }
 
 // ════════════════════════════════════════ ShotPairing, with a stated contact time ══
@@ -232,7 +239,7 @@ TEST(ShotPairingTimed, TheDroppedThenMissedShotNoLongerPairsWrongly)
     p.noteShotDetected(kT0);                    // swing A armed; Premier never reports A
     const auto b = p.offerReading(timedReading(QStringLiteral("B"), kT0 + 7000));
     EXPECT_EQ(b.disposition, ShotPairing::Disposition::Discarded);
-    EXPECT_FALSE(p.noteSwingDir(QStringLiteral("/swings/A")).has_value());
+    EXPECT_FALSE(p.noteShot(shotNo(5)).has_value());
 }
 
 TEST(ShotPairingTimed, WithoutBothTimesOrderAloneDecides)
@@ -258,10 +265,80 @@ TEST(ShotPairingTimed, AFullerReadingReplacesTheParkedOneInPlace)
     whole.faceAngle = -2.0;
     EXPECT_TRUE(p.replaceParked(whole));
     EXPECT_FALSE(p.replaceParked(timedReading(QStringLiteral("other"), kT0)));
-    const auto flushed = p.noteSwingDir(QStringLiteral("/swings/1"));
+    const auto flushed = p.noteShot(shotNo(6));
     ASSERT_TRUE(flushed);
     ASSERT_TRUE(flushed->faceAngle);
     EXPECT_DOUBLE_EQ(*flushed->faceAngle, -2.0);
+}
+
+// ═══════════════════════════════════════════════ ShotPairing, a shot dropped (#396 step 92) ══
+//
+// The golfer dropped the shot ("End anyway" or "Close anyway" before its analysis was done, a quit) or it was stopped
+// at the pause: it is never saved, so its reading is never written. A reading already parked for it is let go at the
+// drop; one still to come is the dropped shot's by order, so it is absorbed: never parked, claimed or offered on as
+// a reading no shot was waiting for (no standalone shot, no missed-swing notice). The next shot arms as before.
+
+TEST(ShotPairing, ADropLetsGoOfTheReadingParkedForIt)
+{
+    ShotPairing p;
+    p.noteShotDetected();
+    ASSERT_EQ(p.offerReading(readingWithId(QStringLiteral("1"))).disposition, ShotPairing::Disposition::Parked);
+    p.noteShotDropped();
+    EXPECT_FALSE(p.hasParked());   // nothing waits for a swing that will never be saved
+    EXPECT_FALSE(p.armed());
+    // Its reading came: a later one is not the dropped shot's, and is offered on as before.
+    EXPECT_EQ(p.offerReading(readingWithId(QStringLiteral("2"))).disposition, ShotPairing::Disposition::Discarded);
+}
+
+TEST(ShotPairing, ADroppedShotsLateReadingIsAbsorbed)
+{
+    ShotPairing p;
+    p.noteShotDetected();
+    p.noteShotDropped();
+    const auto offer = p.offerReading(readingWithId(QStringLiteral("3")));
+    EXPECT_EQ(offer.disposition, ShotPairing::Disposition::Absorbed);
+    EXPECT_FALSE(p.hasParked());
+    EXPECT_TRUE(offer.shot.isNull());
+    // Once: the reading after it is nobody's.
+    EXPECT_EQ(p.offerReading(readingWithId(QStringLiteral("4"))).disposition, ShotPairing::Disposition::Discarded);
+}
+
+TEST(ShotPairing, TheNextShotArmsAfterADrop)
+{
+    ShotPairing p;
+    p.noteShotDetected();
+    p.noteShotDropped();
+    p.noteShotDetected();   // the next ball
+    EXPECT_EQ(p.offerReading(readingWithId(QStringLiteral("5"))).disposition, ShotPairing::Disposition::Parked);
+    const auto flushed = p.noteShot(shotNo(7));
+    ASSERT_TRUE(flushed.has_value());
+    EXPECT_EQ(flushed->deviceShotId.toStdString(), "5");
+}
+
+TEST(ShotPairing, ADroppedShotStillChecksAStatedContactTime)
+{
+    // A reading for a LATER shot (past the window) is that shot's, not the dropped one's: it disarms and is offered on,
+    // as for any armed swing.
+    ShotPairing p;
+    p.noteShotDetected(1'000'000);
+    p.noteShotDropped();
+    LaunchMonitorReading later = readingWithId(QStringLiteral("6"));
+    later.contactAtMs = 1'000'000 + ShotPairing::kContactWindowMs + 500;
+    EXPECT_EQ(p.offerReading(later).disposition, ShotPairing::Disposition::Discarded);
+    EXPECT_FALSE(p.armed());
+    // One inside the window is the dropped shot's own.
+    p.noteShotDetected(2'000'000);
+    p.noteShotDropped();
+    LaunchMonitorReading own = readingWithId(QStringLiteral("7"));
+    own.contactAtMs = 2'000'000 + 200;
+    EXPECT_EQ(p.offerReading(own).disposition, ShotPairing::Disposition::Absorbed);
+}
+
+TEST(ShotPairing, ADropWithNothingArmedChangesNothing)
+{
+    ShotPairing p;
+    p.noteShotDropped();
+    EXPECT_EQ(p.offerReading(readingWithId(QStringLiteral("8"))).disposition, ShotPairing::Disposition::Discarded);
 }
 
 // ═════════════════════════════════════════════════════════ GcQuadMonitor ══════

@@ -62,6 +62,9 @@
 //   setShotIntent(intent)        the shot intent ("" = none)                               EVT-07
 //   completeCapture(part)        a late part: a launch monitor reading (and follow-club), or a phone clip's
 //                                stream (R-REC-2)                                         EVT-22
+//                                …or, for a reading into a shot capture wrote no document for, and only when the
+//                                caller says so (its DeviceOnlyMeta), the shot's first document: the device-only
+//                                Recording (R-REC-1, R-REC-8; #396 step 92), announced by its Session  EVT-01
 //   setMarkupTruth(view, json)   the video markup's ground truth (FILE-SHOT-12); no event (DEC-187: IM-S3-9);
 //                                markupTruth(view) reads it back, kept nowhere (refactor 5.7d)
 //   applyAnalysis(outcome)       re-analysis's write-back: the analysis and both integrity verdicts a pass
@@ -176,8 +179,17 @@ public:
                              bool keepEmpty, const SaveLater &later);
     // EVT-22, on a late part (R-REC-2). The reading's `followedClub` and `clubReplaced` as
     // RecordingRepository::completeCapture's (follow-club, DEC-82).
+    // A SHOT WITH NO DOCUMENT (#396 step 92): capture wrote none (a camera-less shot, a failed one) or the shot was added
+    // for the reading alone (the standalone shot). With `ifNoDocument` the reading is then the shot's whole Recording:
+    // the device-only document is written through RecordingRepository::create (R-REC-8) — `ifNoDocument` the reading's
+    // wall clock; the Shot adds its kind (standalone when it was added device-only), its golfer (its Session's athlete:
+    // name, id and handedness) and its club and session type as they were at its trigger (ShotTriggerFacts; the club
+    // the device named, `followedClub`, when follow-club names one: the reading's own fact) — and its Session announces it (EVT-01, once), not EVT-22. Without it, a shot with no
+    // document refuses the reading (NoDocument), as before: a late part is never a first document by accident. The
+    // caller holds a reading until capture's own write has landed or failed (the launch monitor's pairing), so the
+    // two never race (the repository's create refuses an existing document either way).
     WriteResult completeCapture(const lm::LaunchMonitorReading &reading, const QJsonObject &followedClub = {},
-                                bool *clubReplaced = nullptr);
+                                bool *clubReplaced = nullptr, const DeviceOnlyMeta *ifNoDocument = nullptr);
     WriteResult completeCapture(const StreamArrival &arrival);
     // The markup truth (FILE-SHOT-12), written whole; no event (DEC-187: IM-S3-9).
     WriteResult setMarkupTruth(TruthView view, const QJsonObject &truth);
@@ -229,6 +241,9 @@ private:
     ShotRef                                    m_ref;
     ShotDoors                                  m_doors;
     mutable std::optional<recording::ShotKind> m_kind;
+    // What it carried at its trigger (Session::addShot): its club and the session's type. Unset for a shot listed from
+    // disk, whose document (if any) records them; a device-only document written for one then records none.
+    std::optional<ShotTriggerFacts>            m_trigger;
     ShotSummary                                m_summary;
     bool                                       m_summaryRead = false;   // m_summary holds a read (ok) summary
     analysis::MeasurementSet                   m_measurements;

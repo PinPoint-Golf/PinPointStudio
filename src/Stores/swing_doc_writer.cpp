@@ -982,8 +982,9 @@ WriteResult SwingDocWriter::writeDeviceOnlySwing(const QString &swingDir,
     if (meta.standalone)
         header.kind = recording::ShotKind::DeviceOnly;
     header.swing   = RecordingHeader::Identity{ meta.swingId, meta.swingIndex };
-    // No handedness, no height: the meta does not carry them, and none is invented.
-    header.athlete = RecordingHeader::Athlete{ meta.athleteName, meta.athleteUuid, std::nullopt, 0.0 };
+    // The golfer's handedness when the meta carries it (J-101; #396 step 92), as a camera shot records it; no height:
+    // the meta does not carry it, and none is invented.
+    header.athlete = RecordingHeader::Athlete{ meta.athleteName, meta.athleteUuid, meta.handedness, 0.0 };
     header.sessionDir = meta.sessionId;   // the session FOLDER name
     // t0_us is 0, not a buffer instant: there IS no buffer. Every t_us in this document
     // is therefore already window-relative, which is the domain every reader expects.

@@ -93,8 +93,9 @@
 //
 // ITS CALLERS (step 3.4a-ii): capture (ShotProcessor, the capture service, which holds the Session it captures
 // into: BRIEF §4.8) starts, resumes and ends through its Athlete and this Session, and allocates every shot —
-// a camera shot's and the launch monitor's — through addShot; capture and the launch monitor report each
-// shot's first document (shotDocumentWritten). The carousel trashes a swing of a session its Athlete holds through
+// a camera shot's and the launch monitor's — through addShot; capture reports each shot's first document it writes
+// (shotDocumentWritten), and a Shot that writes its own first document from a reading reports it too
+// (Shot::completeCapture's device-only document: #396 step 92). The carousel trashes a swing of a session its Athlete holds through
 // trashShot (refactor step 3.4b-ii), so the collection sees it; a session no Athlete holds keeps today's trash (N1).
 //
 // Domain model ring (src/DomainModel): names no store type.
@@ -144,7 +145,9 @@ public:
     Shot       *addShot(recording::ShotKind kind, WriteResult *result = nullptr);
     // The same, handing back the whole allocation (its result, folder and names) for the capture service,
     // which writes the shot's media into the folder itself (until the platform refactor: capture).
-    Shot       *addShot(recording::ShotKind kind, SwingAllocation *allocation);
+    // `trigger`: what the shot carried at its trigger (its club and the session's type), kept by the Shot until its
+    // document records them (ShotTriggerFacts; #396 step 92).
+    Shot       *addShot(recording::ShotKind kind, SwingAllocation *allocation, const ShotTriggerFacts &trigger = {});
     bool        shotDocumentWritten(const ShotRef &ref);
     WriteResult trashShot(const ShotRef &ref, QString *where = nullptr);
     // AN ALLOCATION WITHDRAWN (#396 step 90; LC-SHOT): a shot allocated at its trigger and dropped before anything of it

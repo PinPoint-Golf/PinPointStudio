@@ -18,6 +18,7 @@
 #pragma once
 
 #include "../../Vocabulary/LaunchMonitor/launch_monitor_reading.h"
+#include "../../Vocabulary/Identity/identity.h"   // ShotRef: the shot a reading belongs to, never its folder
 
 #include <QString>
 
@@ -45,8 +46,8 @@ namespace pinpoint::lm {
 // The second problem is that the row usually arrives before there is anywhere to
 // put it. ShotProcessor writes swing.json only after both its workers finish, and
 // analysis alone runs 12-37 s, so the reading is normally in hand long before a
-// swingDir exists. A claimed reading with no destination is therefore PARKED and
-// flushed by noteSwingDir(). It can equally arrive after — during first replay —
+// document exists. A claimed reading with no destination is therefore PARKED and
+// flushed by noteShot(). It can equally arrive after — during first replay —
 // in which case the destination is already known and it is claimed outright.
 //
 // WHY A SINGLE SLOT IS ENOUGH. ShotProcessor handles exactly one shot at a time,
@@ -77,9 +78,10 @@ class ShotPairing
 {
 public:
     enum class Disposition {
-        Claimed,    // belongs to `swingDir`, write it now
-        Parked,     // belongs to the armed swing, held until noteSwingDir()
+        Claimed,    // belongs to `shot`, write it now
+        Parked,     // belongs to the armed swing, held until noteShot()
         Discarded,  // nothing was armed — not ours to attribute
+        Absorbed,   // the reading of a shot that was dropped: never written, and nothing else (noteShotDropped)
     };
 
     // How far a stated contact time may sit from our impact and still be this swing's. A
@@ -94,7 +96,7 @@ public:
 
     struct Offer {
         Disposition disposition = Disposition::Discarded;
-        QString     swingDir;   // set only for Claimed
+        ShotRef     shot;       // set only for Claimed
         TimeCheck   timeCheck = TimeCheck::None;
         std::optional<qint64> contactDeltaMs;   // reading contact − our impact, when both known
     };
@@ -105,9 +107,10 @@ public:
     void noteShotDetected(std::optional<qint64> impactUtcMs = std::nullopt)
     {
         m_armed = true;
+        m_dropped = false;
         m_impactUtcMs = impactUtcMs;
-        m_swingDir.clear();
-        // A parked reading here means the previous swing never reached a swingDir
+        m_shot = {};
+        // A parked reading here means the previous swing never reached its document
         // (its analysis or export failed). It has nowhere to go.
         m_parked.reset();
     }
@@ -123,20 +126,25 @@ public:
         if (m_impactUtcMs && reading.contactAtMs) {
             delta = *reading.contactAtMs - *m_impactUtcMs;
             if (*delta < -kContactWindowMs)
-                return { Disposition::Discarded, QString(), TimeCheck::BeforeImpact, delta };
+                return { Disposition::Discarded, ShotRef(), TimeCheck::BeforeImpact, delta };
             if (*delta > kContactWindowMs) {
                 m_armed = false;                // this swing's reading is never coming
-                return { Disposition::Discarded, QString(), TimeCheck::AfterWindow, delta };
+                m_dropped = false;
+                return { Disposition::Discarded, ShotRef(), TimeCheck::AfterWindow, delta };
             }
             check = TimeCheck::Matched;
         }
         m_armed = false;
 
-        if (!m_swingDir.isEmpty())
-            return { Disposition::Claimed, m_swingDir, check, delta };
+        if (m_dropped) {
+            m_dropped = false;
+            return { Disposition::Absorbed, ShotRef(), check, delta };
+        }
+        if (!m_shot.isNull())
+            return { Disposition::Claimed, m_shot, check, delta };
 
         m_parked = reading;
-        return { Disposition::Parked, QString(), check, delta };
+        return { Disposition::Parked, ShotRef(), check, delta };
     }
 
     // A later, fuller statement of the reading already parked (the same deviceShotId —
@@ -152,9 +160,10 @@ public:
     }
 
     // The armed swing reached disk. Returns a reading if one was parked for it.
-    std::optional<LaunchMonitorReading> noteSwingDir(const QString &swingDir)
+    // The armed swing's Shot is known (its document written, or none to be written: the rescue).
+    std::optional<LaunchMonitorReading> noteShot(const ShotRef &shot)
     {
-        m_swingDir = swingDir;
+        m_shot = shot;
         if (!m_parked)
             return std::nullopt;
         auto out = m_parked;
@@ -162,13 +171,34 @@ public:
         return out;
     }
 
-    // The shot failed before producing a swingDir. Anything held for it is dropped.
+    // The shot failed before it had a Shot (its allocation failed). Anything held for it is dropped.
     void noteShotFailed()
     {
         m_armed = false;
+        m_dropped = false;
         m_impactUtcMs.reset();
         m_parked.reset();
-        m_swingDir.clear();
+        m_shot = {};
+    }
+
+    // The armed shot was dropped (#396 step 92): the golfer's "End anyway" or "Close anyway" before its analysis was
+    // done, a quit, or a shot stopped at the pause. It is never saved, so its reading is never written. One already
+    // parked is let go now (its reading has come: nothing is armed after it). One still to come is the dropped shot's
+    // by order, and is ABSORBED when it arrives: never parked or claimed, and never offered on as a reading nothing
+    // was waiting for (Discarded), which would make it a standalone shot or a missed-swing notice. The contact-time
+    // check still applies. The next shot arms as before.
+    void noteShotDropped()
+    {
+        if (!m_armed && !m_parked) {
+            m_shot = {};
+            return;   // nothing waited for the shot (its reading came and went, or nothing was armed)
+        }
+        const bool readingCame = m_parked.has_value();
+        m_parked.reset();
+        m_shot = {};
+        m_dropped = m_armed && !readingCame;
+        if (readingCame)
+            m_armed = false;
     }
 
     bool armed()      const { return m_armed; }
@@ -176,8 +206,9 @@ public:
 
 private:
     bool    m_armed = false;
+    bool    m_dropped = false;                      // the armed shot was dropped: its reading is absorbed
     std::optional<qint64> m_impactUtcMs;           // our impact, wall clock, when known
-    QString m_swingDir;                             // "" until shotProcessed
+    ShotRef m_shot;                                 // null until the armed swing's Shot is known
     std::optional<LaunchMonitorReading> m_parked;   // claimed, awaiting a destination
 };
 

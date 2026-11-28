@@ -76,6 +76,14 @@ CaptureAthlete readCaptureAthlete(const AthleteController *athlete, const Sessio
     return a;
 }
 
+pinpoint::ShotTriggerFacts triggerFactsOf(const SessionController *session, int sessionType)
+{
+    pinpoint::ShotTriggerFacts f;
+    f.club        = session ? session->activeClub() : QString();
+    f.sessionType = sessionType >= 0 ? sessionType : (session ? session->activeSessionType() : -1);
+    return f;
+}
+
 AthleteIdentity athleteIdentity(const AthleteController *athlete)
 {
     // The token the session store composes the athlete's folder from (refactor step 2.3): the folder's

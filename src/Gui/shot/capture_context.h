@@ -68,7 +68,8 @@
 #include "shot_outcome.h"                          // PersistPath
 
 class AppSettings;
-namespace pinpoint::rig { struct RigOtherFacts; }   // rig_state.h: the Rig's other facts, the learned prior among them
+namespace pinpoint::rig { struct RigOtherFacts; }
+namespace pinpoint { struct ShotTriggerFacts; }   // recording_repository.h: what a shot carries from its trigger   // rig_state.h: the Rig's other facts, the learned prior among them
 class AthleteController;
 class CameraInstance;
 class ImuManager;
@@ -95,6 +96,10 @@ struct CaptureAthlete {
     // (above), and a session with none records the shot UNDECLARED — never the athlete's primary club or a "DRIVER" stub.
 };
 CaptureAthlete readCaptureAthlete(const AthleteController *athlete, const SessionController *session);
+// What a shot carries from its trigger (#396 step 92): the session's declared club now, and the session type it is
+// hit in (`sessionType` the trigger's; -1 asks the session controller, for a shot the launch monitor's reading is the
+// trigger of). Kept by the Shot (ShotTriggerFacts) until its document records them.
+pinpoint::ShotTriggerFacts triggerFactsOf(const SessionController *session, int sessionType);
 
 // Who the athlete is, for the session folder (refactor step 3 moves this into the Session). `name` is
 // the token SessionStore composes the athlete folder (and the session folder's name) from:

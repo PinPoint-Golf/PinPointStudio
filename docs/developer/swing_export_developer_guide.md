@@ -895,8 +895,10 @@ session running here first (never discarding); a swing outside a session starts 
 shot and every standalone launch-monitor shot is added by `Session::addShot(kind, &allocation)` — the
 allocation handed back because capture still writes the media into the folder itself (the platform
 refactor). EVT-01 is reported when the shot's first document lands: capture's live write
-(`onSwingDocWritten`, an analysis-skipped shot's too) and the launch monitor's device-only write (the
-`setDocumentWritten` callable, a standalone shot's or the rescue of a camera shot that wrote none); the
+(`onSwingDocWritten`, an analysis-skipped shot's too) and the device-only document a reading gives a shot that has
+none (a standalone shot's, or the rescue of a camera shot that wrote none), which its `Shot` writes
+(`Shot::completeCapture` with the device-only facts) and its Session announces, the capture service hearing it
+(`ShotProcessor::onShotAnnounced`; #396 step 92); the
 phone-clip placeholder (`PpcpClipFiler::ensureSwingDocument`) is not. **D7**[^dec154] — the library
 re-pointed mid-session — is the running session's End (its empty discard included; a failed end of an old
 session whose folder is still there — a held lock, a read-only or unreadable file; `folderPresent(id)` — is

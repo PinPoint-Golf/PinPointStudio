@@ -45,10 +45,18 @@
 //   E1  End with a shot in flight, E2 End in its post-roll: it lands in the session it was hit in (#188; #396 step 90);
 //   E3  a shot dropped before its document gives its allocation back, its number not issued again; E4 End anyway on a
 //       session's only shot: nothing left, the session discarded; E5 the library re-pointed with a shot in flight (D7);
+//   LM1 a launch-monitor reading before the join, LM2 after it: the live row names its device at once, before End (#192);
+//   LM3 a camera-less shot that saves nothing, rescued by its reading (the device-only document, with the golfer's
+//       handedness; EVT-01; saved); LM4 the same with the reading after the join, and after End;
+//   LM5 a dropped shot's reading: nothing written, no notice, and the next shot pairs with its own (#396 step 92);
+//   LM6 a late reading after a switch of golfer: the document names the golfer who hit the shot;
+//   LM7 a late reading after a change of club and End: the document carries the shot's club and session type;
 //   --xfail <issue>: the known bugs, each written to the right behaviour and expected to fail: #53 (a shot whose impact
 //       lies before ready is taken).
 // The stand-ins (step 81): the camera, VideoInputStandIn, registered with the device enumerator and created only in
-// this build; the deferred source, StandInDeferredSource below, handed to the processor beside the sensor manager's.
+// this build; the deferred source, StandInDeferredSource below, handed to the processor beside the sensor manager's;
+// and the launch monitor (#396 step 92), StandInLaunchMonitor, which makeLaunchMonitor creates only in this build: the
+// rig hands it the readings it delivers to the launch monitor's controller.
 //
 // Run it: cmake -DPP_CAPTURE_RIG=ON <Debug app tree>; cmake --build <tree> --target capture_rig_test;
 //         ctest --test-dir <tree> -R capture_rig -V   (PINPOINT_LOG_STDERR=1 adds the app's log)
@@ -62,6 +70,8 @@
 #include "event_buffer.h"
 #include "imu_manager.h"
 #include "imu_sample.h"
+#include "launch_monitor_controller.h"
+#include "notification_center.h"
 #include "PpMessageLog.h"
 #include "session_controller.h"
 #include "shot_controller.h"
@@ -71,7 +81,10 @@
 #include "device_enumerator.h"
 #include "video_input_standin.h"
 #include "../../../Stores/swing_doc.h"
-#include "../../../App/app.h"                      // AthleteCallables
+#include "../../../App/app.h"                      // AthleteCallables, and the door to the Shots (App)
+#include "../../../App/session_shot_source.h"       // the carousel's port onto a Session, as main.cpp makes it
+#include "../../../LaunchMonitor/launch_monitor_standin.h"
+#include "../../../Stores/swing_store.h"
 #include "../../../DomainModel/athlete.h"
 #include "../../../DomainModel/rig.h"
 #include "../../../DomainModel/session.h"
@@ -322,6 +335,23 @@ struct Rig {
         QObject::connect(processor.get(), &ShotProcessor::shotProcessed, [this] { events << QStringLiteral("processed"); });
         QObject::connect(processor.get(), &ShotProcessor::shotFailed, [this] { events << QStringLiteral("failed"); });
         QObject::connect(processor.get(), &ShotProcessor::shotOutcome, [this] { events << QStringLiteral("outcome"); });
+        QObject::connect(processor.get(), &ShotProcessor::shotOutcome, [this](int, bool, bool, bool saved) {
+            lastSaved = saved;
+        });
+
+        // THE LAUNCH MONITOR (#396 step 92), as main.cpp wires it: its controller over the stand-in connector, the door
+        // to the Shots (`app`), the capture service's device-only shot, and the processor's terminal statements.
+        app.setAthletes([this] { return athleteStore.heldAthletes(); });
+        lm = std::make_unique<LaunchMonitorController>(&appSettings, &shotModel, &athleteController,
+                                                       sessionController.get(), cameraManager.get());
+        wireLaunchMonitor();
+        lm->setMissedSwingNotices(&notices, [] { return false; });
+        QObject::connect(processor.get(), &ShotProcessor::busyChanged, lm.get(),
+                         [this] { lm->setPipelineBusy(processor->busy()); });
+        QObject::connect(lm.get(), &LaunchMonitorController::readingApplied, [this] { ++readingsApplied; });
+        QObject::connect(lm.get(), &LaunchMonitorController::deviceOnlyShotSaved, [this] { ++deviceOnlySaved; });
+        // The carousel shows the session the app names live, through its port (main.cpp's shotSourceFor).
+        shotModel.setSourceFactory([this](const QString &folder) { return pinpoint::shotSourceOf(app.sessionAt(folder)); });
     }
     ~Rig()
     {
@@ -332,12 +362,39 @@ struct Rig {
     }
 
     // The golfer's Start, as app.state's doors make it (main.cpp): the capture session's folder, then the cameras'
-    // capture intent on, which resumes the buffer.
+    // capture intent on, which resumes the buffer; the carousel then shows that session, as app.state's live session.
     void start(bool extend = false)
     {
         processor->beginSessionFolder(/*sessionType=*/0, extend);
         cameraManager->startCapture();
+        shotModel.showSession(processor->activeSessionDir());
     }
+
+    // The launch monitor's wiring, as main.cpp's.
+    void wireLaunchMonitor();
+
+    // The stand-in connector the controller holds, and a reading delivered through it.
+    static void deliver(const pinpoint::lm::LaunchMonitorReading &reading)
+    {
+        if (auto *m = pinpoint::lm::StandInLaunchMonitor::current())
+            m->deliver(reading);
+        else
+            check(false, "the stand-in launch monitor is the controller's connector");
+    }
+
+    // A shot detected NOW (as ShotController::shotDetected reaches the processor and the launch monitor in main.cpp),
+    // without waiting for it. True when the processor took it.
+    bool trigger(int backMs = 300, int sessionType = 0)
+    {
+        const qint64 impact = pinpoint::EventBuffer::nowMicros() - qint64(backMs) * 1000;
+        lastImpactUs  = impact;
+        lastTriggerUs = pinpoint::EventBuffer::nowMicros();
+        lastTriggerWallMs = QDateTime::currentMSecsSinceEpoch();
+        processor->onShotDetected(ShotController::Source::Manual, impact, sessionType);
+        lm->onShotDetected(lastTriggerWallMs - backMs);
+        return processor->busy();
+    }
+    bool idle(int timeoutMs = 60000) { return waitFor([this] { return !processor->busy(); }, timeoutMs); }
 
     // The stand-in camera, connected and recording, as a golfer's Connect and the session's start make it (the
     // camera manager's setSelected and startAll). main() registered it with the device enumerator, so the manager
@@ -372,6 +429,7 @@ struct Rig {
         lastTriggerUs = pinpoint::EventBuffer::nowMicros();
         lastTriggerWallMs = QDateTime::currentMSecsSinceEpoch();
         processor->onShotDetected(source, impact, /*sessionType=*/0);
+        if (lm) lm->onShotDetected(lastTriggerWallMs - backMs);
         if (!processor->busy()) return false;
         return waitFor([this] { return !processor->busy(); }, timeoutMs);
     }
@@ -384,6 +442,7 @@ struct Rig {
     pinpoint::AthleteStore                   athleteStore;
     pinpoint::AthleteCallables               callables;
     AthleteController                        athleteController;
+    pinpoint::App                            app{ [this] { return athleteController.currentAthlete(); } };
     RigStore                                 rigStore;
     pinpoint::Rig                            rig;
     std::unique_ptr<ImuManager>              imuManager;
@@ -393,11 +452,15 @@ struct Rig {
     std::unique_ptr<SyntheticImuLane>        lane;
     ShotListModel                            shotModel;
     std::unique_ptr<ShotProcessor>           processor;
+    NotificationCenter                       notices;   // the launch monitor's missed-swing notice goes here
+    std::unique_ptr<LaunchMonitorController> lm;
     QVector<StandInDeferredSource *>         standInSources;   // the test's, handed to the processor (not owned)
     qint64                                   lastImpactUs = -1, lastTriggerUs = -1;   // the last swing()'s
     qint64                                   lastTriggerWallMs = -1;                  // …and its trigger on the wall clock
 
     int     processed = 0, failed = 0, outcomes = 0, announced = 0;
+    int     readingsApplied = 0, deviceOnlySaved = 0;   // the launch monitor's readingApplied, deviceOnlyShotSaved
+    bool    lastSaved = false;                           // shotOutcome's `saved`
     int     lastShotId = -1;
     bool    lastExportOk = false, lastAnalysisOk = false;
     QString lastSwingDir, lastError;
@@ -1376,6 +1439,284 @@ void caseEndAnywayAfterAnalysis(const pinpoint::test::IsolatedStores &iso)
 // while the right behaviour is NOT seen (an expected failure), fails as soon as it is (the bug is gone: make the case
 // an ordinary pin), and fails on a crash.
 
+// ── The launch monitor (#396 step 92) ──────────────────────────────────────────────────────────────────────────────
+
+void Rig::wireLaunchMonitor()
+{
+    lm->setShotCommands(&app);
+    lm->setShotMaker([this] {
+        pinpoint::SwingAllocation a;
+        processor->addDeviceOnlyShot(&a);
+        return LaunchMonitorController::NewShot{ a.ok() ? a.shot : pinpoint::ShotRef(), a.swingFolder, a.swingName,
+                                                 a.sessionFolderName, a.result.error };
+    });
+    QObject::connect(processor.get(), &ShotProcessor::shotProcessed, lm.get(), [this] {
+        lm->onShotProcessed(processor->lastShot());
+    });
+    QObject::connect(processor.get(), &ShotProcessor::shotFailed, lm.get(), [this] {
+        lm->onShotFailed(processor->lastShot());
+    });
+    QObject::connect(processor.get(), &ShotProcessor::shotDropped, lm.get(), &LaunchMonitorController::onShotDropped);
+}
+
+// A reading as the GC Quad's connector makes one.
+pinpoint::lm::LaunchMonitorReading rigReading(const QString &id, std::optional<qint64> contactAtMs = std::nullopt)
+{
+    pinpoint::lm::LaunchMonitorReading r;
+    r.deviceShotId  = id;
+    r.deviceKind    = QStringLiteral("gcquad");
+    r.readAtMs      = QDateTime::currentMSecsSinceEpoch();
+    r.contactAtMs   = contactAtMs;
+    r.clubheadSpeed = 87.2;
+    r.ballSpeed     = 121.5;
+    r.launchAngle   = 16.4;
+    return r;
+}
+
+// The carousel's one row, as a golfer sees it: whether it is its Shot's (a document behind it), and the device it names.
+struct RowSeen {
+    int     rows = 0;
+    bool    shotRow = false;
+    QString lmDevice;
+};
+RowSeen rowSeen(const Rig &r)
+{
+    RowSeen out;
+    out.rows = r.shotModel.rowCount();
+    if (out.rows < 1) return out;
+    const QModelIndex i = r.shotModel.index(0);
+    out.shotRow  = !r.shotModel.data(i, ShotListModel::SwingDirRole).toString().isEmpty();
+    out.lmDevice = r.shotModel.data(i, ShotListModel::LmDeviceRole).toString();
+    return out;
+}
+
+// The device a gcquad reading is shown as (lm_device.h): what a row and a document must name.
+QString gcquadDevice() { return pinpoint::lm::canonicalDeviceKey(QStringLiteral("gcquad")); }
+
+// LM1 and LM2 (#192): a live row's launch-monitor device. The reading lands before the shot's document (parked in its
+// post-roll, written as the join announces the shot) or after it (claimed outright). Either way the live row names the
+// device as soon as the reading is in, before End, and its document says the same.
+void caseReadingIntoTheLiveRow(const pinpoint::test::IsolatedStores &iso, bool beforeJoin)
+{
+    const char *tag = beforeJoin ? "LM1" : "LM2";
+    std::printf("%s a launch-monitor reading %s the join: the live row names its device (#192)\n", tag,
+                beforeJoin ? "before" : "after");
+    auto r = cameraRig(iso, QString::fromLatin1(tag).toLower(), /*skipAnalysis=*/true);
+    if (!r) return;
+    check(r->trigger(), QStringLiteral("%1 the shot is taken").arg(tag));
+    if (beforeJoin)
+        Rig::deliver(rigReading(QStringLiteral("q1")));
+    check(r->idle(), QStringLiteral("%1 the shot runs to its end").arg(tag));
+    check(r->processed == 1, QStringLiteral("%1 it is processed (a skip-analysis capture)").arg(tag));
+    if (!beforeJoin) {
+        check(r->readingsApplied == 0, QStringLiteral("%1 nothing applied before the reading").arg(tag));
+        Rig::deliver(rigReading(QStringLiteral("q1")));
+    }
+    const RowSeen row = rowSeen(*r);
+    check(r->readingsApplied == 1, QStringLiteral("%1 the reading is applied to the shot once").arg(tag));
+    check(row.rows == 1 && row.shotRow, QStringLiteral("%1 one row, its Shot's").arg(tag));
+    check(!gcquadDevice().isEmpty() && row.lmDevice == gcquadDevice(),
+          QStringLiteral("%1 the live row names the device at once, before End: \"%2\"").arg(tag, row.lmDevice));
+    const pinpoint::PersistedShot doc = pinpoint::SwingDocReader::readSwingJson(r->lastSwingDir);
+    check(doc.ok && doc.lmDevice == row.lmDevice, QStringLiteral("%1 the document names the same device").arg(tag));
+    r->processor->endSessionFolder();
+}
+
+// The left-handed golfer a device-only document must name (#396 step 92: handedness is the shot's).
+QString leftHandedGolfer(Rig &r)
+{
+    const QString uuid = r.athleteController.createAthlete(QStringLiteral("Lefty Rig"), QStringLiteral("Left"));
+    r.athleteController.selectAthlete(uuid);
+    check(!uuid.isEmpty() && r.athleteController.currentHandedness() == QStringLiteral("Left"),
+          "a left-handed golfer is current");
+    return uuid;
+}
+
+// What a device-only document records, read back.
+struct DeviceOnlyDoc {
+    bool    ok = false;
+    QString shotSource, shotKind, athleteName, athleteUuid, handedness, readHandedness, lmDevice, swingId, sessionDir;
+    int     swingIndex = 0;
+};
+DeviceOnlyDoc deviceOnlyDocAt(const QString &dir)
+{
+    DeviceOnlyDoc d;
+    const QJsonObject root = pinpoint::SwingStore::load(dir);
+    if (root.isEmpty()) return d;
+    d.ok          = true;
+    d.shotSource  = root[QStringLiteral("capture")].toObject()[QStringLiteral("shotSource")].toString();
+    d.shotKind    = root[QStringLiteral("shotKind")].toString();
+    const QJsonObject a = root[QStringLiteral("athlete")].toObject();
+    d.athleteName = a[QStringLiteral("name")].toString();
+    d.athleteUuid = a[QStringLiteral("uuid")].toString();
+    d.handedness  = a[QStringLiteral("handedness")].toString();
+    d.swingId     = root[QStringLiteral("swing")].toObject()[QStringLiteral("id")].toString();
+    d.swingIndex  = root[QStringLiteral("swing")].toObject()[QStringLiteral("index")].toInt();
+    d.sessionDir  = root[QStringLiteral("session")].toObject()[QStringLiteral("dir")].toString();
+    const pinpoint::PersistedShot shot = pinpoint::SwingDocReader::readSwingJson(dir);
+    d.readHandedness = shot.handedness;
+    d.lmDevice       = shot.lmDevice;
+    return d;
+}
+
+// LM3 and LM4 (#396 step 92; hand-off (1) of step 91): a camera-less shot that saves nothing, rescued by its reading.
+// Its Shot, allocated at the trigger, gets its first document from the reading: the device-only Recording, in the folder
+// it was allocated, naming the golfer and the golfer's handedness; announced once (EVT-01), the card becoming its
+// Shot's row. LM3: the reading before the join (the shot is saved after all: shotOutcome says so). LM4: after it (the
+// shot was said not saved; the reading saves it), and once more after End.
+void caseRescuedByItsReading(const pinpoint::test::IsolatedStores &iso, bool beforeJoin)
+{
+    const char *tag = beforeJoin ? "LM3" : "LM4";
+    std::printf("%s a camera-less shot rescued by its reading %s the join\n", tag, beforeJoin ? "before" : "after");
+    Rig r(iso, QString::fromLatin1(tag).toLower());
+    r.appSettings.setAutoReplayAfterCapture(false);
+    const QString golfer = leftHandedGolfer(r);
+    r.start();
+    const QString session = r.processor->activeSessionDir();
+    check(r.trigger(), QStringLiteral("%1 the shot is taken").arg(tag));
+    if (beforeJoin)
+        Rig::deliver(rigReading(QStringLiteral("d1")));
+    check(r.idle(), QStringLiteral("%1 the shot runs to its end").arg(tag));
+    check(r.failed == 1, QStringLiteral("%1 the analysis has nothing to read: the shot fails").arg(tag));
+    const QString dir = session + QStringLiteral("/swing_0001");
+    if (!beforeJoin) {
+        check(!r.lastSaved && documentsIn(session).isEmpty(),
+              QStringLiteral("%1 before its reading: said not saved, nothing written").arg(tag));
+        Rig::deliver(rigReading(QStringLiteral("d1")));
+    } else {
+        check(r.lastSaved, QStringLiteral("%1 the terminal statement says saved").arg(tag));
+    }
+    const DeviceOnlyDoc d = deviceOnlyDocAt(dir);
+    check(d.ok && documentsIn(session).size() == 1, QStringLiteral("%1 one document, in the shot's own folder").arg(tag));
+    check(d.shotSource == QStringLiteral("launchMonitor") && d.shotKind.isEmpty(),
+          QStringLiteral("%1 the launch monitor saw it; no kind recorded (a rescue may gain a phone clip): \"%2\"")
+              .arg(tag, d.shotKind));
+    check(d.swingId == QStringLiteral("swing_0001") && d.swingIndex == 1 && d.sessionDir == QFileInfo(session).fileName(),
+          QStringLiteral("%1 its identity is the allocation's: %2 #%3 in %4").arg(tag, d.swingId).arg(d.swingIndex).arg(d.sessionDir));
+    check(d.athleteName == QStringLiteral("Lefty Rig") && d.athleteUuid == golfer,
+          QStringLiteral("%1 it names the golfer").arg(tag));
+    check(d.handedness == QStringLiteral("Left") && d.readHandedness == QStringLiteral("Left"),
+          QStringLiteral("%1 it records the golfer's handedness, read back: \"%2\"").arg(tag, d.readHandedness));
+    check(r.deviceOnlySaved == 1 && r.announcedShots.size() == 1,
+          QStringLiteral("%1 saved device-only once, and announced once (EVT-01): %2").arg(tag).arg(r.announcedShots.size()));
+    const RowSeen row = rowSeen(r);
+    check(row.rows == 1 && row.shotRow && row.lmDevice == gcquadDevice(),
+          QStringLiteral("%1 its card is its Shot's row, naming the device: \"%2\"").arg(tag, row.lmDevice));
+
+    if (!beforeJoin) {
+        // After End: a second camera-less shot, its reading only after the session's End.
+        r.processor->endSessionFolder();
+        r.start();
+        const QString session2 = r.processor->activeSessionDir();
+        check(r.trigger() && r.idle(), QStringLiteral("%1 a second session's shot runs to its end").arg(tag));
+        const QString dir2 = session2 + QStringLiteral("/swing_0001");
+        r.processor->endSessionFolder();
+        Rig::deliver(rigReading(QStringLiteral("d2")));
+        const DeviceOnlyDoc d2 = deviceOnlyDocAt(dir2);
+        check(d2.ok && r.deviceOnlySaved == 2,
+              QStringLiteral("%1 a reading after End still saves its shot, in its own session").arg(tag));
+        check(d2.handedness == QStringLiteral("Left"), QStringLiteral("%1 …with the golfer's handedness").arg(tag));
+        check(r.announcedShots.size() == 2, QStringLiteral("%1 …and it is announced (EVT-01): %2").arg(tag).arg(r.announcedShots.size()));
+        return;
+    }
+    r.processor->endSessionFolder();
+}
+
+// LM6 (#396 step 92): the golfer is the shot's, bound at its trigger. A camera-less shot hit by a left-handed golfer
+// saves nothing; the golfer switches to another, right-handed one; then the shot's reading lands. Its device-only
+// document names the golfer who hit it, with that golfer's handedness, never the one current when the reading lands.
+void caseGolferIsTheShots(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("LM6 a late reading after a switch of golfer: the document names the golfer who hit the shot\n");
+    Rig r(iso, QStringLiteral("lm6"));
+    r.appSettings.setAutoReplayAfterCapture(false);
+    const QString lefty = leftHandedGolfer(r);
+    r.start();
+    const QString session = r.processor->activeSessionDir();
+    check(r.trigger() && r.idle() && r.failed == 1, "LM6 the left-handed golfer's camera-less shot saves nothing");
+    const QString righty = r.athleteController.createAthlete(QStringLiteral("Righty Rig"), QStringLiteral("Right"));
+    r.athleteController.selectAthlete(righty);
+    check(!righty.isEmpty() && r.athleteController.currentHandedness() == QStringLiteral("Right"),
+          "LM6 the golfer switches to a right-handed one");
+    Rig::deliver(rigReading(QStringLiteral("g1")));
+    const DeviceOnlyDoc d = deviceOnlyDocAt(session + QStringLiteral("/swing_0001"));
+    check(d.ok, "LM6 the late reading saves the shot");
+    check(d.handedness == QStringLiteral("Left") && d.athleteName == QStringLiteral("Lefty Rig") && d.athleteUuid == lefty,
+          QStringLiteral("LM6 …naming the golfer who hit it, left-handed: \"%1\", \"%2\"").arg(d.athleteName, d.handedness));
+    r.processor->endSessionFolder();
+}
+
+// LM7 (#396 step 92): the club and the session type are the shot's, bound at its trigger. A camera-less shot hit with the
+// 7 iron in a GRF session saves nothing; the club changes to the driver and the session ends; then its reading lands.
+// Its device-only document carries the 7 iron and the GRF type it was hit with, never the app's state when the reading
+// lands.
+void caseClubIsTheShots(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("LM7 a late reading after a change of club and End: the document carries the shot's club and type\n");
+    Rig r(iso, QStringLiteral("lm7"));
+    r.appSettings.setAutoReplayAfterCapture(false);
+    r.start();
+    const QString session = r.processor->activeSessionDir();
+    r.sessionController->setActiveClub(QStringLiteral("7 IRON"));
+    const int grf = static_cast<int>(SessionController::Type::Grf);
+    check(r.sessionController->activeClub() == QStringLiteral("7 IRON"), "LM7 the 7 iron is the club at the trigger");
+    check(r.trigger(300, grf) && r.idle() && r.failed == 1, "LM7 the camera-less shot, hit in a GRF session, saves nothing");
+    r.sessionController->setActiveClub(QStringLiteral("DRIVER"));
+    r.processor->endSessionFolder();
+    check(r.sessionController->activeClub() == QStringLiteral("DRIVER"), "LM7 the club is the driver now, and the session ended");
+    Rig::deliver(rigReading(QStringLiteral("c1")));
+    const QJsonObject root = pinpoint::SwingStore::load(session + QStringLiteral("/swing_0001"));
+    const QString club = root[QStringLiteral("review")].toObject()[QStringLiteral("club")].toString();
+    const int type = root[QStringLiteral("capture")].toObject()[QStringLiteral("sessionType")].toInt(-99);
+    check(!root.isEmpty(), "LM7 the late reading saves the shot");
+    check(club == QStringLiteral("7 IRON"), QStringLiteral("LM7 …with the club it was hit with: \"%1\"").arg(club));
+    check(type == grf, QStringLiteral("LM7 …and the session type it was hit in: %1 (GRF is %2)").arg(type).arg(grf));
+}
+
+// LM5 (#396 step 92; hand-off (2) of step 91): a dropped shot's reading. "End anyway" in the post-roll drops the shot,
+// as the golfer chose, so nothing of it is saved: a reading parked for it is let go, one that comes after the drop is
+// absorbed, neither is written, and no missed-swing notice is raised for it. The next shot pairs with its own reading.
+void caseDroppedShotsReading(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("LM5 a dropped shot's reading\n");
+    Rig r(iso, QStringLiteral("lm5"));
+    r.appSettings.setAutoReplayAfterCapture(false);
+    r.start();
+    const QString session = r.processor->activeSessionDir();
+    const auto armed = [&] { return waitFor([&] { return r.shotController->armed(); }, 10000); };
+
+    // A reading parked in the post-roll, then the drop.
+    check(r.trigger(), "LM5 the first shot is taken");
+    Rig::deliver(rigReading(QStringLiteral("x1")));
+    r.processor->finishNowBlocking();   // End anyway in its post-roll (settleSavingShot before the analysis)
+    r.cameraManager->applyCaptureIntent();
+    check(!QFileInfo::exists(session + QStringLiteral("/swing_0001")) && r.readingsApplied == 0 && r.deviceOnlySaved == 0,
+          "LM5 dropped with its reading parked: its folder is gone, nothing written");
+
+    // The drop first, the reading after it: its contact time inside the dropped shot's busy span.
+    check(armed() && r.trigger(), "LM5 the second shot is taken");
+    const qint64 contact = r.lastTriggerWallMs + 20;
+    r.processor->finishNowBlocking();
+    r.cameraManager->applyCaptureIntent();
+    Rig::deliver(rigReading(QStringLiteral("x2"), contact));
+    check(r.readingsApplied == 0 && r.deviceOnlySaved == 0 && documentsIn(session).isEmpty(),
+          "LM5 a reading after the drop: nothing written");
+    check(r.notices.countOf(QString::fromLatin1(MissedSwingNotice::kId)) == 0,
+          "LM5 …and no missed-swing notice for the shot the golfer dropped");
+
+    // The next shot pairs with its own reading: rescued into its own folder.
+    check(armed() && r.trigger(), "LM5 the third shot is taken");
+    Rig::deliver(rigReading(QStringLiteral("x3")));
+    check(r.idle(), "LM5 the third shot runs to its end");
+    const QString dir3 = session + QStringLiteral("/swing_0003");
+    const QJsonObject root = pinpoint::SwingStore::load(dir3);
+    check(root[QStringLiteral("launchMonitor")].toObject()[QStringLiteral("deviceShotId")].toString() == QStringLiteral("x3"),
+          "LM5 the next shot gets its own reading, not the dropped ones'");
+    check(documentsIn(session).size() == 1 && r.deviceOnlySaved == 1, "LM5 one document in the session: the third shot's");
+    r.processor->endSessionFolder();
+}
+
+
 // #53, what is left of its capture half under the ruling (the owner, 28 Nov 2026: one shot at a time; ready once every
 // device captures again). A shot whose impact lies BEFORE ready is taken: a detector's, or a phone's, back-dated impact
 // can name an instant when the trigger was still disarmed and the rings were still being cleared, as on 20 Oct (that
@@ -1454,6 +1795,19 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    if (args.contains(QStringLiteral("--step92"))) {   // a quick run of #396 step 92's cases alone
+        registerStandInCamera();
+        caseReadingIntoTheLiveRow(iso, /*beforeJoin=*/true);
+        caseReadingIntoTheLiveRow(iso, /*beforeJoin=*/false);
+        caseRescuedByItsReading(iso, /*beforeJoin=*/true);
+        caseRescuedByItsReading(iso, /*beforeJoin=*/false);
+        caseDroppedShotsReading(iso);
+        caseGolferIsTheShots(iso);
+        caseClubIsTheShots(iso);
+        std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "PASSED", g_fail);
+        return g_fail ? 1 : 0;
+    }
+
     if (args.contains(QStringLiteral("--step91"))) {   // a quick run of #396 step 91's cases alone
         registerStandInCamera();
         caseDeviceChangeMidShot(iso);
@@ -1489,6 +1843,13 @@ int main(int argc, char **argv)
     caseDeviceChangeMidShot(iso);
     caseDocumentNotWritten(iso);
     caseEndAnywayAfterAnalysis(iso);
+    caseReadingIntoTheLiveRow(iso, /*beforeJoin=*/true);
+    caseReadingIntoTheLiveRow(iso, /*beforeJoin=*/false);
+    caseRescuedByItsReading(iso, /*beforeJoin=*/true);
+    caseRescuedByItsReading(iso, /*beforeJoin=*/false);
+    caseDroppedShotsReading(iso);
+    caseGolferIsTheShots(iso);
+    caseClubIsTheShots(iso);
 
     std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;
