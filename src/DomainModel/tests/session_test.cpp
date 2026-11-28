@@ -53,6 +53,10 @@
 //   S3i–k (4-a review) a trashed folder gives no Session, holds none and makes nothing on disk
 //   S14 (3.4a-ii) addShot hands the capture service the whole allocation (its ShotRef, folder and names) for a
 //       device-only shot as for a captured one; its kind is the caller's; EVT-01 only on the document's report
+//   S15 (#396 step 90) withdrawShot, a dropped shot's allocation given back: its still-empty folder removed, no event,
+//       the Shot out of the collection and deleted later, its number never issued again (DEC-91); a folder that holds
+//       anything kept (Failed, the Shot still held); an announced shot refused (trash it instead); and a session whose
+//       only shot was withdrawn is empty at its End and discarded (DEC-93: a dropped shot counts as nothing recorded)
 //
 // Every trash stays in the temporary folder: the store is set with setOsTrashForTest(false), so the trashes land in
 // the library's own .pinpoint-trash (asserted in S3, S5, S8), never in the OS trash (review 1, round 2).
@@ -410,6 +414,71 @@ static void testTrashShot()
     check(QStringLiteral("S5g the next shot is swing 3, never 2 again"), three && three->swingNumber() == 3);
     check(QStringLiteral("S5h a shot not in the session is refused"),
           s->trashShot(twoRef).status == WriteResult::Status::Failed && rig.events.size() == 1);
+}
+
+// ── S15 ──────────────────────────────────────────────────────────────────────────────────────────
+static void testWithdrawShot()
+{
+    std::printf("\nS15 — withdrawShot: a dropped shot's allocation given back (#396 step 90; DEC-91, DEC-93)\n");
+    Rig rig;
+    if (!rig.valid()) { check(QStringLiteral("S15 temp dir"), false); return; }
+    Session *s = rig.athlete->startSession(kSwing, kPat);
+    if (!s) { check(QStringLiteral("S15 start"), false); return; }
+    rig.listen(s);
+    Shot *one = s->addShot();
+    Shot *two = s->addShot();
+    if (!one || !two) { check(QStringLiteral("S15 two shots"), false); return; }
+    const ShotRef oneRef = one->ref(), twoRef = two->ref();
+    const QString oneDir = rig.store.swingFolder(oneRef), twoDir = rig.store.swingFolder(twoRef);
+    QPointer<Shot> watch(two);
+    rig.events.clear();
+
+    const WriteResult r = s->withdrawShot(twoRef);
+    check(QStringLiteral("S15a the empty allocation withdrawn"), r.ok() && r.changed());
+    check(QStringLiteral("S15b its folder is gone, not trashed"), !QFileInfo::exists(twoDir) && !QDir(rig.trashDir()).exists());
+    check(QStringLiteral("S15c no event (got %1)").arg(rig.events.join(QStringLiteral(", "))), rig.events.isEmpty());
+    check(QStringLiteral("S15d out of the collection at once"), s->shot(twoRef) == nullptr && s->shots() == QList<Shot *>{ one });
+    check(QStringLiteral("S15e its object lives until the event loop runs"), !watch.isNull());
+    flushDeletes();
+    check(QStringLiteral("S15f then it is deleted"), watch.isNull());
+    Shot *three = s->addShot();
+    check(QStringLiteral("S15g the next shot is swing 3, never 2 again"), three && three->swingNumber() == 3);
+    check(QStringLiteral("S15h a shot not in the session is refused"), s->withdrawShot(twoRef).status == WriteResult::Status::Failed);
+
+    // A folder that holds anything is kept, whatever is in it.
+    QFile media(oneDir + QStringLiteral("/Face-on.mp4"));
+    check(QStringLiteral("S15i a file in the first shot's folder"), media.open(QIODevice::WriteOnly) && media.write("x") == 1);
+    media.close();
+    const WriteResult kept = s->withdrawShot(oneRef);
+    check(QStringLiteral("S15j a folder that holds a file is kept (%1)").arg(kept.error),
+          kept.status == WriteResult::Status::Failed && QFileInfo::exists(media.fileName()) && s->shot(oneRef) == one);
+    QFile hidden(rig.store.swingFolder(three->ref()) + QStringLiteral("/.hidden"));
+    check(QStringLiteral("S15k a hidden file counts too"), hidden.open(QIODevice::WriteOnly) && hidden.write("x") == 1);
+    hidden.close();
+    check(QStringLiteral("S15k2 …and that folder is kept"),
+          s->withdrawShot(three->ref()).status == WriteResult::Status::Failed && QFileInfo::exists(hidden.fileName()));
+
+    // An announced shot is saved: it can be trashed, never withdrawn.
+    Shot *four = s->addShot();
+    if (!four) { check(QStringLiteral("S15 a fourth shot"), false); return; }
+    s->shotDocumentWritten(four->ref());
+    const QString fourDir = rig.store.swingFolder(four->ref());
+    check(QStringLiteral("S15l an announced shot is refused, its folder kept"),
+          s->withdrawShot(four->ref()).status == WriteResult::Status::Failed && QFileInfo::exists(fourDir)
+              && s->shot(four->ref()) == four);
+
+    // A session whose only shot was withdrawn is empty at its End: discarded, as it was before the shot existed.
+    Session *e = rig.athlete->startSession(kSwing, kPat);
+    if (!e) { check(QStringLiteral("S15 a second session"), false); return; }
+    const QString eFolder = rig.folderOf(e->id());
+    Shot *only = e->addShot();
+    check(QStringLiteral("S15m its only shot withdrawn"), only && e->withdrawShot(only->ref()).ok());
+    const SessionId eId = e->id();
+    rig.listen(e);
+    rig.events.clear();
+    e->end();
+    check(QStringLiteral("S15n the session, empty, is discarded at its End (EVT-20, got %1)").arg(rig.events.join(QStringLiteral(", "))),
+          !QFileInfo::exists(eFolder) && rig.events.contains(QStringLiteral("EVT-20 ") + eId.toString()));
 }
 
 // ── S6 ───────────────────────────────────────────────────────────────────────────────────────────
@@ -833,6 +902,7 @@ int main(int argc, char **argv)
     testEmptyEnd();
     testAddShot();
     testTrashShot();
+    testWithdrawShot();
     testCommandOrder();
     testReachOnlyThroughSession();
     testRecordingSource();

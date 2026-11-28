@@ -37,6 +37,9 @@
 //   shotDocumentWritten(ref)   EVT-01, AT THE MOMENT D19 PICKS (DEC-168): when capture's document write has
 //                 landed, not at the allocation. Capture reports it, on this thread; the first report for
 //                 a shot in the collection emits shotAdded once, any later one nothing
+//   withdrawShot(ref)   a shot allocated at its trigger and dropped before anything of it was written: its still-empty
+//                 folder removed through SessionRepository::withdrawSwing, its number kept issued; no event, never
+//                 for an announced shot (#396 step 90; LC-SHOT "allocation withdrawn")
 //   trashShot(ref)   the swing to the trash, its number kept as the high-water, both through
 //                 SessionRepository (J-24); EVT-03; the Shot taken out of the collection and deleted LATER
 //                 (deleteLater), so a view still bound to it never touches freed memory. A swing number is
@@ -144,6 +147,12 @@ public:
     Shot       *addShot(recording::ShotKind kind, SwingAllocation *allocation);
     bool        shotDocumentWritten(const ShotRef &ref);
     WriteResult trashShot(const ShotRef &ref, QString *where = nullptr);
+    // AN ALLOCATION WITHDRAWN (#396 step 90; LC-SHOT): a shot allocated at its trigger and dropped before anything of it
+    // was written. Refused for a shot whose document was announced (EVT-01: trash it instead). Its folder goes only
+    // while it is empty (SessionRepository::withdrawSwing; one that holds anything is kept, and the result says so);
+    // its number stays issued (DEC-91). No event: the shot was never announced. The Shot leaves the collection and is
+    // deleted LATER, as trashShot's.
+    WriteResult withdrawShot(const ShotRef &ref);
     WriteResult end();
     // The session's intent (refactor step 3.4b-i; above). `held`: the caller's value of each field the file does
     // not hold yet (J-33's fallback); the edited field is always the edit's.

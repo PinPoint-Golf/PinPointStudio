@@ -21,7 +21,7 @@ the x264 encode of a real clip, and QML.
 | 5 | A trigger while busy, or with the buffer not capturing, is ignored with a log line (`:290`, `:295`) | rig ONE1 (one shot at a time, by ruling: a swing while a shot is analysed, saved or replayed is refused, and nothing of it is taken; #281 closed as by design) |
 | 6 | The post-roll timer racing a teardown is a no-op (`:322`) | not pinned: a teardown pin is SD-8t's (#396) |
 | 7 | The pause: `pauseBuffer`, abort to idle if the buffer is not paused (`:349`) | rig R1 (the buffer is paused while the window is processed); the abort: not pinned, needs a buffer torn down mid-post-roll (SD-8t) |
-| 8 | ⚠ The window's bounds are frozen at the pause, not after the gather (`:358`, `.h:408`) | rig T2 (with a deferred source holding the gather open, the window still ends at the pause) |
+| 8 | ⚠ The window's bounds are frozen at the planned pause (the trigger + the post-roll, from timestamps; the pause itself if the timer fired early), not when the timer's handler runs and not after the gather (`beginGather`; the owner, 28 Nov 2026, #396 step 90) | rig T2 (with a deferred source holding the gather open, the window ends at the trigger + 1250 ms, within 150 ms, and at the pause); T5 (a 2 s GUI stall in the 1250 ms post-roll: the window still runs from the trigger − 2750 ms to the trigger + 1250 ms) |
 | 9 | The wall-clock anchor read with the window end, in the same breath (`:371`) | rig T2 (`clock.wallclock` within a few ms of the pause, not of the save) |
 | 10 | ⚠ The resume guard goes up at the pause and is held until the window dies (`:374`, `.h:389`) | rig T2 (a resume asked for during the gather is refused) |
 | 11 | ⚠ No deferred source: the window is built at once, exactly as before deferred sources (`:389`) | rig R1 (no gather state is entered) |
@@ -49,8 +49,8 @@ the x264 encode of a real clip, and QML.
 | 28 | ⚠ Every recording input comes from the freeze's snapshot (`:807`) | rig W3 (as 18) |
 | 29 | The impact camera's keep band, gain provenance, strobe and CRF (`:891-941`) | not pinned: no impact camera stand-in |
 | 30 | The IMU device objects: aliases, rates, calibration, ⚠ placementSlot not written, ⚠ HackMotion units get their own entries and no binding fields (`:999-1222`) | not pinned in the rig: no sensor instance under the headless switch; the HackMotion half needs a real `HmInstance` |
-| 31 | The allocation: `Session::addShot` at the export, not at the trigger (`:1230-1249`) | rig W1, W2 (after the analysis; the first shot of the session begun); `--xfail 188`, `--xfail 188b` (#188: ended while it is analysed, or in its post-roll, the running session is discarded as empty and the shot lands in a new one started on demand) |
-| 32 | The session lifecycle: begin, extend, end, on demand, ⚠ the folder fixed in a session, ⚠ D7's library change, ⚠ the start's outcome (`:1252-1576`) | rig W1 (the swing lands in the session begun); `--xfail 188` (End); D7 and extend: not pinned here (`session_test` and the athlete tests hold the Session's side) |
+| 31 | The allocation: `Session::addShot` at the trigger (`allocateAtTrigger`, since #396 step 90; it was at the export), and a dropped shot's allocation withdrawn (`withdrawDroppedShot`) | rig W1, W2 (allocated in the post-roll, its folder empty at the freeze; the first shot of the session begun); E1, E2 (#188: ended while it is analysed, or in its post-roll, it lands in the session it was hit in, which is kept); E3 (a drop in the post-roll or the analysis leaves no folder, and its number is not issued again); `session_test` S15 |
+| 32 | The session lifecycle: begin, extend, end, on demand, ⚠ the folder fixed in a session, ⚠ D7's library change, ⚠ the start's outcome | rig W1 (the swing lands in the session begun); E1 (End); E4 (End anyway on a session's only shot: dropped first, the session discarded); E5 (D7 mid-shot: it lands in the old library's session); extend: not pinned here (`session_test` and the athlete tests hold the Session's side) |
 | 33 | The device-only shot through the same allocator (`:1401-1412`) | not pinned: the launch monitor's own path (SD-10a) |
 | 34 | The join waits for both workers; the document is written off the GUI thread; nothing is announced before it lands (`:1650-1735`) | rig R3 (the degraded path: one document, the media's, announced as failed) and R5 (one document, announced as processed after it) |
 | 35 | EVT-01 once per shot, through the shot's Session (`:1781-1794`) | rig R3, R5 (`shotDocumentAnnounced` once) |
@@ -76,12 +76,13 @@ header's badge holds "not ready" until the trigger arms (`ShotController::notRea
 ## The known bugs, and what the rig does not reach
 
 Each known bug is written to its right behaviour and run as its own test, expected to fail on today's code
-(`capture_rig_xfail_<issue>`): #188 (End while a shot is analysed, and in its post-roll) and #53's capture half as it
+(`capture_rig_xfail_<issue>`): #53's capture half as it
 stands under the ruling: a shot whose impact lies before ready (a detector's or a phone's back-dated impact) is taken,
 and saved with no frame before its impact. (#281 is by design: rig ONE1. A swing just after ready with a short pre-roll
 is not designed for: the golfer takes longer than that to get ready to hit.) Not reached: a late launch-monitor reading (#192), which needs
 a stand-in launch monitor (under the headless switch no connector starts), and the edits of a card with no document at
-End (#235 (1)), which has no ruled right behaviour.
+End (#235 (1)), which has no ruled right behaviour (moved to #396 step 91). #188's two cases are ordinary pins since
+#396 step 90 (E1, E2).
 
 ## What changes when #379 lands
 

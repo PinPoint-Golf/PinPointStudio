@@ -196,6 +196,22 @@ WriteResult Session::trashShot(const ShotRef &ref, QString *where)
     return r;
 }
 
+WriteResult Session::withdrawShot(const ShotRef &ref)
+{
+    Shot *s = shot(ref);
+    if (!s)
+        return failedWith(QStringLiteral("That shot is not in this session."));
+    if (m_announced.contains(ref.swingNumber()))
+        return failedWith(QStringLiteral("That shot was saved; it can be trashed, not withdrawn."));
+    const WriteResult r = m_sessions->withdrawSwing(ref);
+    if (!r.ok())
+        return r;   // kept (it holds files, or the lock is held): still in the collection, as on disk
+    m_shots.remove(ref.swingNumber());
+    ppInfo() << "[Session] allocation withdrawn (no event):" << ref.toString();
+    s->deleteLater();        // a view still bound to it reads a live object until the event loop runs
+    return r;
+}
+
 WriteResult Session::end()
 {
     return endSession(/*discardIfEmpty=*/true);

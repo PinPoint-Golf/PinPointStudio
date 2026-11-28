@@ -58,6 +58,8 @@
 //                    session file says InProgress; the identity map lets it go (step 2.6)
 //   trashShot        one shot's swing folder to the same trash, its number kept as the high-water (step 3.4a;
 //                    J-24), behind Session::trashShot
+//   withdrawSwing    a dropped shot's swing folder removed while it is still empty, its number kept as the
+//                    high-water (#396 step 90), behind Session::withdrawShot
 //   readDiagnostics … writeWorkOns   the session's diagnostics files (FILE-SESS-02…05) by its id (step 3.4a;
 //                    J-42): the folder-keyed SessionDiagnosticsFiles' reads and writes, for the session held
 //                    under that id
@@ -356,6 +358,14 @@ public:
     // again (DEC-91). Under the session's lock for that one write (Locked when another writer holds it).
     // Failed for a shot whose session is not held or whose folder is not there. `where` names where it went.
     virtual WriteResult trashShot(const ShotRef &shot, QString *where = nullptr) = 0;
+
+    // AN ALLOCATION WITHDRAWN (#396 step 90; LC-SHOT "allocation withdrawn"; behind Session::withdrawShot): a shot allocated
+    // at its trigger and dropped before anything of it was written gives its swing folder back. The folder is removed
+    // ONLY WHILE IT IS EMPTY (nothing in it, hidden files included): one that holds anything is kept and Failed names
+    // it, so this can never take a saved file. Its number is recorded as the high-water first (best effort, as the
+    // allocation's), so it is never issued again (DEC-91: gaps stay). Under the session's lock (Locked when another
+    // writer holds it). Unchanged when the folder is already gone; Failed for a shot whose session is not held.
+    virtual WriteResult withdrawSwing(const ShotRef &shot) = 0;
 
     // ── THE SESSION'S DIAGNOSTICS FILES BY ITS ID (refactor step 3.4a; J-42) ─────────────────────────────
     // The same reads and writes as SessionDiagnosticsFiles' folder-keyed functions, with the same rules

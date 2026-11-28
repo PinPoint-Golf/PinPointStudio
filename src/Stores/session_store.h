@@ -121,6 +121,7 @@ public:
     WriteResult          trash(const SessionId &id, QString *where = nullptr) override;
     WriteResult moveToAthlete(const SessionId &id, const SessionOwner &to, QString *newFolder = nullptr) override;
     WriteResult          trashShot(const ShotRef &shot, QString *where = nullptr) override;
+    WriteResult          withdrawSwing(const ShotRef &shot) override;
 
     // The session's diagnostics files by its id (J-42): session_diagnostics_io.h's file work on the held
     // session's folder.

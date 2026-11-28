@@ -1022,6 +1022,40 @@ WriteResult SessionStore::trashShot(const ShotRef &shot, QString *where)
     return written();
 }
 
+WriteResult SessionStore::withdrawSwing(const ShotRef &shot)
+{
+    const QString folder = heldFolder(shot.session());
+    if (shot.isNull() || folder.isEmpty())
+        return failed(QStringLiteral("That shot's session is not open."));
+    const QString name     = SwingPaths::swingFolderName(shot.swingNumber());
+    const QString swingDir = folder + QLatin1Char('/') + name;
+    if (!QFileInfo(swingDir).isDir()) {
+        ppInfo() << "[SessionStore] the withdrawn swing's folder is already gone:" << swingDir;
+        return unchanged();
+    }
+    FolderLock lock(folder);
+    if (lock.lock(m_lockWaitMs < 0 ? FolderLock::kWaitMs : m_lockWaitMs) == FolderLock::Result::Locked) {
+        ppWarn() << "[SessionStore] the withdrawn swing's folder is kept, the session folder is locked by"
+                 << lock.holder() << ":" << swingDir;
+        return locked(folder, lock.holder());
+    }
+    // ⚠ THE NUMBER FIRST (DEC-91), as trashShot: the allocation already raised it; this makes sure (best effort).
+    if (const AtomicWriteResult w = SessionFiles::raiseSwingHighWater(folder, shot.swingNumber()); !w.ok)
+        ppWarn() << "[SessionStore] could not record the last swing number in" << folder << "-" << w.detail;
+    // ⚠ ONLY AN EMPTY FOLDER, hidden files counted: a folder that holds anything (media, a document, a file someone put
+    // there) is kept. rmdir itself refuses a folder that is not empty, so this check and the call are two guards.
+    if (!QDir(swingDir).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)) {
+        ppWarn() << "[SessionStore] the withdrawn swing's folder is kept: it holds files:" << swingDir;
+        return failed(QStringLiteral("The swing folder %1 holds files; it was kept.").arg(swingDir));
+    }
+    if (!QDir(folder).rmdir(name)) {
+        ppWarn() << "[SessionStore] could not remove the withdrawn swing's empty folder:" << swingDir;
+        return failed(QStringLiteral("The empty swing folder %1 could not be removed.").arg(swingDir));
+    }
+    ppInfo() << "[SessionStore] swing allocation withdrawn, its empty folder removed:" << swingDir;
+    return written();
+}
+
 // ── The session's diagnostics files by its id (step 3.4a; J-42) ──────────────────────────────────────
 
 namespace {

@@ -1223,6 +1223,9 @@ int main(int argc, char *argv[])
             cameraManager.disconnectAll();
             imuManager.disconnectAll();
         };
+        // "End anyway" / "Close anyway": the shot still being saved dropped before the session's End, its allocation
+        // given back (#396 step 90). The buffer is left as finishNowBlocking leaves it: End's own stops follow.
+        d.dropSavingShot      = [&shotProcessor] { shotProcessor.finishNowBlocking(); };
         // The declared focus waiting for a Session (refactor 4-d): the controller holds the pick until a Session takes it.
         d.pendingFocus        = [&sessionController] { return sessionController.focusConditionId(); };
         d.dropPendingFocus    = [&sessionController] { sessionController.setFocusConditionId(QString()); };

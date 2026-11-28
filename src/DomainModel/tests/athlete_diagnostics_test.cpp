@@ -189,6 +189,7 @@ public:
     SessionArchiveResult restore(const SessionId &id, const SessionArchiveProgress &p) override { return m.restore(id, p); }
     WriteResult trash(const SessionId &id, QString *w) override { return m.trash(id, w); }
     WriteResult trashShot(const ShotRef &s, QString *w) override { return m.trashShot(s, w); }
+    WriteResult withdrawSwing(const ShotRef &s) override { return m.withdrawSwing(s); }
     DiagnosticsRead readDiagnostics(const SessionId &id) override { ++diagnosticsReads; return m.readDiagnostics(id); }
     WriteResult writeDiagnostics(const SessionId &id, const QJsonObject &s, const QJsonObject &l, const QJsonObject &f,
                                  DiagnosticsRead::State *st) override

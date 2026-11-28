@@ -882,7 +882,9 @@ After Stage C, so the capture service writes rig references from the start.
     (`Gui/shot/capture_context.cpp` A5 and `Gui/shot/shot_processor.h` A5) are kept, not "fixed";
   - the timing invariants marked ⚠ in `shot_processor.cpp` are kept: the short post-roll for PPCP and Manual
     (`postRollMsFor`), the two ordered deadlines (`kHistoryDeadlineUs` sits past `kGatherDeadlineMs` on purpose),
-    "reserve at detection, collect at the gather", and the window bounds frozen at the pause.
+    "reserve at detection, collect at the gather", and the window bounds frozen at the planned pause: the trigger
+    plus the post-roll, from timestamps, or the pause itself if the timer fires early (changed by the owner, 28 Nov
+    2026, #396 step 90, from "at the pause": a GUI stall in the post-roll must not slide the window off the swing).
 - **The shot is allocated by `Session::addShot`** (allocate, then create through
   `RecordingRepository::create`, then capture writes)[^dec142], not by the capture service. The capture service binds the
   target session when the shot is triggered, so a shot in flight when End is pressed lands in that session (#188).

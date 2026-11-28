@@ -145,6 +145,10 @@ struct AppStateDoors {
     // ImuManager::disconnectAll, whose deselect joins and drops a shot still being saved).
     std::function<bool()>                           shotInFlight;
     std::function<void()>                           releaseDevices;
+    // A shot still being saved, dropped (#396 step 90): ShotProcessor::finishNowBlocking, which joins its workers and
+    // gives back the allocation its trigger made. End and the close call it FIRST when a shot is saving ("End anyway",
+    // "Close anyway"), so the session's End sees the shot gone (DEC-93: a dropped shot counts as nothing recorded).
+    std::function<void()>                           dropSavingShot;
     // The declared focus waiting for a Session (refactor 4-d; J-64: "until Start hands it to the Session"): the pick
     // ("" for none), dropping it, and its declaration on the capture service's open session (session_focus.h:
     // Session::setSessionIntent, EVT-10), true only when a session took it. The Session owns it from then on.
@@ -252,8 +256,8 @@ public:
     // live carousel shows today's remaining session and the devices are released (releaseDevices), last: the release
     // joins and drops a shot still being saved, so it comes after the End and never before it. End is at once; a view
     // that must not drop a saving shot waits for `shotSaving` to fall first (below). Called while a shot is saving, it
-    // drops it ("End anyway", "Close anyway": the golfer's choice; a session whose only shot it was is then empty and
-    // discarded).
+    // drops it first, before anything stops (dropSavingShot: "End anyway", "Close anyway", the golfer's choice), so a
+    // session whose only shot it was is then empty and discarded (DEC-93).
     Q_INVOKABLE void endSession(bool reloadCarousel);
     // A SHOT IS SAVING (#281 B, #188, #280; Solution Architect, 25 Nov 2026; product control AD-50): read-only, the capture service's own fact —
     // a shot between its impact and its saved file (its document write landed), queued shots included. The End card and

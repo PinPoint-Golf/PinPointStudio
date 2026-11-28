@@ -44,9 +44,10 @@
 //       the capture service's fact, its change announced queued (never inside the capture service's own state change)
 //       and once. End is one immediate command; the views wait for shotSaving to fall, then call it (emulated here as
 //       the End card and the close prompt do). The toolbar's End releases the devices last, the close does not.
-//       Over real Sessions: waiting, the shot lands in the session that was running, which End keeps; End anyway drops
-//       it and the empty session is discarded (the golfer's choice); Cancel leaves the session running and nothing
-//       ends when the shot lands
+//       End anyway and Close anyway drop the saving shot FIRST, before anything stops (#396 step 90). Over real
+//       Sessions, the shot allocated at its trigger: waiting, it lands in the session that was running, which End
+//       keeps; End anyway drops it, its allocation given back, and the empty session is discarded (the golfer's
+//       choice); Cancel leaves the session running and nothing ends when the shot lands
 //   S6  THE QML BOUNDARY (R-QML-2): app.state's members, its commands from JavaScript, and the typed values QML now
 //       reads — a gadget's fields and a list of gadgets used as an array, a QList<int> as an array
 
@@ -54,6 +55,7 @@
 #include "../app_state.h"
 #include "../../DomainModel/athlete.h"
 #include "../../DomainModel/session.h"
+#include "../../DomainModel/shot.h"
 #include "../../Stores/recording_loader.h"
 #include "../../Stores/session_store.h"
 #include "../../Stores/swing_store_repository.h"
@@ -113,6 +115,7 @@ struct Rig {
         d.todaysFolder        = [this] { calls << "today"; return QStringLiteral("/lib/a/S1"); };
         d.shotInFlight        = [this] { return inFlight; };
         d.releaseDevices      = [this] { calls << "release"; };
+        d.dropSavingShot      = [this] { calls << "drop"; inFlight = false; };
         state.setDoors(d);
     }
 };
@@ -509,7 +512,8 @@ int main(int argc, char **argv)
         r.calls.clear();
         shotStarts();
         r.state.endSession(true);   // End anyway
-        check("S10 End anyway: at once, the devices released (which drops the shot being saved)", r.calls == kEnd);
+        check("S10 End anyway: at once, the shot being saved dropped FIRST, then End's order (#396 step 90)",
+              r.calls == QStringList{ "drop" } + kEnd);
         r.calls.clear();
         shotLands();
         QCoreApplication::processEvents();
@@ -528,7 +532,7 @@ int main(int argc, char **argv)
         r.calls.clear();
         shotStarts();
         r.state.endSession(false);   // Close anyway
-        check("S10 Close anyway: at once, no release", r.calls == kClose);
+        check("S10 Close anyway: at once, the shot dropped first, no release", r.calls == QStringList{ "drop" } + kClose);
         shotLands();
         QCoreApplication::processEvents();
 
@@ -543,9 +547,9 @@ int main(int argc, char **argv)
     }
     {
         // Over real Sessions on a scratch library, with a fake capture service that allocates a shot as ShotProcessor
-        // does: Session::addShot only once its analysis has landed (buildSwingExportJob), into the session still open,
-        // else into one started on demand (captureSession outside a session: #188's stray folder); and the toolbar End's
-        // device release joins and drops a shot still being saved (setSelected → finishNowBlocking: #281 B at the cabin).
+        // does since #396 step 90: Session::addShot AT THE TRIGGER, in the session open then, which the shot lands in
+        // whatever happens to it; and End anyway's drop (dropSavingShot → finishNowBlocking) gives that allocation back
+        // (Session::withdrawShot) before the session's End.
         using namespace pinpoint;
         const auto scenario = [](bool anyway, const char *label) {
             QTemporaryDir dir;
@@ -562,18 +566,15 @@ int main(int argc, char **argv)
                              Athlete::Source::Library, false);
             golfer.setShotDoors({ &recordings, reader });
 
-            QPointer<Session> open;
+            QPointer<Session> open, bound;
+            ShotRef pending;
             bool inFlight = false, dropped = false, waiting = false;
             SessionId landedIn;
             AppState st;
-            const auto land = [&] {   // the shot's analysis lands: its allocation, its document, the processor idle
+            const auto land = [&] {   // the shot's analysis lands: its document, in the session it was hit in; idle
                 if (!inFlight) return;
-                Session *into = open.data();
-                if (!into)
-                    into = golfer.startSession(QStringLiteral("wrist"), QStringLiteral("date-name-type"), nullptr,
-                                               SessionStart::OnDemand);
-                if (into && into->addShot())
-                    landedIn = into->id();
+                if (bound && bound->shotDocumentWritten(pending))
+                    landedIn = bound->id();
                 inFlight = false;
                 st.refreshShotSaving();
             };
@@ -588,6 +589,12 @@ int main(int argc, char **argv)
             d.closeCaptureSession = [&] { if (Session *s = open.data()) { open = nullptr; s->end(); } };
             d.shotInFlight        = [&] { return inFlight; };
             d.releaseDevices      = [&] { if (inFlight) { inFlight = false; dropped = true; } };
+            d.dropSavingShot      = [&] {
+                if (!inFlight) return;
+                inFlight = false;
+                dropped  = true;
+                if (bound) bound->withdrawShot(pending);   // finishNowBlocking's withdrawDroppedShot
+            };
             st.setDoors(d);
             QObject::connect(&st, &AppState::shotSavingChanged, [&] {   // the End card
                 if (waiting && !st.shotSaving()) { waiting = false; st.endSession(true); }
@@ -600,7 +607,11 @@ int main(int argc, char **argv)
             check(QString::fromLatin1(label) + " a session started on a scratch library, its folder made at Start",
                   dir.isValid() && !running.isNull() && QDir(folder).exists());
 
-            inFlight = true;                 // its only shot is still analysing…
+            bound = open;                    // the trigger: the shot allocated in the session open now…
+            Shot *shot = open ? open->addShot() : nullptr;
+            pending = shot ? shot->ref() : ShotRef();
+            check(QString::fromLatin1(label) + " the shot is allocated at its trigger", !pending.isNull());
+            inFlight = true;                 // …and its only shot is still analysing…
             st.refreshShotSaving();
             QCoreApplication::processEvents();
             if (anyway) st.endSession(true); // …End anyway
@@ -618,7 +629,8 @@ int main(int argc, char **argv)
                           && store.shots(running).value(0).swingNumber() == 1);
             } else {
                 check("S10 End anyway drops the shot being saved (the golfer's choice)", dropped && landedIn.isNull());
-                check("S10 …and the session, empty, is discarded (DEC-93), into no stray session", !QDir(folder).exists());
+                check("S10 …its allocation given back, and the session, empty, is discarded (DEC-93), into no stray session",
+                      !QDir(folder).exists());
             }
         };
         scenario(false, "S10 [End waits]");

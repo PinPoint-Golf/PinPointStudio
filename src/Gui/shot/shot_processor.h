@@ -413,12 +413,15 @@ private:
     QElapsedTimer m_uiStallClock;
     qint64        m_uiStallLastTickMs = 0;
     qint64  m_gatherDeadlineMs = 0; // QDateTime msecs; the wait is bounded
-    // ⚠ FROZEN AT THE PAUSE INSTANT, NOT READ AFTER THE GATHER. The window is a
-    // TRAILING span, so computing it from a post-gather `now` would slide it
-    // several seconds forward — past the swing it is supposed to contain — and
-    // the snapshot would come back empty with nothing reporting an error.
+    // ⚠ FROZEN AT THE PLANNED PAUSE (the trigger + the post-roll, from timestamps; #396 step 90),
+    // NOT AT THE MOMENT THE TIMER FIRES AND NOT AFTER THE GATHER. A GUI stall in the post-roll
+    // would slide a window taken at the handler's `now` later by the stall; and the window is a
+    // TRAILING span, so computing it from a post-gather `now` would slide it several seconds
+    // forward — past the swing it is supposed to contain — and the snapshot would come back
+    // empty with nothing reporting an error.
     int64_t m_windowStartUs = 0;
     int64_t m_windowEndUs   = 0;
+    int64_t m_plannedPauseUs = 0;   // the trigger + the post-roll (buffer clock): the window's end (beginGather)
     QDateTime m_windowEndUtc;   // m_windowEndUs on the wall clock, taken in the same breath
     // What each pull actually delivered, keyed by device id — coverage, gaps,
     // the fit and the overlap counters. Read by the exporter into swing.json's
@@ -497,6 +500,19 @@ private:
     // writer then asks the service for them alone.
     std::optional<pinpoint::analysis::IntegrityVerdicts> m_integrity;
     QString m_swingDir;          // cached from the export job for the join
+    // THE SHOT'S ALLOCATION, MADE AT ITS TRIGGER (#396 step 90): its number, folder and names in the session it was hit
+    // in (m_shotSession). The export writes into it; a drop before the document gives it back (withdrawDroppedShot).
+    // m_shot and m_allocResult (below) are its ShotRef and result; the folder and the two names are kept beside them.
+    QString m_allocFolder;          // absolute; empty when the allocation failed or was given back
+    QString m_allocName;            // "swing_0007"
+    QString m_allocSessionFolder;   // the session folder's name: provenance only
+    bool    m_shotDocumentLanded = false;   // this shot's document was written: never withdrawn
+    bool    allocated() const { return !m_shot.isNull() && !m_allocFolder.isEmpty() && m_allocResult.ok(); }
+    void    clearAllocation() { m_allocFolder.clear(); m_allocName.clear(); m_allocSessionFolder.clear(); }
+    bool    m_shotSessionHeld = false;   // a use held on m_shotSession while the shot is in flight (Session::addUse)
+    void    allocateAtTrigger();
+    void    withdrawDroppedShot();
+    void    letGoOfShotSession();       // the use dropped, once the shot is settled or dropped
     pinpoint::ShotRef   m_shot;          // the allocation's ShotRef: the join's write is keyed by it (step 2.4)
     pinpoint::WriteResult m_allocResult;   // why the allocation failed, when it did (J-22: a held lock's words)
     pinpoint::SwingExportJob m_exportJob;  // cached job — synth header on export fail/skip
@@ -522,7 +538,7 @@ private:
     pinpoint::WriteResult endOpenSession(bool golferEnd);
     UnassignedAthlete            m_unassigned;
     QPointer<pinpoint::Session>  m_openSessionObject;   // the Athlete's Session capture writes into; null: none
-    QPointer<pinpoint::Session>  m_shotSession;         // the Session the shot being processed was added to
+    QPointer<pinpoint::Session>  m_shotSession;         // the Session the shot was hit in: bound and added to at its trigger
     pinpoint::SessionId m_openSession;     // null: none
     QString m_openSessionDir;              // its folder, as the repository spells it
     QString m_openLibraryKey;              // the library (cleaned) it was started in, for D7

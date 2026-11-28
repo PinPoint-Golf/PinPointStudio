@@ -71,6 +71,7 @@ public:
     SessionArchiveResult restore(const SessionId &, const SessionArchiveProgress &) override { return {}; }
     WriteResult          trash(const SessionId &, QString *) override { return {}; }
     WriteResult          trashShot(const ShotRef &, QString *) override { return {}; }
+    WriteResult          withdrawSwing(const ShotRef &) override { return {}; }
     DiagnosticsRead  readDiagnostics(const SessionId &) override { return {}; }
     WriteResult      writeDiagnostics(const SessionId &, const QJsonObject &, const QJsonObject &, const QJsonObject &,
                                       DiagnosticsRead::State *) override { return {}; }

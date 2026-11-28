@@ -271,6 +271,85 @@ void ShotProcessor::onShotDetected(ShotController::Source source,
     setAnalysisProgress(0.0);   // the ANALYSING bar starts empty for each shot
     setState(State::PostRoll);
     m_postRollTimer.start(pinpoint::postRollMsFor(source));
+    // The pause as planned, from timestamps: the window is anchored here, however late the timer runs (beginGather).
+    m_plannedPauseUs = pinpoint::EventBuffer::nowMicros() + qint64(pinpoint::postRollMsFor(source)) * 1000;
+    // ⚠ AFTER THE TIMER STARTS, BUT STILL ON THIS THREAD: the allocation is a write (a folder, the high-water, under the
+    // session's lock), and the post-roll timer can only fire once it returns: tens of ms on a healthy share, up to 5 s
+    // when another writer holds the lock. The window is anchored to the PLANNED pause above, not to the moment the
+    // timer fires (beginGather), so a slow allocation does not move it.
+    allocateAtTrigger();
+}
+
+// ⚠ THE SHOT EXISTS FROM ITS TRIGGER (#396 step 90; #188): its session is bound now — the one open, or the one
+// captureSession() starts for it (on demand, or a session whose folder could not be made at Start) — and the shot is
+// allocated in it now, through Session::addShot (DEC-142: allocate → the Shot → returned; its document comes later,
+// and EVT-01 with it: DEC-168). Whatever happens to the open session afterwards (End, D7's library change, an
+// on-demand session's key moving on), this shot lands in this session, and the session holds it, so its End never
+// discards it as empty. A shot dropped before anything of it is written gives the allocation back
+// (withdrawDroppedShot). An allocation that fails is reported where it always was, when the save starts.
+void ShotProcessor::allocateAtTrigger()
+{
+    letGoOfShotSession();   // belt and braces: the last shot let go when it settled
+    clearAllocation();
+    m_shot  = {};
+    m_shotSession = nullptr;
+    m_allocResult = {};
+    m_shotDocumentLanded = false;
+    const pinpoint::SessionId session = captureSession();
+    m_shotSession = m_openSessionObject;
+    // ⚠ HELD WHILE THE SHOT IS IN FLIGHT: an End (or D7) may end this session before the shot is saved, and an ended
+    // session no one uses may be released (a catch-up sweep's Athlete::releaseSession), which would delete the Session
+    // the shot is written into. The use is dropped when the shot settles (finishShot) or is dropped.
+    if (m_shotSession) {
+        m_shotSession->addUse();
+        m_shotSessionHeld = true;
+    }
+    pinpoint::SwingAllocation alloc;
+    if (m_openSessionObject && !session.isNull())
+        m_openSessionObject->addShot(pinpoint::recording::ShotKind::Captured, &alloc);
+    else
+        alloc.result = { pinpoint::WriteResult::Status::Failed,
+                         session.isNull() ? QStringLiteral("no session could be started")
+                                          : QStringLiteral("no session to record it in") };
+    if (!alloc.ok())
+        ppWarn() << "[ShotProcessor] the shot has no swing folder:" << alloc.result.error;
+    m_shot        = alloc.ok() ? alloc.shot : pinpoint::ShotRef();
+    m_allocResult = alloc.result;
+    if (alloc.ok()) {
+        m_allocFolder        = alloc.swingFolder;
+        m_allocName          = alloc.swingName;
+        m_allocSessionFolder = alloc.sessionFolderName;
+    }
+}
+
+// A shot dropped before its document (End anyway, Close anyway, a quit, a camera or sensor change, a buffer gone at
+// the pause): its allocation given back, so the drop leaves what it left before the shot existed from its trigger.
+// The session store removes the folder only while it is empty, so a folder the export already wrote into keeps its
+// media (no document: as before). The number stays issued (DEC-91).
+void ShotProcessor::letGoOfShotSession()
+{
+    if (m_shotSessionHeld && m_shotSession)
+        m_shotSession->dropUse();
+    m_shotSessionHeld = false;
+}
+
+void ShotProcessor::withdrawDroppedShot()
+{
+    if (!allocated() || m_shotDocumentLanded) {
+        clearAllocation();
+        return;
+    }
+    const pinpoint::ShotRef shot = m_shot;
+    clearAllocation();
+    if (!m_shotSession) {
+        ppWarn() << "[ShotProcessor] a dropped shot's session is gone; its folder is left as it is:" << shot.toString();
+        return;
+    }
+    const pinpoint::WriteResult r = m_shotSession->withdrawShot(shot);
+    if (r.ok())
+        ppInfo() << "[ShotProcessor] the dropped shot's allocation is withdrawn:" << shot.toString();
+    else
+        ppWarn() << "[ShotProcessor] the dropped shot's folder is kept:" << shot.toString() << "-" << r.error;
 }
 
 void ShotProcessor::onPostRollExpired()
@@ -306,21 +385,37 @@ void ShotProcessor::beginGather()
 
     Q_ASSERT(!m_swingWindow);   // state machine forbids a second shot while busy
 
-    // ⚠ THE WINDOW BOUNDS ARE FROZEN HERE, AT THE PAUSE. kWindowDuration is a
-    // TRAILING span, so resolving it against a post-gather `now` would slide the
-    // window several seconds past the swing it is meant to contain and the
+    // ⚠ THE WINDOW BOUNDS ARE FROZEN HERE, AT THE PLANNED PAUSE (#396 step 90): the trigger + the post-roll, from
+    // timestamps (onShotDetected), or the pause itself if the timer fired early (nothing after it was recorded). Not the
+    // moment this handler runs: a GUI-thread stall in the post-roll (the allocation at the trigger is a write on this
+    // thread) would otherwise slide the window later by the stall and cut the swing's start off. And never a post-gather
+    // `now`: kWindowDuration is a TRAILING span, so that would slide the window several seconds past the swing and the
     // snapshot would come back empty — with nothing reporting an error.
     m_historyProvenance.clear();   // per shot — never inherited from the last one
     m_stitchCounts.clear();
 
-    m_windowEndUs   = pinpoint::EventBuffer::nowMicros();
-    // The same instant on the wall clock, read back to back with the line above. This — not
-    // the moment the save starts, which is after analysis and the pose pass, 2-37 s later —
-    // is when "wallclock ≈ endTimestampUs()" is true, and it is what clock.wallclock is
-    // computed from (buildSwingExportJob). Anchoring at save time put every swing's absolute
+    const int64_t   pausedUs  = pinpoint::EventBuffer::nowMicros();
+    const QDateTime pausedUtc = QDateTime::currentDateTimeUtc();   // the same instant, read back to back
+    m_windowEndUs   = m_plannedPauseUs > 0 ? std::min<int64_t>(pausedUs, m_plannedPauseUs) : pausedUs;
+    const int64_t lateUs = pausedUs - m_windowEndUs;
+    // The window's end on the wall clock, the pause's less the same lateness. This — not the moment the save starts,
+    // which is after analysis and the pose pass, 2-37 s later — is when "wallclock ≈ endTimestampUs()" is true, and it
+    // is what clock.wallclock is computed from (buildSwingExportJob). Anchoring at save time put every swing's absolute
     // time seconds late (docs/design/foresight_premier_connector.md §2.6.6).
-    m_windowEndUtc  = QDateTime::currentDateTimeUtc();
+    m_windowEndUtc  = pausedUtc.addMSecs(-(lateUs / 1000));
     m_windowStartUs = m_windowEndUs - kWindowDuration.count() * 1000LL;
+    if (lateUs >= 100'000) {
+        // ⚠ THE BUFFER MAY NO LONGER REACH THE WINDOW'S START. Each source's ring keeps at least about 5 s
+        // (SourceDescriptor::window_duration, rounded up to a power of two of slots), but the shared timeline index
+        // (8192 entries for every source) reaches 5 s only below about 1,600 events a second, so on a full rig a pause
+        // well under 1 s late can lose the window's head. A lapped slot is never read (it reads as missing). The capture
+        // check reports a CAMERA lane's late start with the shot's capture warning (and withholds a clip with no frame
+        // before impact); a sensor lane's is in this log line only.
+        ppWarn() << "[ShotProcessor] the pause ran" << lateUs / 1000
+                 << "ms late (the GUI thread was held in the post-roll); the window is kept at the planned pause."
+                 << "If the buffer no longer reaches its start, a camera's late start is in the shot's capture warning;"
+                 << "a sensor's is not";
+    }
 
     // ⚠ AND THE RESUME GUARD GOES UP HERE, for the same instant's reason (§3.5):
     // `resume_clear_rings` is true, so a resume arriving between the freeze and
@@ -503,10 +598,7 @@ void ShotProcessor::finishGatherAndLaunch()
     m_analysisResult  = {};
     m_integrity.reset();
     m_segmentation    = {};
-    m_swingDir.clear();
-    m_shot = {};
-    m_shotSession = nullptr;
-    m_allocResult = {};
+    m_swingDir.clear();   // the shot's allocation (m_shot, m_allocFolder, m_shotSession) is its trigger's: kept
     m_thumbnailPath.clear();
     setState(State::Processing);
 
@@ -678,10 +770,10 @@ void ShotProcessor::startAnalysis()
 
 void ShotProcessor::startSwingSave()
 {
-    // The allocation never moves a session's folder (step 2.2: SessionRepository fixes it at Start). A
-    // session that STARTS here — the first swing of one whose folder could not be made at Start, or a
-    // swing outside a session — is announced by captureSession() as any Start is, before this shot's
-    // shotProcessed, so every panel bound to activeSessionDir is already on it (audit E-01).
+    // The allocation never moves a session's folder (step 2.2: SessionRepository fixes it at Start). It was made at
+    // the trigger (allocateAtTrigger): a session that STARTED for it — the first swing of one whose folder could not
+    // be made at Start, or a swing outside a session — was announced by captureSession() then, as any Start is, so
+    // every panel bound to activeSessionDir is already on it (audit E-01).
     pinpoint::SwingExportJob job = buildSwingExportJob();
     // Cache the job + dir up front: even when there is nothing to encode (no
     // cameras, or an encode failure), an analysis-only swing.json is written
@@ -1176,25 +1268,21 @@ pinpoint::SwingExportJob ShotProcessor::buildSwingExportJob()
     if (snap)
         pinpoint::capture::fillExportFromSnapshot(job, *snap);
 
-    // One allocator (D10: DEC-157): the next swing number of the session this swing is written into —
-    // Session::addShot (allocate → the Shot → returned: DEC-142), the allocation's folder handed back for
-    // the media. Every session capture writes into is a Session (the Unassigned owner's with no golfer: §5.11).
-    const pinpoint::SessionId session = captureSession();
-    pinpoint::SwingAllocation alloc;
-    m_shotSession = m_openSessionObject;
-    if (m_openSessionObject && !session.isNull())
-        m_openSessionObject->addShot(pinpoint::recording::ShotKind::Captured, &alloc);
-    else
-        alloc.result = { pinpoint::WriteResult::Status::Failed, QStringLiteral("no session to record it in") };
-    if (!alloc.ok())
-        ppWarn() << "[SwingExport] no swing folder:"
-                 << (session.isNull() ? QStringLiteral("no session could be started") : alloc.result.error);
-    job.swingDir   = alloc.ok() ? alloc.swingFolder : QString();
-    m_shot         = alloc.ok() ? alloc.shot : pinpoint::ShotRef();
-    m_allocResult  = alloc.result;
-    job.swingId    = alloc.swingName;
-    job.swingIndex = alloc.shot.swingNumber();
-    job.sessionId  = alloc.sessionFolderName;
+    // One allocator (D10: DEC-157), used once, AT THE TRIGGER (allocateAtTrigger; #396 step 90): the swing number
+    // and folder of the session the shot was hit in, whatever the open session is now. Every session capture writes
+    // into is a Session (the Unassigned owner's with no golfer: §5.11). A session gone since (its object deleted) has
+    // no folder to write into: the shot is not saved, as a failed allocation is not.
+    if (allocated() && !m_shotSession) {
+        m_allocResult = { pinpoint::WriteResult::Status::Failed, QStringLiteral("the shot's session is gone") };
+        m_shot        = pinpoint::ShotRef();
+        clearAllocation();
+    }
+    if (!allocated())
+        ppWarn() << "[SwingExport] no swing folder:" << m_allocResult.error;
+    job.swingDir   = allocated() ? m_allocFolder : QString();
+    job.swingId    = m_allocName;
+    job.swingIndex = m_shot.swingNumber();
+    job.sessionId  = m_allocSessionFolder;
     return job;
 }
 
@@ -1724,6 +1812,7 @@ void ShotProcessor::onSwingDocWritten()
     // real file (rating/note write-through, reload) and an unwritten shot stays in-memory only.
     QString savedSwingDir;
     if (res.wrote) {
+        m_shotDocumentLanded = true;   // saved: never withdrawn (withdrawDroppedShot)
         savedSwingDir = m_swingDir;
         ppInfo() << "[SwingDoc] wrote" << res.documentPath
                  << (analysisOk ? "(with analysis)" : "(raw only)");
@@ -2039,6 +2128,8 @@ void ShotProcessor::stopReplay(bool thenFinish)
 
 void ShotProcessor::finishShot()
 {
+    clearAllocation();       // the shot is settled: saved, or as its join left it; nothing to give back
+    letGoOfShotSession();
     m_capture.reset();       // its Recording points into the window
     m_swingWindow.reset();   // both workers returned, replay stopped
     m_replayTracks.clear();
@@ -2060,11 +2151,16 @@ void ShotProcessor::abortToIdle()
     // so an abandoned gather that kept it would leave the buffer unable to
     // resume for the rest of the session, with capture silently dead.
     m_ringSource.reset();
+    withdrawDroppedShot();   // dropped at the pause, before anything of it was written
+    letGoOfShotSession();
     setState(State::Idle);
 }
 
 void ShotProcessor::finishNowBlocking()
 {
+    // A shot dropped here (in its post-roll, gather or processing, before its document) gives its allocation back
+    // below, once the workers are joined; a replaying shot is saved, and one already idle has nothing to give back.
+    const bool dropping = m_state == State::PostRoll || m_state == State::Gathering || m_state == State::Processing;
     m_postRollTimer.stop();   // a pending shot is forfeited — acceptable on teardown
     m_gatherTimer.stop();
 
@@ -2098,6 +2194,9 @@ void ShotProcessor::finishNowBlocking()
     // A gather abandoned on teardown: release the guard the window never adopted
     // (a no-op once the window exists, which took ownership of it).
     m_ringSource.reset();
+    if (dropping)
+        withdrawDroppedShot();
+    letGoOfShotSession();
 
     // Deliberately no applyCaptureIntent(): callers (setSelected, destructors)
     // own the buffer-state sequence around source registration.

@@ -318,6 +318,7 @@ public:
     pinpoint::WriteResult trash(const Id &id, QString *w = nullptr) override { return m.trash(id, w); }
     pinpoint::WriteResult moveToAthlete(const Id &id, const pinpoint::SessionOwner &to, QString *f = nullptr) override { return m.moveToAthlete(id, to, f); }
     pinpoint::WriteResult trashShot(const pinpoint::ShotRef &r, QString *w = nullptr) override { return m.trashShot(r, w); }
+    pinpoint::WriteResult withdrawSwing(const pinpoint::ShotRef &r) override { return m.withdrawSwing(r); }
     pinpoint::DiagnosticsRead readDiagnostics(const Id &id) override { return m.readDiagnostics(id); }
     pinpoint::WriteResult writeDiagnostics(const Id &id, const QJsonObject &s, const QJsonObject &l, const QJsonObject &f,
                                            pinpoint::DiagnosticsRead::State *st = nullptr) override { return m.writeDiagnostics(id, s, l, f, st); }
