@@ -566,6 +566,8 @@ void SessionStore::endOthersInProgress(const QString &athleteDir, const SessionI
         h.createdHere       = false;
         if (const WriteResult r = write(h); r.ok()) {
             ppInfo() << "[SessionStore] ended a session still in progress:" << folder;
+            if (!m_inProgressThisRun.contains(e.id()))
+                withdrawEmptySwings(h.entry.folder);
         } else {
             h.entry = before;
             ppWarn() << "[SessionStore] a session still in progress could not be ended:" << folder << "-" << r.error;
@@ -606,6 +608,7 @@ SessionStartResult SessionStore::start(const SessionOwner &owner, const QString 
     }
     const SessionId id = h.entry.id();
     m_held.insert(id, h);
+    m_inProgressThisRun.insert(id);
     publish(id, folder);
     ppInfo() << "[SwingExport] begin session:" << folder << "(new)";
     return { id, folder, r };
@@ -653,6 +656,9 @@ WriteResult SessionStore::resume(const SessionId &id, const QString &type)
         return r;
     }
     h.createdHere = false;   // somebody's earlier work, not the folder this run's start() made
+    if (!m_inProgressThisRun.contains(id))
+        withdrawEmptySwings(h.entry.folder);   // an earlier run's: a crash may have left an allocation in it
+    m_inProgressThisRun.insert(id);
     ppInfo() << "[SwingExport] begin session:" << h.entry.folder << "(extend)"
              << "holding" << SwingPaths::swingFolders(h.entry.folder).size() << "swing(s)";
     return r;
@@ -1020,6 +1026,45 @@ WriteResult SessionStore::trashShot(const ShotRef &shot, QString *where)
     if (where)
         *where = to;
     return written();
+}
+
+void SessionStore::withdrawEmptySwings(const QString &folder)
+{
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const auto emptyNow = [&folder, &now, this](const QString &name) {
+        const QString path = folder + QLatin1Char('/') + name;
+        if (!QDir(path).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
+            return false;
+        // ⚠ OLD ENOUGH TO BE NOBODY'S SHOT IN FLIGHT. A session left in progress may be another computer's on the same
+        // library, recording now: its shot's folder stays empty from its trigger until its export (seconds to ~40 s).
+        // Only a folder that has been empty longer than any shot could still be saving is a crash's residue.
+        const QFileInfo fi(path);
+        const QDateTime made = (fi.birthTime().isValid() ? fi.birthTime() : fi.lastModified()).toUTC();
+        return !made.isValid() || made.msecsTo(now) >= m_emptySwingMinAgeMs;
+    };
+    QStringList empty;
+    for (const QString &name : SwingPaths::swingFolders(folder))
+        if (emptyNow(name))
+            empty << name;
+    if (empty.isEmpty())
+        return;
+    FolderLock lock(folder);
+    if (lock.lock(m_lockWaitMs < 0 ? FolderLock::kWaitMs : m_lockWaitMs) == FolderLock::Result::Locked) {
+        ppWarn() << "[SessionStore] empty swing folders kept, the session folder is locked by" << lock.holder() << ":"
+                 << folder;
+        return;
+    }
+    for (const QString &name : empty) {
+        if (!emptyNow(name))
+            continue;   // written into since the listing: kept
+        // ⚠ THE NUMBER FIRST (DEC-91), as withdrawSwing: it was issued, and is never issued again.
+        if (const AtomicWriteResult w = SessionFiles::raiseSwingHighWater(folder, SwingPaths::swingNumberOf(name)); !w.ok)
+            ppWarn() << "[SessionStore] could not record the last swing number in" << folder << "-" << w.detail;
+        if (QDir(folder).rmdir(name))
+            ppInfo() << "[SessionStore] an empty swing folder left by an earlier run withdrawn:" << folder + QLatin1Char('/') + name;
+        else
+            ppWarn() << "[SessionStore] could not remove an empty swing folder:" << folder + QLatin1Char('/') + name;
+    }
 }
 
 WriteResult SessionStore::withdrawSwing(const ShotRef &shot)

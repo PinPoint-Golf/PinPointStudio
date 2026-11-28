@@ -73,6 +73,7 @@
 #include "../DomainModel/session_repository.h"
 
 #include <QHash>
+#include <QSet>
 #include <QJsonObject>
 #include <QMutex>
 #include <QTimeZone>
@@ -219,6 +220,7 @@ public:
     void setClockForTest(std::function<QDateTime()> nowUtc) { m_now = std::move(nowUtc); }
     void setTimeZoneForTest(const QTimeZone &zone) { m_zone = zone; }
     void setLockWaitForTest(int ms) { m_lockWaitMs = ms; }
+    void setEmptySwingMinAgeForTest(qint64 ms) { m_emptySwingMinAgeMs = ms; }
     // Tests: never use the OS trash — trash and trashShot (and so Session::end's empty discard) move into the library's own
     // `.pinpoint-trash` (FILE-LIB-01) instead, inside the test's temporary folder (AthleteStore's seam).
     void setOsTrashForTest(bool on) { m_osTrash = on; }
@@ -247,6 +249,13 @@ private:
     WriteResult checkNotLive(const Held &h, bool refuseReadOnly) const;
     // End every other InProgress session in `athleteDir`: its end inferred from its swings (J-18).
     void endOthersInProgress(const QString &athleteDir, const SessionId &except);
+    // A crash's residue (#396 step 91): a swing folder allocated at its trigger (step 90) that nothing was ever written
+    // into. Withdrawn as SHOT-T19 withdraws a dropped shot's (the folder only while empty, hidden files counted; its
+    // number kept issued: DEC-91), when a session an EARLIER run left in progress is ended or continued, and only once
+    // it has been empty for 10 minutes (another computer recording on the same library may have a shot in flight).
+    // Never in a session this run has had in progress: a shot of ours may still be saving into it.
+    void withdrawEmptySwings(const QString &folder);
+    QSet<SessionId> m_inProgressThisRun;   // every session this run started or continued (never removed)
     // The latest capture end of `folder`'s swings (m_captureEndOf); invalid when none records one.
     QDateTime inferredEnd(const QString &folder) const;
     // The held session's folder; "" when `id` is not held.
@@ -263,6 +272,9 @@ private:
     std::function<QDateTime()>  m_now;
     QTimeZone                   m_zone = QTimeZone::systemTimeZone();
     int                         m_lockWaitMs = -1;   // -1: FolderLock::kWaitMs
+    // withdrawEmptySwings: how long a swing folder must have been empty to be a crash's residue rather than a shot
+    // still in flight (another computer's on the same library: empty from its trigger to its export, ~40 s at most).
+    qint64                      m_emptySwingMinAgeMs = 10 * 60 * 1000;
     bool                        m_osTrash    = true;
     SessionArchiving           *m_archiving  = nullptr;
     ArchiveJobs                 m_archiveJobs;

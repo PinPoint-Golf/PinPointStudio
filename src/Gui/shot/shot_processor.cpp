@@ -216,7 +216,17 @@ void ShotProcessor::setState(State s)
         return;
     const bool busyBefore   = busy();
     const bool replayBefore = isReplaying();
+    const bool heldBefore   = holdsDeviceChanges();
     m_state = s;
+    // The window is built (or the shot ended before it was): the device changes held until now run, in order, queued so
+    // they never run inside the processor's own transition (#396 step 91).
+    if (heldBefore && !holdsDeviceChanges() && !m_heldDeviceChanges.empty())
+        QMetaObject::invokeMethod(this, [this] {
+            std::vector<std::function<void()>> held;
+            held.swap(m_heldDeviceChanges);
+            for (std::function<void()> &change : held)
+                change();   // one that finds a new shot in its post-roll is held again, behind it
+        }, Qt::QueuedConnection);
     emit stateChanged();
     if (busyBefore != busy())
         emit busyChanged();
@@ -615,7 +625,7 @@ void ShotProcessor::finishGatherAndLaunch()
         cams.reserve(m_replayTracks.size());
         for (const ReplayTrack &track : m_replayTracks) {
             pinpoint::capture::CaptureCamera c;
-            c.ctrl   = track.ctrl;
+            c.ctrl   = track.ctrl.data();   // alive: device changes are held until the window is built
             c.source = track.sourceId;
             // The accumulator snapshot frozen above (ReplayTrack::ball), on the ring clock.
             for (const BallSnapshot::Sample &b : track.ball.samples)
@@ -635,6 +645,12 @@ void ShotProcessor::finishGatherAndLaunch()
         m_lengthPriorKey   = m_capture->lengthPriorKey;
         m_lengthPriorState = m_capture->lengthPriorState;
     }
+
+    // ⚠ THE SAVE'S JOB, AT THE FREEZE TOO (#396 step 91): every camera's and sensor's facts it records (names, clock
+    // provenance, gain, the face-on thumbnail camera, the sensors' aliases, roles and calibration) are read from the
+    // devices NOW, while they are the ones that recorded the window. After this nothing in the shot reads a device: a
+    // camera or sensor deselected, reconnected or re-roled during the analysis or the save changes nothing in it.
+    m_exportJob = buildSwingExportJob();
 
     // Corpus capture: when saving raw frames with "skip analysis" on, export the
     // frames only — bypass segmentation + analysis and suppress replay (see
@@ -774,10 +790,18 @@ void ShotProcessor::startSwingSave()
     // the trigger (allocateAtTrigger): a session that STARTED for it — the first swing of one whose folder could not
     // be made at Start, or a swing outside a session — was announced by captureSession() then, as any Start is, so
     // every panel bound to activeSessionDir is already on it (audit E-01).
-    pinpoint::SwingExportJob job = buildSwingExportJob();
-    // Cache the job + dir up front: even when there is nothing to encode (no
-    // cameras, or an encode failure), an analysis-only swing.json is written
-    // from these at the join so the shot still survives a restart.
+    // The job built at the freeze (finishGatherAndLaunch). Even when there is nothing to encode (no cameras, or an
+    // encode failure), an analysis-only swing.json is written from it at the join so the shot still survives a restart.
+    pinpoint::SwingExportJob job = m_exportJob;
+    // A session gone since the freeze (its object deleted) has no folder to write into: not saved, as a failed
+    // allocation is not.
+    if (!job.swingDir.isEmpty() && !m_shotSession) {
+        m_allocResult = { pinpoint::WriteResult::Status::Failed, QStringLiteral("the shot's session is gone") };
+        m_shot        = pinpoint::ShotRef();
+        clearAllocation();
+        job.swingDir.clear();
+        ppWarn() << "[SwingExport] no swing folder:" << m_allocResult.error;
+    }
     m_swingDir  = job.swingDir;
     m_exportJob = job;
 
@@ -1450,6 +1474,10 @@ pinpoint::ShotRef ShotProcessor::addDeviceOnlyShot(pinpoint::SwingAllocation *al
 
 void ShotProcessor::shotDocumentWritten(const pinpoint::ShotRef &shot)
 {
+    // A launch monitor filling the folder of the shot in flight (onShotFailed's device-only write) saves it after all:
+    // the terminal statement then says saved, and a later drop never withdraws it.
+    if (!shot.isNull() && shot == m_shot)
+        m_shotDocumentLanded = true;
     for (pinpoint::Session *s : { m_openSessionObject.data(), m_shotSession.data() })
         if (s && s->id() == shot.session()) {
             if (s->shotDocumentWritten(shot))   // EVT-01, once per shot (D19)
@@ -1926,7 +1954,11 @@ void ShotProcessor::onSwingDocWritten()
     // "analysis incomplete" on every ball, and an IMU-only shot whose
     // analysis-only swing.json was written exactly as designed announced "not
     // saved". Both were the pipeline doing as it was asked.
-    emit shotOutcome(ordinal, !decision.exportFaulted, !decision.analysisFaulted);
+    // SAVED, OR NOT (#396 step 91): the document this join wrote, or one a launch monitor wrote into the same folder as
+    // it heard shotFailed above (a device-only document: the shot is saved after all). Anything else is not saved, and
+    // the golfer is told so, however well the stages ran.
+    emit shotOutcome(ordinal, !decision.exportFaulted, !decision.analysisFaulted,
+                     join.documentWritten || m_shotDocumentLanded);
 
     // Post-shot playback now lives on the Review stage: a reviewable shot is auto-
     // promoted into Review (disk replay) by the UI from shotProcessed(), so skip the
@@ -1941,7 +1973,7 @@ void ShotProcessor::onSwingDocWritten()
     const bool autoReplay = !m_appSettings || m_appSettings->autoReplayAfterCapture();
     join.autoReplay = autoReplay;
 
-    if (pinpoint::decideJoin(join).after == pinpoint::AfterJoin::Replay) {
+    if (pinpoint::decideJoin(join).after == pinpoint::AfterJoin::Replay && !m_settling) {
         startReplay();
     } else if (reviewableOnDisk) {
         finishShot();
@@ -2017,7 +2049,8 @@ void ShotProcessor::startReplay()
 
     for (ReplayTrack &track : m_replayTracks) {
         track.idx = 0;
-        track.ctrl->setReplaying(true);
+        if (track.ctrl)   // a camera deselected since the freeze has nothing to show its frames on
+            track.ctrl->setReplaying(true);
     }
 
     m_replayPositionUs = m_replayWindowStartUs;   // playhead at the window start
@@ -2087,6 +2120,7 @@ void ShotProcessor::onReplayTick()
         if (!handle.data) continue;
 
         const auto &fd = m_swingWindow->formatOf(track.sourceId);
+        if (!track.ctrl) continue;
         if (const auto *cfmt = std::get_if<pinpoint::CameraFormat>(&fd.format)) {
             track.ctrl->displayReplayFrame(
                 handle.data,
@@ -2116,7 +2150,8 @@ void ShotProcessor::stopReplay(bool thenFinish)
     }
 
     for (ReplayTrack &track : m_replayTracks)
-        track.ctrl->setReplaying(false);
+        if (track.ctrl)
+            track.ctrl->setReplaying(false);
 
     if (thenFinish)
         finishShot();
@@ -2161,6 +2196,7 @@ void ShotProcessor::finishNowBlocking()
     // A shot dropped here (in its post-roll, gather or processing, before its document) gives its allocation back
     // below, once the workers are joined; a replaying shot is saved, and one already idle has nothing to give back.
     const bool dropping = m_state == State::PostRoll || m_state == State::Gathering || m_state == State::Processing;
+    discardHeldDeviceChanges();   // the shot they waited for is gone, and the caller tears down (a quit, End anyway)
     m_postRollTimer.stop();   // a pending shot is forfeited — acceptable on teardown
     m_gatherTimer.stop();
 
@@ -2201,4 +2237,72 @@ void ShotProcessor::finishNowBlocking()
     // Deliberately no applyCaptureIntent(): callers (setSelected, destructors)
     // own the buffer-state sequence around source registration.
     setState(State::Idle);
+}
+
+// ---------------------------------------------------------------------------
+// Device changes during a shot, and the golfer's "End anyway" (#396 step 91)
+// ---------------------------------------------------------------------------
+
+void ShotProcessor::afterFreeze(std::function<void()> change)
+{
+    if (!holdsDeviceChanges()) {   // nothing to wait for (the caller asked anyway): now
+        change();
+        return;
+    }
+    ppInfo() << "[ShotProcessor] a device change is held until the shot's window is built (state" << stateName() << ")";
+    m_heldDeviceChanges.push_back(std::move(change));
+}
+
+void ShotProcessor::discardHeldDeviceChanges()
+{
+    // Cleared here; a flush already queued (setState) reads the list when it runs, and finds it empty.
+    if (!m_heldDeviceChanges.empty())
+        ppInfo() << "[ShotProcessor]" << int(m_heldDeviceChanges.size())
+                 << "held device change(s) discarded with the shot (End anyway, or a teardown)";
+    m_heldDeviceChanges.clear();
+}
+
+void ShotProcessor::releaseForDeviceChange()
+{
+    // The post-roll and the gather hold the change (holdsDeviceChanges), so the managers never get here then. While the
+    // shot is analysed and saved the window keeps its own rings and the job its own facts: nothing to stop. A replay
+    // shows a saved shot through the camera objects: stopped, as before.
+    if (m_state == State::Replaying)
+        finishNowBlocking();
+}
+
+void ShotProcessor::settleSavingShot()
+{
+    // A device change held for this shot goes with it: End follows, and releases every device (AppState::endSession's
+    // releaseDevices), which a held select would otherwise undo once it ran, queued, after the release.
+    discardHeldDeviceChanges();
+    // ⚠ THE ANALYSIS DONE MEANS IT IS SAVED (the owner, 28 Nov 2026). Before it (the post-roll, the gather, the
+    // segmentation, the analysis still running) "End anyway" drops the shot, as the golfer chose: finishNowBlocking.
+    // The analysis cannot be cancelled, so a drop in it waits for it either way; what the drop saves is the export.
+    const bool analysisDone = m_state == State::Processing && !m_segmentationInFlight
+                              && (!m_analysisInFlight || m_analysisWatcher.isFinished());
+    if (!analysisDone) {
+        finishNowBlocking();
+        return;
+    }
+    ppInfo() << "[ShotProcessor] End anyway with the shot's analysis done: its save is finished first";
+    m_settling = true;   // the join finishes the shot (no replay)
+    // Each stage's own handler, called here instead of from its queued completion: each clears its in-flight flag, so
+    // the queued delivery that follows finds nothing to do (as after finishNowBlocking).
+    if (m_analysisInFlight) {
+        m_analysisWatcher.waitForFinished();
+        onAnalysisFinished();            // → startSwingSave(), maybeJoin()
+    }
+    if (m_swingSaveInFlight) {
+        m_swingSaveWatcher.waitForFinished();
+        onSwingSaveFinished();           // → maybeJoin(): the document write starts
+    }
+    if (m_docWriteInFlight) {
+        m_docWriteWatcher.waitForFinished();
+        onSwingDocWritten();             // → announced (EVT-01), the card, finishShot()
+    }
+    m_settling = false;
+    // Anything the stages did not settle (a join that never became ready) is dropped as before.
+    if (m_state != State::Idle)
+        finishNowBlocking();
 }

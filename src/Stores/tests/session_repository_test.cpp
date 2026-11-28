@@ -537,6 +537,62 @@ static void testOneInProgress()
 }
 
 // ---------------------------------------------------------------------------
+// X — a crash's residue (#396 step 91): a swing folder allocated at its trigger (step 90) that nothing was written into
+// is withdrawn when the next run ends or continues the session it left in progress (SHOT-T19's rule, at recovery): the
+// folder only while empty, hidden files counted, its number never issued again (DEC-91); never in a session this run
+// has had in progress (a shot of ours may still be saving into it).
+// ---------------------------------------------------------------------------
+static void testCrashResidue()
+{
+    std::printf("\nX — a crash's empty swing folders\n");
+    TempLibrary lib;
+    if (!lib.valid()) { skip(QStringLiteral("X"), QStringLiteral("no temp dir")); return; }
+    QString crashed;
+    {
+        SessionStore store;   // a run that crashed mid-shot: started, three swings allocated, never ended
+        crashed = store.start(owner(lib), kType, kPat).folder;
+        const SessionId id = store.openFolder(crashed);
+        const SwingAllocation a1 = store.allocateSwing(id);   // its media written
+        const SwingAllocation a2 = store.allocateSwing(id);   // only a hidden file
+        store.allocateSwing(id);                              // nothing: the crash's residue
+        QFile f(a1.swingFolder + QStringLiteral("/face-on.mp4"));
+        f.open(QIODevice::WriteOnly); f.write("x"); f.close();
+        QFile h(a2.swingFolder + QStringLiteral("/.hidden"));
+        h.open(QIODevice::WriteOnly); h.write("x"); h.close();
+    }
+    SessionStore store;
+    store.setOsTrashForTest(false);   // every trash into the library's own
+    store.setEmptySwingMinAgeForTest(0);   // the crash's folders were made just now: take them as old enough
+    const SessionStartResult s = store.start(owner(lib), QStringLiteral("wrist"), kPat);
+    check(QStringLiteral("X1 ending the crash-left session withdraws its empty swing folder"),
+          !TempLibrary::exists(crashed + QStringLiteral("/swing_0003")));
+    check(QStringLiteral("X2 a swing folder holding media is kept"), TempLibrary::exists(crashed + QStringLiteral("/swing_0001")));
+    check(QStringLiteral("X3 one holding only a hidden file is kept"), TempLibrary::exists(crashed + QStringLiteral("/swing_0002")));
+    // This run's own session, with an allocation still empty (a shot of ours in flight), is never swept: ended here by
+    // continuing the other one, its folder stays.
+    const SwingAllocation mine = store.allocateSwing(s.id);
+    const SessionId again = store.openFolder(crashed);
+    store.resume(again, kType);
+    check(QStringLiteral("X4 this run's own session keeps its empty allocation"), TempLibrary::exists(mine.swingFolder));
+    const SwingAllocation next = store.allocateSwing(again);
+    checkEq(QStringLiteral("X5 the withdrawn number is never issued again"), next.swingName, QStringLiteral("swing_0004"));
+
+    // Another computer on the same library, recording now: its session is in progress, and a shot of its own has an
+    // empty folder for a few seconds (from its trigger until its export). This computer's Start ends that session
+    // (DEC-78) but must not take the folder: only an empty folder older than any shot could still be saving is withdrawn.
+    TempLibrary shared;
+    if (!shared.valid()) { skip(QStringLiteral("X6"), QStringLiteral("no temp dir")); return; }
+    SessionStore cabin;   // the other computer, still running
+    const SessionStartResult live = cabin.start(owner(shared), kType, kPat);
+    const SwingAllocation inFlight = cabin.allocateSwing(live.id);
+    SessionStore mac;
+    mac.setOsTrashForTest(false);
+    mac.start(owner(shared), QStringLiteral("wrist"), kPat);
+    check(QStringLiteral("X6 another computer's shot, its folder empty and just made, is kept"),
+          TempLibrary::exists(inFlight.swingFolder));
+}
+
+// ---------------------------------------------------------------------------
 // G — a tool meets a live session (D11: DEC-158; H-14): SessionStore::fileSaysInProgress, the one check every
 // writing tool asks before it writes into a session
 // ---------------------------------------------------------------------------
@@ -1066,6 +1122,7 @@ int main(int argc, char **argv)
     testStartAndResume();
     testLegacy();
     testOneInProgress();
+    testCrashResidue();
     testInferredEnd();
     testToolGuard();
     testEnumerate();

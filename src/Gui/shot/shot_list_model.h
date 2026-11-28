@@ -51,8 +51,8 @@
 // ONE ROW WITH NO SHOT FACTS: a shot capture saved nothing for (no document) still lands a card — "the shot happened"
 // (landShot). Its values are the capture's, there being no document; the row becomes its Shot's in place when a
 // document lands for it later (a launch monitor's device-only document: EVT-01 for the same ShotRef, one row, never
-// two). The golfer's edits made on the card meanwhile are handed to the Shot then, by its own commands, and the card's
-// copy goes (refactor 5.10). End lets it go, as End's reload did.
+// two). An edit on a card with no document is refused and the golfer told why (#235 (1), #396 step 91): it would live
+// in memory only. End lets the card go, as End's reload did.
 //
 // Trash: trashShots() asks the Session to trash each shot (Session::trashShot — the OS trash, or the library's own on a
 // volume with none) and the row leaves on its EVT-03. There is no in-app undo: recovery is the trash's job.
@@ -264,9 +264,9 @@ private:
         bool              unsaved = false;
         CapturedShot      captured;
         int               ordinal = 0;       // the card's number (unsaved only)
-        // The golfer's edits made on the card (nothing to save them to yet), each held only once made. When the
-        // document lands (onAdded) each is handed to the Shot by its own command, and the card's copy goes only when
-        // the Shot reports it saved (#235): one it did not save stays here, and is tried again (handCardEditsToShot).
+        // An edit the Shot did not save, kept here and tried again (#235 (2); handCardEditsToShot / handKeptCardEdits),
+        // each held only once made; the card's copy goes only when the Shot reports it saved. A card with no document
+        // takes no edit at all (#235 (1): refused in forwarded()), so on an unsaved row these stay empty.
         std::optional<int>     rating;
         std::optional<QString> note;
         std::optional<QString> declaredClub;

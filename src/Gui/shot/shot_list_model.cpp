@@ -552,10 +552,17 @@ ShotListModel::Edit ShotListModel::forwarded(int row, const char *what,
     const std::function<pinpoint::WriteResult(pinpoint::ShotSource &, const pinpoint::ShotRef &)> &command)
 {
     const Row &r = m_rows.at(row);
-    if (r.unsaved)
-        return Edit::Card;   // nothing saved for this shot: the card is all there is
     QString words = QString::fromLatin1(what);
     if (!words.isEmpty()) words[0] = words[0].toUpper();
+    // ⚠ A CARD WITH NO DOCUMENT TAKES NO EDIT (#235 (1); the owner, 28 Nov 2026, #396 step 91). Its shot was not saved
+    // (its document write failed, or there was nothing to write: the golfer was told "Shot N not saved"), so an edit
+    // held on the card would live in memory only and be lost at the next launch without a word. Refused, and said why.
+    if (r.unsaved) {
+        const QString why = tr("This shot was not saved, so the change can't be kept.");
+        ppWarn() << "[ShotListModel]" << what << "refused: the shot has no document";
+        emit saveFailed(words, why);
+        return Edit::Refused;
+    }
     if (!m_source || r.shot.isNull()) {
         const QString why = tr("No golfer's session holds this shot, so nothing was saved.");
         ppWarn() << "[ShotListModel]" << what << "not saved: no Session holds" << r.swingDir;

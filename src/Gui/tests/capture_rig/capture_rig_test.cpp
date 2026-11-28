@@ -1106,7 +1106,7 @@ void caseEndInPostRoll(const pinpoint::test::IsolatedStores &iso)
           "E2 it lands in the session that was running, which is kept");
 }
 
-// E3: a shot dropped before its document (a camera or sensor change, a quit: finishNowBlocking) gives its allocation
+// E3: a shot dropped before its document (a quit, or End anyway before its analysis is done: finishNowBlocking) gives its allocation
 // back, in its post-roll and in its analysis: no folder is left for it, and its number is never issued again (DEC-91).
 // The shots either side are saved as swing 1 and swing 4.
 void caseDroppedShotWithdrawn(const pinpoint::test::IsolatedStores &iso)
@@ -1165,7 +1165,7 @@ void caseEndAnywayOnlyShot(const pinpoint::test::IsolatedStores &iso)
         if (r->processor->stateName() == QStringLiteral("processing") && !ended) {
             ended = true;
             QTimer::singleShot(0, r->processor.get(), [&] {
-                r->processor->finishNowBlocking();   // AppState::endSession's dropSavingShot, first
+                r->processor->settleSavingShot();    // AppState::endSession's dropSavingShot, first: still analysing, dropped
                 r->processor->endSessionFolder();    // then the session's End
             });
         }
@@ -1204,6 +1204,171 @@ void caseLibraryChangedInFlight(const pinpoint::test::IsolatedStores &iso)
           "E5 the shot lands in the session it was hit in, in the old library");
     r->processor->endSessionFolder();
     r->appSettings.setAthleteLibraryPath(r->library);
+}
+
+// ── A shot stopped part-way (#396 step 91) ───────────────────────────────────────────────────────────────────
+// The owner, 28 Nov 2026: a shot's data comes from the buffer, so a device change never drops it; the golfer's End
+// anyway is honoured (dropped before the analysis is done, saved once it is); a shot whose document is not written is
+// told as not saved, and its card takes no edit.
+
+// The swing folder's file names and the document's devices, for comparing a disturbed shot with an undisturbed one.
+struct Saved {
+    bool ok = false, hasVideo = false;
+    QStringList files, devices;
+    bool operator==(const Saved &o) const { return ok == o.ok && hasVideo == o.hasVideo && files == o.files && devices == o.devices; }
+    QString describe() const
+    {
+        return QStringLiteral("document %1, video %2, files [%3], devices [%4]").arg(ok).arg(hasVideo)
+            .arg(files.join(QStringLiteral(", ")), devices.join(QStringLiteral(", ")));
+    }
+};
+Saved savedAt(const QString &dir)
+{
+    Saved out;
+    if (dir.isEmpty() || !QFileInfo(dir).isDir()) return out;
+    const pinpoint::PersistedShot shot = pinpoint::SwingDocReader::readSwingJson(dir);
+    out.ok = shot.ok; out.hasVideo = shot.hasVideo; out.devices = shot.devices;
+    out.files = QDir(dir).entryList(QDir::Files, QDir::Name);
+    return out;
+}
+
+// Runs `change` once, queued, as the processor first enters `state`.
+void onceIn(Rig &r, const QString &state, std::function<void()> change)
+{
+    auto done = std::make_shared<bool>(false);
+    auto conn = std::make_shared<QMetaObject::Connection>();
+    *conn = QObject::connect(r.processor.get(), &ShotProcessor::stateChanged, r.processor.get(), [&r, state, change, done, conn] {
+        if (*done || r.processor->stateName() != state) return;
+        *done = true;
+        QObject::disconnect(*conn);
+        QTimer::singleShot(0, r.processor.get(), change);
+    });
+}
+
+// DEV1–DEV3: a camera deselected, reconnected (deselect then select, as an exposure or role change does) or every
+// device disconnected while the shot is analysed: the shot runs to its end and is saved as an undisturbed shot is, and
+// the change applies. DEV4: a camera deselected in the post-roll is held until the window is built: the shot is whole.
+void caseDeviceChangeMidShot(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("DEV a device change during a shot never drops it\n");
+    auto r = cameraRig(iso, QStringLiteral("dev"));
+    if (!r) return;
+    const auto armed = [&] { return waitFor([&] { return r->shotController->armed(); }, 10000); };
+    check(r->swing(), "DEV the undisturbed shot runs to its end");
+    const Saved base = savedAt(r->processor->lastSwingDir());
+    std::printf("    undisturbed: %s\n", qPrintable(base.describe()));
+    check(base.ok && base.hasVideo, "DEV the undisturbed shot is saved, with its video");
+
+    struct Change { const char *name; const char *state; std::function<void()> apply; std::function<bool()> applied; };
+    const std::vector<Change> changes = {
+        { "DEV1 the camera deselected while the shot is analysed", "processing",
+          [&] { r->cameraManager->setSelected(0, false); },
+          [&] { return r->cameraManager->liveCameraInstances().empty(); } },
+        { "DEV2 the camera reconnected while the shot is analysed", "processing",
+          [&] { r->cameraManager->setSelected(0, false); r->cameraManager->setSelected(0, true); },
+          [&] { return r->cameraManager->liveCameraInstances().size() == 1; } },
+        { "DEV3 every device disconnected while the shot is analysed", "processing",
+          [&] { r->cameraManager->disconnectAll(); r->imuManager->disconnectAll(); },
+          [&] { return r->cameraManager->liveCameraInstances().empty(); } },
+        { "DEV4 the camera deselected in the post-roll: held until the window is built", "postroll",
+          [&] { r->cameraManager->setSelected(0, false); },
+          [&] { return r->cameraManager->liveCameraInstances().empty(); } },
+    };
+    for (const Change &c : changes) {
+        if (r->cameraManager->liveCameraInstances().empty()) {   // the camera back, frames flowing, for the next one
+            check(r->connectStandInCamera(/*warmUpMs=*/4500), QStringLiteral("%1: the camera is connected again").arg(c.name));
+        }
+        check(armed(), QStringLiteral("%1: armed before the shot").arg(c.name));
+        const int announcedBefore = r->announced;
+        onceIn(*r, QString::fromLatin1(c.state), c.apply);
+        const bool idle = r->swing();
+        const Saved got = savedAt(r->processor->lastSwingDir());
+        std::printf("    %s: %s\n", c.name, qPrintable(got.describe()));
+        check(idle && r->announced == announcedBefore + 1 && got == base,
+              QStringLiteral("%1: the shot is saved and announced as the undisturbed one was").arg(c.name));
+        check(waitFor(c.applied, 5000), QStringLiteral("%1: and the change applied").arg(c.name));
+    }
+
+    // DEV5: a change held in the post-roll, then End anyway (the shot dropped) and End's release of every device: the
+    // held change is discarded with the shot, so nothing is connected again after the release.
+    check(r->connectStandInCamera(/*warmUpMs=*/4500), "DEV5 the camera is connected again");
+    check(armed(), "DEV5 armed before the shot");
+    onceIn(*r, QStringLiteral("postroll"), [&] {
+        r->cameraManager->setSelected(0, false);   // a reconnect (a role or exposure change), held
+        r->cameraManager->setSelected(0, true);
+        r->processor->settleSavingShot();          // End anyway, in the post-roll: dropped
+        r->cameraManager->disconnectAll();         // End's release, last
+    });
+    r->swing();
+    waitFor([] { return false; }, 500);            // any queued change has run
+    check(r->cameraManager->liveCameraInstances().empty(),
+          "DEV5 nothing is connected again after End released the devices");
+    r->processor->endSessionFolder();
+}
+
+// W5 (#396 step 91): the document write fails (its folder made read-only once the media are written): the terminal
+// statement says the shot was not saved, its card is a card with no document, and an edit on it is refused and told.
+void caseDocumentNotWritten(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("W5 a document that cannot be written\n");
+    auto r = cameraRig(iso, QStringLiteral("w5"));
+    if (!r) return;
+    QString folder;
+    QFileDevice::Permissions was;
+    QObject::connect(r->processor.get(), &ShotProcessor::swingSaved, r->processor.get(), [&](const QString &dir) {
+        folder = dir;
+        was = QFile::permissions(dir);
+        QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner);   // the document cannot be written
+    });
+    bool statedSaved = true;
+#ifdef PP_RIG_RED_STEP91
+    QObject::connect(r->processor.get(), &ShotProcessor::shotOutcome, [&](int, bool exportOk, bool) {
+        statedSaved = exportOk;   // the notice before step 91: "not saved" only when the export faulted (main.cpp)
+    });
+#else
+    QObject::connect(r->processor.get(), &ShotProcessor::shotOutcome, [&](int, bool, bool, bool saved) { statedSaved = saved; });
+#endif
+    const bool idle = r->swing();
+    if (!folder.isEmpty()) QFile::setPermissions(folder, was);
+    check(idle && !folder.isEmpty() && documentsIn(folder).isEmpty() && r->announced == 0,
+          "W5 the media are written, the document is not, nothing is announced");
+    check(!statedSaved, "W5 the shot is stated as NOT saved (the golfer is told: shot.not-saved)");
+    int refused = 0;
+    QString why;
+    QObject::connect(&r->shotModel, &ShotListModel::saveFailed, [&](const QString &, const QString &w) { ++refused; why = w; });
+    const int id = r->shotModel.rowCount() == 1 ? r->shotModel.data(r->shotModel.index(0), ShotListModel::ShotIdRole).toInt() : -1;
+    r->shotModel.setRating(id, 4);
+    check(id >= 0 && refused == 1 && r->shotModel.data(r->shotModel.index(0), ShotListModel::RatingRole).toInt() == 0,
+          "W5 an edit on its card is refused, and said why: \"" + why + "\"");
+    r->processor->endSessionFolder();
+}
+
+// E6 (#396 step 91, Q4): End anyway once the shot's analysis is done (its media being saved): the save is finished
+// there and then, and the shot is saved and announced in the session it was hit in, which End keeps.
+void caseEndAnywayAfterAnalysis(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("E6 End anyway with the shot's analysis done\n");
+    auto r = cameraRig(iso, QStringLiteral("e6"));
+    if (!r) return;
+    const QString session = r->processor->activeSessionDir();
+    bool settled = false;
+    // The stand-in's analysis fails (nothing to track), and says so as it finishes: the export starts right after.
+    QObject::connect(r->processor.get(), &ShotProcessor::analysisFailed, r->processor.get(), [&] {
+        if (settled) return;
+        settled = true;
+        QTimer::singleShot(0, r->processor.get(), [&] {
+#ifdef PP_RIG_RED_STEP91
+            r->processor->finishNowBlocking();   // today's End anyway
+#else
+            r->processor->settleSavingShot();    // AppState::endSession's dropSavingShot, first
+#endif
+            r->processor->endSessionFolder();    // then the session's End
+        });
+    });
+    r->swing();
+    check(settled && documentsIn(session).size() == 1 && r->announced == 1,
+          "E6 the shot is saved and announced: its document written, in its own session");
+    check(QFileInfo::exists(session) && libraryTrashEmpty(*r), "E6 the session is kept, holding it");
 }
 
 // ── The known bugs: each written to the right behaviour, and expected to fail on today's code ──────────────────
@@ -1289,6 +1454,15 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    if (args.contains(QStringLiteral("--step91"))) {   // a quick run of #396 step 91's cases alone
+        registerStandInCamera();
+        caseDeviceChangeMidShot(iso);
+        caseDocumentNotWritten(iso);
+        caseEndAnywayAfterAnalysis(iso);
+        std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "PASSED", g_fail);
+        return g_fail ? 1 : 0;
+    }
+
     caseOneSwing(iso);
     caseTwoRunsEqual(iso);
     // The stand-in camera, listed from here on (a rig that does not connect it is camera-less, as above).
@@ -1312,6 +1486,9 @@ int main(int argc, char **argv)
     caseDroppedShotWithdrawn(iso);
     caseEndAnywayOnlyShot(iso);
     caseLibraryChangedInFlight(iso);
+    caseDeviceChangeMidShot(iso);
+    caseDocumentNotWritten(iso);
+    caseEndAnywayAfterAnalysis(iso);
 
     std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;

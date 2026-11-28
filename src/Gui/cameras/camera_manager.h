@@ -119,9 +119,9 @@ public:
     };
     CameraDeviceStats liveDeviceStats(const QString &deviceId) const;
 
-    // The shot processor owns the SwingWindow lifecycle. CameraManager calls
-    // finishNowBlocking() on it before any source deregistration (camera
-    // deselect, destruction) — the teardown stop-barrier.
+    // The shot processor owns the SwingWindow lifecycle. A selection change in a shot's post-roll or gather is held
+    // until its window is built (afterFreeze); after it the window keeps its own rings and the save its own facts, so
+    // a deselect stops only a replay (releaseForDeviceChange). Destruction still calls finishNowBlocking() first.
     void setShotProcessor(ShotProcessor *p) { m_shotProcessor = p; }
 
 #ifdef HAVE_PPCP_TRANSPORT

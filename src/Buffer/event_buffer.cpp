@@ -160,6 +160,18 @@ SourceId EventBuffer::registerSource(SourceDescriptor desc) {
                                               &capturing_);
     sources_[id] = std::move(slot);
     ++active_sources_;
+
+    // The index must never lap before the rings it indexes (#396 step 91): if the registered sources' rings together
+    // hold more entries than it, a window's start can read as missing for every lane while each ring still has it.
+    size_t ringSlots = 0;
+    for (size_t i = 0; i < slot_hwm_; ++i)
+        if (sources_[i] && sources_[i]->ring) ringSlots += sources_[i]->ring->slotCount();
+    if (ringSlots > index_.capacity()) {
+        char msg[160];
+        std::snprintf(msg, sizeof msg, "EventBuffer: the timeline index (%zu entries) is shorter than the registered "
+                      "rings (%zu slots): raise timeline_index_capacity", index_.capacity(), ringSlots);
+        logMsg(LogSeverity::Warn, msg);
+    }
     return id;
 }
 
@@ -175,9 +187,8 @@ void EventBuffer::foldLifetime(const SourceSlot &slot) {
 void EventBuffer::deregisterSource(SourceId id) {
     assert(state_.load(std::memory_order_acquire) == BufferState::Paused
            && "deregisterSource requires Paused state");
-    assert(!swing_window_live_.load(std::memory_order_acquire)
-           && "deregisterSource called while a SwingWindow is live — "
-              "destroy the SwingWindow before deregistering sources");
+    // A live SwingWindow is no reason to refuse (#396 step 91): it pinned this ring at the pause (RingPayloadSource),
+    // so dropping the buffer's reference below leaves the window's data where it is.
 
     int idx = findSlotIndex(id);
     if (idx < 0) return;  // already deregistered or invalid — no-op
@@ -186,7 +197,7 @@ void EventBuffer::deregisterSource(SourceId id) {
     // (and its stats) are freed, so the resource monitor keeps showing them.
     if (sources_[id]) foldLifetime(*sources_[id]);
 
-    // Destroy the unique_ptr — frees ring memory via AlignedDeleter.
+    // Drop the buffer's slot: frees the ring's memory now, or, while a window pins it, when that window goes.
     sources_[id].reset();
     --active_sources_;
     // slot_hwm_ is NOT decremented — the index may be reused by a future
@@ -335,9 +346,21 @@ int64_t EventBuffer::nowMicros() noexcept {
 // Ring-backed payload source: zero-copy reads from the paused buffer's rings, and
 // the owner of the swing_window_live_ resume/deregister guard (set on construction,
 // cleared on destruction — i.e. for the captured window's whole lifetime).
+// ⚠ THE WINDOW OWNS WHAT IT READS (#396 step 91). Built at the pause, it takes its own reference to every ring then
+// registered, with a copy of its format, and from then on reads only those: never the buffer's source table. So a
+// device deselected, reconnected or re-registered while the shot is analysed and saved (the GUI thread changing the
+// table) cannot free, swap or race the memory the shot's workers are reading; a deregistered ring is freed when this
+// source is. The rings stay frozen because the buffer stays Paused while the guard below is up (resume() refuses).
 class RingPayloadSource final : public SwingPayloadSource {
 public:
-    explicit RingPayloadSource(EventBuffer* buffer) noexcept : buffer_(buffer) {
+    explicit RingPayloadSource(EventBuffer* buffer) : buffer_(buffer) {
+        pinned_.resize(buffer_->slot_hwm_);
+        for (size_t i = 0; i < buffer_->slot_hwm_; ++i) {
+            const auto& slot = buffer_->sources_[i];
+            if (!slot || !slot->ring) continue;
+            pinned_[i].ring   = slot->ring;
+            pinned_[i].format = slot->desc.format;
+        }
         buffer_->swing_window_live_.store(true, std::memory_order_release);
     }
     ~RingPayloadSource() override {
@@ -345,18 +368,31 @@ public:
     }
 
     SourceRing::ReadHandle payloadOf(SourceId id, uint64_t sequence) const noexcept override {
-        return buffer_->acquireReadHandle(id, sequence);
+        const Pinned* p = at(id);
+        return p ? p->ring->acquireReadHandle(sequence) : SourceRing::ReadHandle{};
     }
     const FormatDescriptor& formatOf(SourceId id) const noexcept override {
-        return buffer_->formatOf(id);
+        static const FormatDescriptor kUnknown{};
+        const Pinned* p = at(id);
+        return p ? p->format : kUnknown;
     }
     bool validate(SourceId id, const SourceRing::ReadHandle& h) const noexcept override {
-        const auto& slot = buffer_->sources_[id];
-        return slot && slot->ring && h.validate(*slot->ring);
+        const Pinned* p = at(id);
+        return p && h.validate(*p->ring);
     }
 
 private:
-    EventBuffer* buffer_;
+    struct Pinned {
+        std::shared_ptr<SourceRing> ring;
+        FormatDescriptor            format;
+    };
+    const Pinned* at(SourceId id) const noexcept {
+        if (id >= pinned_.size() || !pinned_[id].ring) return nullptr;
+        return &pinned_[id];
+    }
+
+    EventBuffer*        buffer_;
+    std::vector<Pinned> pinned_;   // by SourceId, as registered at the pause; read-only after construction
 };
 
 SwingWindow EventBuffer::captureSwingWindow(int64_t t_start_us,
@@ -724,6 +760,14 @@ void EventBuffer::resume() {
     assert(state_.load(std::memory_order_acquire) == BufferState::Paused
            && "resume() requires Paused state");
     if (state_.load(std::memory_order_acquire) != BufferState::Paused) return;
+
+    // ⚠ NEVER UNDER A LIVE WINDOW (#396 step 91): `resume_clear_rings` would clear the frozen rings the shot is still
+    // reading (the window pins them; clearing is not freeing). CameraManager::resumeBuffer() refuses first; this is the
+    // buffer's own backstop, for every caller.
+    if (swing_window_live_.load(std::memory_order_acquire)) {
+        logMsg(LogSeverity::Warn, "EventBuffer: resume refused while a SwingWindow is live");
+        return;
+    }
 
     // Refuse to resume with no sources — stay Paused until at least one
     // source registers, at which point registerSource() auto-resumes.

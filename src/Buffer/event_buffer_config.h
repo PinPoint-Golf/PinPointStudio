@@ -30,7 +30,12 @@ struct EventBufferConfig {
     // least this long with no events, regardless of its expected rate. Brief
     // BLE/USB delivery hiccups well under a second are normal and self-heal.
     uint32_t stall_threshold_min_us   = 1000000; // 1 s
-    uint32_t timeline_index_capacity  = 8192;   // must be power of 2
+    // Must be a power of 2. ⚠ NEVER LESS THAN THE DEVICES' OWN BUFFERS (#396 step 91): every source's ring holds its
+    // 5 s window, and a window reads its entries through this index, so an index that laps first loses the start of
+    // every lane at once. 65,536 entries (4 MB) hold 5 s of 13,000 events a second: the full rig (1,671 a second, a
+    // 591 fps camera, two at 240 fps, three 200 Hz sensors) with two wrist sensors at their 800 Hz ceiling on top
+    // (about 3,300) is under a quarter of it. registerSource() warns if the registered rings ever outgrow it.
+    uint32_t timeline_index_capacity  = 65536;
     uint32_t merger_spin_iterations   = 64;
     // On macOS/iOS, this is the yield budget per merger iteration rather than
     // a blocking sleep duration. Lower values reduce idle CPU at the cost of

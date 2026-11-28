@@ -83,10 +83,12 @@ public:
     // Callable while Idle or Paused. NOT callable while Capturing or Stopping.
     SourceId registerSource(SourceDescriptor desc);
 
-    // Deregister a source and immediately free its ring memory.
+    // Deregister a source and release the buffer's hold on its ring.
     // ONLY callable while Paused.
-    // Asserts no SwingWindow is currently live (caller must destroy SwingWindow
-    // before deregistering any source it references).
+    // ⚠ A LIVE SWING WINDOW KEEPS ITS DATA (#396 step 91): the window's ring backing pinned every ring registered at
+    // the pause, with a copy of its format, so the ring's memory is freed only when the last window holding it is
+    // destroyed; with no window it is freed here, at once. A source registered afterwards may reuse the id: the
+    // window still reads its own pinned ring under it, never the new one.
     // After this call, 'id' is invalid. Any further calls with 'id' are no-ops.
     void deregisterSource(SourceId id);
 
@@ -225,7 +227,9 @@ private:
 
     struct SourceSlot {
         SourceDescriptor        desc;
-        std::unique_ptr<SourceRing> ring;
+        // SHARED, so a swing window can pin it (#396 step 91): RingPayloadSource keeps its own reference to every
+        // ring registered at the pause, and a deregistered ring's memory is freed when the last window holding it is.
+        std::shared_ptr<SourceRing> ring;
         uint64_t                next_seq = 0; // next ring sequence to drain
         std::atomic<bool>       stalled{false};
     };

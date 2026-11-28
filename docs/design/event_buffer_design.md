@@ -32,7 +32,7 @@
 8. **Production observability** — per-source statistics, liveness monitoring, overrun detection
 9. **Desktop-first** — Windows and Linux desktop are primary targets; mobile platforms supported via configuration profiles
 10. **Application lifecycle** — buffer lifetime equals app lifetime; `pause()`/`resume()` gate capture windows; device selection drives memory allocation
-11. **Dynamic device registration** — sources can be registered while `Idle` or `Paused` and deregistered while `Paused`; memory freed immediately on deregistration
+11. **Dynamic device registration** — sources can be registered while `Idle` or `Paused` and deregistered while `Paused`; memory freed on deregistration, or, while a swing window pins the ring (#396 step 91: the window's ring backing holds every ring registered at the pause), when that window is destroyed
 
 ---
 
@@ -299,7 +299,7 @@ static_assert(sizeof(IndexEntry) <= 40);
 
 class TimelineIndex {
 public:
-    explicit TimelineIndex(size_t capacity);   // default 8192 — see Section 18
+    explicit TimelineIndex(size_t capacity);   // default 65536 — see Section 18
 
     uint64_t append(const IndexEntry&) noexcept;  // merger thread only
     uint64_t latestSequence() const noexcept;
@@ -914,7 +914,7 @@ See Section 11. Elevated capture thread priority reduces callback scheduling jit
 | Cam0 1080p60 Mono8 | 2.07 MB | 2.07 MB | 512 | 1.06 GB |
 | Cam1 1080p60 Mono8 | 2.07 MB | 2.07 MB | 512 | 1.06 GB |
 | IMU × 3 (200Hz, 32B aligned) | 32 B | 32 B | 1024 | 96 KB |
-| TimelineIndex | 40 B | 40 B | 8192 | 320 KB |
+| TimelineIndex | 64 B | 64 B | 65536 | 4 MB |
 | **Total** | | | | **~2.13 GB** |
 
 ### 10.2 Format Variants
@@ -1216,7 +1216,7 @@ struct passed to the `EventBuffer` constructor.
 | `watchdog_interval_ms` | 10 | Low overhead; responsive to source failures |
 | `stall_threshold_multiplier` | 5× | `5 × expected_interarrival` before marking stalled |
 | `MAX_SOURCES` | 16 | Compile-time; covers 2 cameras + up to 14 IMUs |
-| `timeline_index_capacity` | 8192 | ~10s × 500 events/s aggregate; power of 2 |
+| `timeline_index_capacity` | 65536 | Never less than the devices' own 5 s buffers (#396 step 91): 5 s of up to ~13,000 events/s aggregate, the full rig (~1,700/s, ~3,300/s with two wrist sensors at their ceiling) with margin; power of 2. `registerSource()` warns if the registered rings outgrow it |
 | `merger_spin_iterations` | 64 | ~10µs of spinning before sleeping; tune on real HW |
 | `merger_cold_timeout_us` | 500 | Upper bound on cold-path wait; keeps watchdog ticking |
 | `cpu_affinity_enabled` | false | Opt-in; when enabled, capture threads start at core 1 |
@@ -1225,7 +1225,7 @@ struct passed to the `EventBuffer` constructor.
 | `watchdog_interval_ms` | 10 | Low overhead; responsive to source failures |
 | `stall_threshold_multiplier` | 5× | `5 × expected_interarrival` before marking stalled |
 | `MAX_SOURCES` | 16 | Compile-time; covers 2 cameras + up to 14 IMUs |
-| `timeline_index_capacity` | 8192 | ~10s × 500 events/s aggregate; power of 2 |
+| `timeline_index_capacity` | 65536 | Never less than the devices' own 5 s buffers (#396 step 91): 5 s of up to ~13,000 events/s aggregate, the full rig (~1,700/s, ~3,300/s with two wrist sensors at their ceiling) with margin; power of 2. `registerSource()` warns if the registered rings outgrow it |
 | `merger_spin_iterations` | 64 | ~10µs of spinning before sleeping; tune on real HW |
 | `merger_cold_timeout_us` | 500 | Upper bound on cold-path wait; keeps watchdog ticking |
 | `cpu_affinity_enabled` | false | Opt-in; when enabled, capture threads start at core 1 |

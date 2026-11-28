@@ -1223,9 +1223,10 @@ int main(int argc, char *argv[])
             cameraManager.disconnectAll();
             imuManager.disconnectAll();
         };
-        // "End anyway" / "Close anyway": the shot still being saved dropped before the session's End, its allocation
-        // given back (#396 step 90). The buffer is left as finishNowBlocking leaves it: End's own stops follow.
-        d.dropSavingShot      = [&shotProcessor] { shotProcessor.finishNowBlocking(); };
+        // "End anyway" / "Close anyway", before the session's End: the golfer's choice, honoured (#396 steps 90, 91). A
+        // shot whose analysis is done is saved there and then; one before it is dropped, its allocation given back.
+        // End's own stops follow.
+        d.dropSavingShot      = [&shotProcessor] { shotProcessor.settleSavingShot(); };
         // The declared focus waiting for a Session (refactor 4-d): the controller holds the pick until a Session takes it.
         d.pendingFocus        = [&sessionController] { return sessionController.focusConditionId(); };
         d.dropPendingFocus    = [&sessionController] { sessionController.setFocusConditionId(QString()); };
@@ -1490,15 +1491,17 @@ int main(int argc, char *argv[])
         // noise a golfer hitting a bucket would drown in.
         QObject::connect(&shotProcessor, &ShotProcessor::shotOutcome,
                          &notificationCenter,
-                         [&notificationCenter](int ordinal, bool exportOk, bool analysisOk) {
-            if (exportOk && analysisOk) return;
+                         [&notificationCenter](int ordinal, bool exportOk, bool analysisOk, bool saved) {
+            if (saved && exportOk && analysisOk) return;
 
             N::Notification n;
             n.kind  = N::Event;
             n.glyph = QStringLiteral("◎");
             const QString shot = ordinal > 0 ? QObject::tr("Shot %1").arg(ordinal)
                                              : QObject::tr("The shot");
-            if (!exportOk) {
+            // Not saved: its video failed, or no document was written at all (a failed write, or nothing to write:
+            // #396 step 91), whatever the stages did.
+            if (!exportOk || !saved) {
                 n.id       = QStringLiteral("shot.not-saved");
                 n.severity = N::Error;
                 n.title    = QObject::tr("%1 not saved").arg(shot);

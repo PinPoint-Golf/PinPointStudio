@@ -163,7 +163,7 @@ ApplicationWindow {
         }
     }
 
-    // ── Close interception while a session is active ─────────────────────────
+    // ── Close interception while a session is active, or a shot is being saved (AD-50; app.state.closeNeedsPrompt) ──
     // Covers the WM close button and the header ✕ (routed through root.close()
     // via PpHeader.closeRequested — Qt.quit() would bypass onClosing). Known
     // gap: macOS Cmd+Q / app-menu Quit doesn't pass through onClosing.
@@ -177,7 +177,7 @@ ApplicationWindow {
         root.close()
     }
     onClosing: (close) => {
-        if (app.sessionController.running && !root._quitConfirmed) {
+        if (app.state.closeNeedsPrompt() && !root._quitConfirmed) {
             close.accepted = false
             if (closeConfirm.opened)
                 return

@@ -237,6 +237,27 @@ public:
     // pause/deregister/intent sequence around source registration.
     void finishNowBlocking();
 
+    // ── Device changes during a shot (#396 step 91: the shot's data comes from the buffer) ──────────────────────
+    // Before the freeze — the post-roll, and the gather (the window is not built yet, and a wrist sensor may still be
+    // sending its history) — a camera or sensor change would cut the swing short, so it is HELD: the manager hands it
+    // here (afterFreeze) and it runs, in order, as soon as the window is built (or the shot ends). Silent: it applies
+    // within the post-roll (≤ 1.25 s) or the gather's deadline (6 s).
+    bool holdsDeviceChanges() const { return m_state == State::PostRoll || m_state == State::Gathering; }
+    void afterFreeze(std::function<void()> change);
+    // After the freeze a change never touches the shot: the window pinned the rings (EventBuffer, RingPayloadSource)
+    // and the save's job was built from the devices' facts at the freeze. Only a replay (the shot already saved) is
+    // stopped, as before. The managers call this instead of finishNowBlocking() before they deregister.
+    void releaseForDeviceChange();
+    // A drop (finishNowBlocking) or End anyway (settleSavingShot) discards the held changes: what follows is End's
+    // release of every device, or a teardown, which a held select running afterwards would undo.
+    void discardHeldDeviceChanges();
+
+    // "End anyway" / "Close anyway" (AppState's dropSavingShot door): the golfer's choice, honoured. Before the
+    // analysis is done the shot is dropped (finishNowBlocking: its allocation withdrawn, SHOT-T19); once it is done the
+    // save is FINISHED here, blocking (the media export and the document write, no replay), and the shot is saved and
+    // announced like any other (the owner, 28 Nov 2026, #396 step 91 Q4).
+    void settleSavingShot();
+
     // ── Session folder lifecycle (QML) ──────────────────────────────────────
     // The wrist session screen decides the on-disk session folder up front (at
     // Capture / wizard start) rather than lazily at first save, so it can offer
@@ -305,7 +326,9 @@ signals:
     // carousel row's 1-based number (0 when it never reached the carousel).
     // The three stage signals above stay, because the log still wants them;
     // this is the one the user is told.
-    void shotOutcome(int ordinal, bool exportOk, bool analysisOk);
+    // `saved`: the shot's document was written (the join's documentWritten). False says the shot was NOT saved, however
+    // well its stages ran: a document write that failed, or a shot with nothing to write (#396 step 91).
+    void shotOutcome(int ordinal, bool exportOk, bool analysisOk, bool saved);
 
 private slots:
     void onPostRollExpired();
@@ -340,7 +363,9 @@ private:
     };
 
     struct ReplayTrack {
-        CameraInstance                    *ctrl     = nullptr;
+        // GUARDED (#396 step 91): a camera deselected or reconnected after the freeze is deleted while the shot is
+        // still saved; the replay skips a camera that has gone. Nothing else reads the camera after the freeze.
+        QPointer<CameraInstance>           ctrl;
         pinpoint::SourceId                 sourceId = pinpoint::kInvalidSourceId;
         std::vector<pinpoint::IndexEntry>  entries;
         size_t                             idx      = 0;
@@ -515,7 +540,11 @@ private:
     void    letGoOfShotSession();       // the use dropped, once the shot is settled or dropped
     pinpoint::ShotRef   m_shot;          // the allocation's ShotRef: the join's write is keyed by it (step 2.4)
     pinpoint::WriteResult m_allocResult;   // why the allocation failed, when it did (J-22: a held lock's words)
-    pinpoint::SwingExportJob m_exportJob;  // cached job — synth header on export fail/skip
+    pinpoint::SwingExportJob m_exportJob;  // the save's job, built AT THE FREEZE (#396 step 91); synth header on export fail/skip
+    // Device changes held until the window is built (afterFreeze), and whether the shot is being settled by the
+    // golfer's "End anyway" once its analysis is done (settleSavingShot: no replay, finish at once).
+    std::vector<std::function<void()>> m_heldDeviceChanges;
+    bool                               m_settling = false;
     QString m_thumbnailPath;     // from SwingExportResult
     QJsonObject m_exportManifest; // raw manifest from the exporter, for the unified write
 

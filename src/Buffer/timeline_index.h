@@ -31,7 +31,7 @@ namespace pinpoint {
 // Capacity must be a power of 2.
 class TimelineIndex {
 public:
-    explicit TimelineIndex(size_t capacity = 8192);
+    explicit TimelineIndex(size_t capacity = 65536);   // EventBufferConfig::timeline_index_capacity's default
     ~TimelineIndex() = default;
 
     TimelineIndex(const TimelineIndex&)            = delete;

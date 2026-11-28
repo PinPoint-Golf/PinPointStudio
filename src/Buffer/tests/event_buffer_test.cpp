@@ -489,26 +489,103 @@ TEST(EventBuffer, DeregisterWhileCapturingAsserts) {
     buf.stop();
 }
 
-TEST(EventBuffer, DeregisterWithLiveSwingWindowAsserts) {
+// #396 step 91: a live window owns what it reads. A source deregistered under it (a device deselected or reconnected
+// while the shot is analysed and saved) leaves the window's data in place, a source registered after it under the
+// same id is not read through the window, and the buffer refuses to resume (which would clear the frozen rings)
+// until the window goes.
+TEST(EventBuffer, DeregisterUnderLiveSwingWindowKeepsItsData) {
     pinpoint::EventBuffer buf(zeroReorder());
     buf.start();  // auto-pauses
-    auto id = buf.registerSource(makeImuDescriptor("imu"));
-    buf.resume();  // caller resumes
+    const auto a = buf.registerSource(makeImuDescriptor("imu-a", 200));
+    const auto b = buf.registerSource(makeImuDescriptor("imu-b", 200));
+    buf.resume();
 
-    writeEvents(buf, id, 10, EventBuffer::nowMicros() - 100'000, 1'000);
+    const int64_t base = EventBuffer::nowMicros() - 100'000;
+    for (int i = 0; i < 10; ++i) {
+        for (const auto id : { a, b }) {
+            auto slot = buf.acquireWriteSlot(id);
+            ASSERT_TRUE(slot.valid);
+            const uint8_t mark = static_cast<uint8_t>(id == a ? 0xA0 + i : 0xB0 + i);
+            std::memset(slot.data, mark, 32);
+            *slot.bytes_written = 32;
+            *slot.timestamp_us  = base + i * 1'000 + (id == a ? 0 : 500);
+            buf.publish(id, slot.sequence);
+        }
+    }
     std::this_thread::sleep_for(20ms);
     buf.pause();
 
-#ifndef NDEBUG
     {
         auto window = buf.captureSwingWindow(std::chrono::milliseconds(1000));
-        EXPECT_DEATH(buf.deregisterSource(id), "SwingWindow");
-        // window destroyed at end of scope — swing_window_live_ cleared
-    }
-#endif
+        const auto laneA = window.entriesFor(a);
+        ASSERT_EQ(laneA.size(), 10u);
 
-    ASSERT_NO_THROW(buf.deregisterSource(id));
+        buf.deregisterSource(a);                                         // the device goes, mid-shot
+        const auto c = buf.registerSource(makeImuDescriptor("imu-c", 50));  // another takes its id
+        EXPECT_EQ(c, a);
+
+        for (size_t i = 0; i < laneA.size(); ++i) {
+            const auto h = window.payloadOf(laneA[i]);
+            ASSERT_NE(h.data, nullptr) << "entry " << i;
+            uint8_t got[32]{};
+            h.copyBytesRacy(got, 32);
+            EXPECT_EQ(got[0], static_cast<uint8_t>(0xA0 + i)) << "entry " << i;
+        }
+        const auto *fmt = std::get_if<ImuFormat>(&window.formatOf(a).format);
+        ASSERT_NE(fmt, nullptr);
+        EXPECT_EQ(fmt->sample_rate_hz, 200u);   // the pinned source's, not the newcomer's 50
+
+        buf.resume();                            // refused: it would clear the rings the window reads
+        EXPECT_EQ(buf.state(), pinpoint::BufferState::Paused);
+        EXPECT_EQ(window.entriesFor(b).size(), 10u);
+    }
+
+    buf.resume();                                // the window gone: capture resumes
+    EXPECT_EQ(buf.state(), pinpoint::BufferState::Capturing);
+    buf.stop();
+}
+
+// #396 step 91: the shared timeline index never holds less than the devices' own buffers (the 5 s design). On the full
+// rig (a 591 fps camera, two at 240 fps, three 200 Hz sensors: 1,671 events a second) every device's ring holds 5 s;
+// the index, with the default configuration, must hold all of them too, or a window's start reads as missing for every
+// lane while each ring still has it.
+TEST(EventBuffer, TimelineIndexCoversTheFullRigsFiveSeconds) {
+    pinpoint::EventBuffer buf(zeroReorder());
+    buf.start();  // auto-pauses
+    const uint32_t rates[] = { 591, 240, 240, 200, 200, 200 };
+    std::vector<SourceId> ids;
+    for (const uint32_t hz : rates)
+        ids.push_back(buf.registerSource(makeImu(hz, 5000ms)));
     buf.resume();
+
+    // Five seconds of every device, in time order, as the rig delivers them.
+    const int64_t spanUs = 5'000'000;
+    const int64_t base   = EventBuffer::nowMicros() - spanUs - 200'000;
+    std::vector<int> written(ids.size(), 0);
+    std::vector<int64_t> next(ids.size(), base);
+    for (;;) {
+        size_t pick = ids.size();
+        for (size_t i = 0; i < ids.size(); ++i)
+            if (next[i] < base + spanUs && (pick == ids.size() || next[i] < next[pick])) pick = i;
+        if (pick == ids.size()) break;
+        auto slot = buf.acquireWriteSlot(ids[pick]);
+        ASSERT_TRUE(slot.valid);
+        *slot.timestamp_us  = next[pick];
+        *slot.bytes_written = 4;
+        buf.publish(ids[pick], slot.sequence);
+        ++written[pick];
+        next[pick] += 1'000'000 / rates[pick];
+        if (written[pick] % 256 == 0) std::this_thread::sleep_for(1ms);   // let the merger keep up
+    }
+    std::this_thread::sleep_for(100ms);
+    buf.pause();
+
+    {
+        auto window = buf.captureSwingWindow(base, base + spanUs);
+        for (size_t i = 0; i < ids.size(); ++i)
+            EXPECT_EQ(static_cast<int>(window.entriesFor(ids[i]).size()), written[i])
+                << "the " << rates[i] << " Hz source: the index lost the start of its five seconds";
+    }
     buf.stop();
 }
 

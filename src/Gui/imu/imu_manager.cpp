@@ -500,6 +500,18 @@ void ImuManager::setSelected(int index, bool selected)
     const Device &device = devs[index];
     const QString  id    = device.id;
 
+    // ⚠ A SHOT IN ITS POST-ROLL OR GATHER HOLDS THE CHANGE (#396 step 91), selecting as well as deselecting: the pause
+    // and resume around the registration would clear the rings the swing is in, and a wrist sensor may still be sending
+    // the shot its history. Re-found by the device's id when it runs.
+    if (m_shotProcessor && m_shotProcessor->holdsDeviceChanges()) {
+        m_shotProcessor->afterFreeze([this, id, selected] {
+            const QList<Device> now = DeviceEnumerator::instance()->devices(DeviceType::Imu);
+            for (int i = 0; i < now.size(); ++i)
+                if (now[i].id == id) { setSelected(i, selected); return; }
+        });
+        return;
+    }
+
     // Re-entrancy guard: a previous instance for this device may still be
     // tearing down (deleteLater pending from a just-issued deselect). Ignore a
     // re-select until that settles — otherwise two instances briefly coexist and
@@ -512,14 +524,10 @@ void ImuManager::setSelected(int index, bool selected)
 
     entry.selected = selected;
 
-    // deregisterSource() asserts that no SwingWindow is live, and the shot
-    // workers read ring memory through it — including this IMU's ring. The
-    // processor joins its workers and destroys the window before we touch
-    // source registration (blocking — the correctness barrier; same contract
-    // as CameraManager::setSelected). Also covers the postroll pause/resume:
-    // resume clears all rings, which would otherwise gut the pending shot.
+    // After the freeze a shot is not touched (#396 step 91): the window pinned this sensor's ring at the pause and the
+    // save's job holds its facts. Only a replay is stopped. (In the post-roll and gather the change was held above.)
     if (!selected && m_shotProcessor)
-        m_shotProcessor->finishNowBlocking();
+        m_shotProcessor->releaseForDeviceChange();
 
     // Pause the buffer around EventBuffer register/deregister (same pattern as CameraManager).
     const bool wasCapturing = m_eventBuffer &&

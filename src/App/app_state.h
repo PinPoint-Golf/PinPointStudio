@@ -256,14 +256,21 @@ public:
     // live carousel shows today's remaining session and the devices are released (releaseDevices), last: the release
     // joins and drops a shot still being saved, so it comes after the End and never before it. End is at once; a view
     // that must not drop a saving shot waits for `shotSaving` to fall first (below). Called while a shot is saving, it
-    // drops it first, before anything stops (dropSavingShot: "End anyway", "Close anyway", the golfer's choice), so a
-    // session whose only shot it was is then empty and discarded (DEC-93).
+    // settles it first, before anything stops (dropSavingShot: "End anyway", "Close anyway", the golfer's choice): a
+    // shot whose analysis is done is saved there and then; one still before it is dropped, and a session whose only
+    // shot it was is then empty and discarded (DEC-93; #396 step 91).
     Q_INVOKABLE void endSession(bool reloadCarousel);
     // A SHOT IS SAVING (#281 B, #188, #280; Solution Architect, 25 Nov 2026; product control AD-50): read-only, the capture service's own fact —
     // a shot between its impact and its saved file (its document write landed), queued shots included. The End card and
     // the close prompt watch it: they say "Saving the last shot…", and call End themselves when it falls. Its change is
     // announced queued, never inside the capture service's own state change, so a view may call End from it.
     bool shotSaving() const { return m_doors.shotInFlight && m_doors.shotInFlight(); }
+    // The window's close asks first (AD-50): while a session runs, AND while a shot is being saved with none running (a
+    // shot taken on demand, before Start: quitting must never silently drop a shot still being saved; #396 step 91).
+    Q_INVOKABLE bool closeNeedsPrompt() const
+    {
+        return (m_doors.sessionRunning && m_doors.sessionRunning()) || shotSaving();
+    }
     // The composition root calls it when the capture service's state moves (ShotProcessor::stateChanged).
     void refreshShotSaving();
 

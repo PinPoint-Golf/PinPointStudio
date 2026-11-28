@@ -482,16 +482,26 @@ bool CameraManager::anyConnecting() const
 void CameraManager::setSelected(int index, bool selected)
 {
     if (index < 0 || index >= m_cameras.size()) return;
+    // ⚠ A SHOT IN ITS POST-ROLL OR GATHER HOLDS THE CHANGE (#396 step 91): its window is not built yet, and the pause and
+    // resume below would clear the rings the swing is in. Held BEFORE the "already so" check, so a reconnect's
+    // deselect-then-select pair is held as a pair; re-found by the camera's key when it runs.
+    if (m_shotProcessor && m_shotProcessor->holdsDeviceChanges()) {
+        const QString key = cameraKey(m_cameras[index]);
+        m_shotProcessor->afterFreeze([this, key, selected] {
+            for (int i = 0; i < m_cameras.size(); ++i)
+                if (cameraKey(m_cameras[i]) == key) { setSelected(i, selected); return; }
+        });
+        return;
+    }
     if (m_cameras[index].selected == selected) return;
 
     m_cameras[index].selected = selected;
 
-    // deregisterSource() asserts that no SwingWindow is live, and the shot
-    // workers read ring memory through it. The processor joins its workers and
-    // destroys the window before we touch source registration (blocking — the
-    // correctness barrier).
+    // A shot being analysed or saved is not touched (#396 step 91): its window pinned the rings at the pause and its
+    // save's job holds the cameras' facts, so the camera may go or come back under it. Only a replay (a saved shot,
+    // drawn through the camera objects) is stopped.
     if (m_shotProcessor)
-        m_shotProcessor->finishNowBlocking();
+        m_shotProcessor->releaseForDeviceChange();
 
     // Snapshot buffer state before touching anything.
     bool wasCapturing = m_eventBuffer &&

@@ -167,10 +167,9 @@ public:
     int          lowBatteryPercent()  const;
     QString      lowBatteryBand()     const;
 
-    // Teardown stop-barrier (same contract as CameraManager): deregistering an
-    // IMU source while a SwingWindow is live frees ring memory under the shot
-    // workers. setSelected(deselect) and the destructor call
-    // finishNowBlocking() first. Set from main.cpp.
+    // The shot processor (same contract as CameraManager): a change in a shot's post-roll or gather is held until its
+    // window is built (afterFreeze); after it the window keeps its own rings, so a deselect stops only a replay
+    // (releaseForDeviceChange). The destructor still calls finishNowBlocking() first. Set from main.cpp.
     void setShotProcessor(ShotProcessor *p) { m_shotProcessor = p; }
 
     // Toggle selection (= connect/disconnect + EventBuffer register/deregister).

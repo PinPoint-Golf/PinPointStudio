@@ -869,7 +869,7 @@ config.reorder_window_us       = 5000;  // 5ms cross-source ordering window
 config.watchdog_interval_ms    = 10;    // how often stall detection runs
 config.stall_threshold_mult    = 5;     // stall if silent for 5 × interarrival
 config.stall_threshold_min_us  = 1000000; // ...but never sooner than 1s (see §10)
-config.timeline_index_capacity = 8192; // power of 2; covers ~10s at 500 events/s
+config.timeline_index_capacity = 65536; // power of 2; never less than the rings' 5 s (5 s of ~13,000 events/s)
 config.merger_spin_iterations  = 64;   // ~10µs hot-path spinning before sleeping
 config.merger_cold_timeout_us  = 500;  // yield budget per merger iteration (macOS)
                                        // or sleep cap (Linux/Windows)
@@ -1067,14 +1067,28 @@ via `peekTimestamp`), while `TimelineIndex` is SPMC (merger writes, multiple
 consumer subscriptions read). The seqlock handles both correctly because it is
 purely a property of the slot's generation counter, not of queue topology.
 
-The index capacity is a power of 2 (default 8192). At 600 events/second aggregate,
-this is ~13 seconds of history — more than the 5s window, providing headroom for
-slow consumers.
+The index capacity is a power of 2 (default 65536, 4 MB). It must never hold less
+than the devices' own rings, each of which keeps its 5 s window: a window reads its
+entries through the index, so an index that laps first loses the start of every lane
+at once (#396 step 91: the old 8192 held only 4.9 s on the full rig, 1,671 events a
+second). 65536 holds 5 s of about 13,000 events a second, the full rig with two wrist
+sensors at their 800 Hz ceiling on top with ample margin, and `registerSource()` warns
+if the registered rings ever hold more slots than the index.
 
-### 12.6 `SwingWindow` safety without pinning
+### 12.6 `SwingWindow` safety: frozen rings, pinned by the window
 
-A ring-backed `SwingWindow` accesses slot memory directly with no reference
-counting. This is safe because:
+A ring-backed `SwingWindow` reads slot memory directly. Since #396 step 91 its
+`RingPayloadSource` also **pins** what it reads: built at the pause, it takes its
+own `shared_ptr` to every ring then registered, with a copy of its format, and
+reads only those, never the buffer's source table. So `deregisterSource()` is
+allowed under a live window (a camera or sensor deselected, reconnected or
+re-roled while the shot is analysed and saved): it drops the buffer's reference,
+the window keeps reading its own, and the memory is freed when the window goes.
+A source registered afterwards may reuse the id; the window still reads its
+pinned ring under it. What must still never happen under a window is a resume
+(`resume_clear_rings` clears the rings, which pinning does not prevent):
+`resume()` refuses while `swing_window_live_` is up, behind
+`CameraManager::resumeBuffer()`'s own refusal. Reads are safe because:
 
 1. `captureSwingWindow()` is only callable when `state() == Paused`.
 2. In Paused state, `capturing_ = false`, so `acquireWriteSlot()` returns

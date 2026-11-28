@@ -44,7 +44,8 @@
 //       the capture service's fact, its change announced queued (never inside the capture service's own state change)
 //       and once. End is one immediate command; the views wait for shotSaving to fall, then call it (emulated here as
 //       the End card and the close prompt do). The toolbar's End releases the devices last, the close does not.
-//       End anyway and Close anyway drop the saving shot FIRST, before anything stops (#396 step 90). Over real
+//       End anyway and Close anyway settle the saving shot FIRST, before anything stops (#396 steps 90, 91). The close
+//       asks while a session runs or a shot is saving with none (closeNeedsPrompt, AD-50). Over real
 //       Sessions, the shot allocated at its trigger: waiting, it lands in the session that was running, which End
 //       keeps; End anyway drops it, its allocation given back, and the empty session is discarded (the golfer's
 //       choice); Cancel leaves the session running and nothing ends when the shot lands
@@ -544,6 +545,17 @@ int main(int argc, char **argv)
         shotLands();
         QCoreApplication::processEvents();
         check("S10 Cancel: the session runs on, and nothing ends when the shot lands", r.calls.isEmpty() && r.running);
+
+        // The window's close asks first while a session runs, and ALSO while a shot taken with none running (on demand,
+        // before Start) is being saved: quitting must never silently drop it (AD-50; #396 step 91).
+        r.running = false;
+        r.inFlight = false;
+        check("S10 the close with no session and no shot saving: no prompt", !r.state.closeNeedsPrompt());
+        r.inFlight = true;
+        check("S10 the close with no session while a shot is saving: the prompt (AD-50)", r.state.closeNeedsPrompt());
+        r.inFlight = false;
+        r.running = true;
+        check("S10 the close while a session runs: the prompt", r.state.closeNeedsPrompt());
     }
     {
         // Over real Sessions on a scratch library, with a fake capture service that allocates a shot as ShotProcessor
