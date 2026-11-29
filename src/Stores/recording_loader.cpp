@@ -375,6 +375,15 @@ LoadedRecording loadRecording(const QString &swingDir, const RecordingLoadOption
     // The shot kind: the recorded `shotKind`, else the one classification of an older document
     // (readShotKind, recording_header.h; R-REC-8).
     r.kind = readShotKind(root).kind;
+    // The rig it was captured with: the `rig` block as recorded, else Unknown (readRigReference,
+    // recording_header.h). Provenance only: nothing below reads it, and the local Rig is never consulted.
+    {
+        const RigReferenceRead rigRead = readRigReference(root);
+        r.rig = rigRead.reference;
+        if (!rigRead.whyUnknown.isEmpty())
+            ppWarn() << "[RecordingLoader]" << swingDir << "- its rig block is kept as it is but read as unknown:"
+                     << rigRead.whyUnknown;
+    }
     auto src = std::make_unique<SwingDiskSource>();
     std::vector<IndexEntry> entries;
     QHash<QString, SourceId> imuSerialToId;

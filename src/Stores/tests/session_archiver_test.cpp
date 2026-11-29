@@ -27,6 +27,7 @@
 #include "../session_files.h"
 #include "../swing_doc.h"
 #include "swing_doc_test_writes.h"   // the writes, through RecordingRepository (step 1.4)
+#include "rig_block_fixture.h"       // the rig block every writer keeps (#379 step 14)
 #include "../swing_store.h"
 #include "../../Core/folder_lock.h"
 
@@ -73,6 +74,11 @@ static bool put(const QString &path, const QByteArray &bytes)
     return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
 }
 
+static QByteArray rigText(const QJsonValue &v)
+{
+    return v.isObject() ? QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact) : QByteArray("<none>");
+}
+
 static QByteArray get(const QString &path)
 {
     QFile f(path);
@@ -112,6 +118,9 @@ static void makeSwing(const QString &dir, int index, bool withRaw)
                                               { "phaseSamples", QJsonArray{ QJsonObject{ { "phase", 7 }, { "value", 3.1 } } } } } } },
         { "phases", QJsonArray{ QJsonObject{ { "phase", 7 }, { "t_us", 200000 } } } },
         { "pose2d", QJsonObject{ { "frames", frames } } } });
+    // The Recording's rig block (#379 step 14): a block the archiver never wrote, which the stub and the restore
+    // must keep byte for byte (rig_block_fixture.h).
+    doc.insert("rig", pinpoint::rigfixture::knownRigBlock());
     SwingStore::save(dir, doc);
     pinpoint::testdoc::updateReview(dir, 4, QStringLiteral("good one"), QStringLiteral("7 IRON"));   // rebuilds the summary
 
@@ -225,6 +234,8 @@ int main(int argc, char **argv)
           "…and names where the rest went");
     check(!stub.value("streams").toArray().at(0).toObject().contains("frames"),
           "…streams keep their identity, not their samples");
+    check(rigText(stub.value("rig")) == rigText(pinpoint::rigfixture::knownRigBlock()),
+          "…and the rig block, byte-identical (the archiver's own stubOf, then writeArchiveStub)");
     const SwingSummary sumStub = SwingDocReader::readSwingSummary(swing1);
     check(sumStub.ok && sumStub.fromSidecar, "the stub lists from its summary block");
     check(sumStub.metrics == sumBefore.metrics && sumStub.score == sumBefore.score
@@ -268,6 +279,9 @@ int main(int argc, char **argv)
         restored &= get(session + "/" + it.key()) == it.value();
     }
     check(restored, "every file is back byte for byte");
+    check(rigText(SwingStore::load(swing1).value("rig")) == rigText(pinpoint::rigfixture::knownRigBlock())
+              && rigText(SwingStore::load(swing2).value("rig")) == rigText(pinpoint::rigfixture::knownRigBlock()),
+          "the restored documents keep the rig block byte-identical (and through the review merged after)");
     const PersistedShot full = SwingDocReader::readSwingJson(swing1);
     check(full.ok && full.analysisDetail.contains("pose2d"), "the full document is back, pose track and all");
     check(full.rating == 2 && full.note == QStringLiteral("rated later") && full.club == QStringLiteral("PW"),

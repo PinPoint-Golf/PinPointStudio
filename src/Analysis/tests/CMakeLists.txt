@@ -837,6 +837,18 @@ pp_add_test(recording_store_test
     STD 20
     AUTOMOC)
 
+# The rig block, read side (#379 step 14, C-8a; rig_design.md §4.5): no block, an old swing frozen as a fixture
+# and a block this build cannot read all read Unknown; `none` and `known` read back; the codec's write half
+# round-trips; a document carrying a block goes through every writer that rewrites a swing file with the block
+# byte-identical; the job and its input stamp are the same with and without one.
+pp_add_test(rig_reference_test
+    SOURCES ${SRC}/Stores/tests/rig_reference_test.cpp ${PP_RECORDING_STORE_SOURCES}
+    INCLUDE ${SRC}/LaunchMonitor ${SRC}/Core ${OpenCV_INCLUDE_DIRS}
+    LINK pp_stores pp_rules pp_vocabulary pp_platform    ${OpenCV_LIBS}
+    COMPILE_OPTIONS -DPP_LIVE_SWINGS_DIR="${SRC}/Diagnostics/tests/data/live_swings"   # read from a temporary copy
+    STD 20
+    AUTOMOC)
+
 # The Session, its Shots and the lifecycle (refactor step 3.4a; build/refactor/step-3/BRIEF.md §6 row 3.4a):
 # the Athlete's startSession / resumeSession / trashSession / sessionAt, Session::addShot / trashShot / end, the
 # Shot as its Session's child, RecordingSource, app.sessionAt and the id-keyed diagnostics files (J-42) — over

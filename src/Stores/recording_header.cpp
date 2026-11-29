@@ -21,6 +21,9 @@
 #include "swing_exporter.h"
 #include "../Vocabulary/Club/club_standards.h"
 #include "../Vocabulary/Club/club_vocabulary.h"
+#include "../Vocabulary/Common/trunk_calib_provenance.h"
+
+#include <variant>
 
 namespace pinpoint {
 
@@ -466,6 +469,331 @@ ShotKindRead readShotKind(const QJsonObject &root)
                          && !root.value(QStringLiteral("launchMonitor")).toObject().isEmpty();
     out.kind = deviceOnly ? rec::ShotKind::DeviceOnly : rec::ShotKind::Captured;
     return out;
+}
+
+// ── The rig block (recording_header.h: its spelling and its reading rules) ──────────────────────────────────────
+
+namespace {
+
+namespace rg = pinpoint::rig;
+
+// Why a block cannot be read; thrown from the parsers below and caught once, in readRigReference, so that ANY entry
+// this build cannot read makes the whole block Unknown.
+struct Unreadable { QString why; };
+[[noreturn]] void unreadable(const QString &why) { throw Unreadable{ why }; }
+
+QJsonValue rigTimeJson(const QDateTime &t)
+{
+    return t.isValid() ? QJsonValue(t.toUTC().toString(Qt::ISODateWithMs)) : QJsonValue();
+}
+// Absent or null: no time. A string that is not one, or any other type: unreadable.
+QDateTime rigTimeFrom(const QJsonValue &v, const char *what)
+{
+    if (v.isUndefined() || v.isNull()) return {};
+    if (!v.isString()) unreadable(QStringLiteral("%1 is not a time").arg(QLatin1String(what)));
+    const QDateTime t = QDateTime::fromString(v.toString(), Qt::ISODateWithMs);
+    if (!t.isValid()) unreadable(QStringLiteral("%1 is not a time: %2").arg(QLatin1String(what), v.toString()));
+    return t.toUTC();
+}
+double rigNumber(const QJsonValue &v, const QString &what)
+{
+    if (!v.isDouble()) unreadable(QStringLiteral("%1 is not a number").arg(what));
+    return v.toDouble();
+}
+// Absent: false. Anything but a flag: unreadable.
+bool rigFlag(const QJsonObject &o, const char *key)
+{
+    const QJsonValue v = o.value(QLatin1String(key));
+    if (v.isUndefined()) return false;
+    if (!v.isBool()) unreadable(QStringLiteral("%1 is not a flag").arg(QLatin1String(key)));
+    return v.toBool();
+}
+QString rigString(const QJsonObject &o, const char *key)
+{
+    const QJsonValue v = o.value(QLatin1String(key));
+    if (!v.isString()) unreadable(QStringLiteral("%1 is not text").arg(QLatin1String(key)));
+    return v.toString();
+}
+QJsonArray rigArray(const QJsonObject &o, const char *key)
+{
+    const QJsonValue v = o.value(QLatin1String(key));
+    if (v.isUndefined() || v.isNull()) return {};
+    if (!v.isArray()) unreadable(QStringLiteral("%1 is not a list").arg(QLatin1String(key)));
+    return v.toArray();
+}
+QJsonObject rigObject(const QJsonValue &v, const QString &what)
+{
+    if (!v.isObject()) unreadable(QStringLiteral("%1 is not an object").arg(what));
+    return v.toObject();
+}
+
+QJsonObject namedJson(const rg::NamedValues &v)
+{
+    QJsonObject o;
+    for (const auto &e : v.values()) o.insert(e.first, e.second);
+    return o;
+}
+rg::NamedValues namedFrom(const QJsonObject &o, const char *what)
+{
+    rg::NamedValues v;
+    for (auto it = o.begin(); it != o.end(); ++it)
+        v.set(it.key(), rigNumber(it.value(), QStringLiteral("%1.%2").arg(QLatin1String(what), it.key())));
+    return v;
+}
+
+QJsonArray quatJson(const QQuaternion &q) { return { double(q.scalar()), double(q.x()), double(q.y()), double(q.z()) }; }
+QQuaternion quatFrom(const QJsonValue &v, const char *what)
+{
+    if (!v.isArray() || v.toArray().size() != 4)
+        unreadable(QStringLiteral("%1 is not [w, x, y, z]").arg(QLatin1String(what)));
+    const QJsonArray a = v.toArray();
+    const QString w = QLatin1String(what);
+    return QQuaternion(float(rigNumber(a[0], w)), float(rigNumber(a[1], w)), float(rigNumber(a[2], w)),
+                       float(rigNumber(a[3], w)));
+}
+
+// The five role names, or "" for none; anything else is a role this build does not know.
+analysis::SegmentRole rigRoleFrom(const QString &name)
+{
+    if (name.isEmpty()) return analysis::SegmentRole::Unknown;
+    const analysis::SegmentRole r = analysis::segmentRoleForPlacementRole(name);
+    if (r == analysis::SegmentRole::Unknown) unreadable(QStringLiteral("a role this build does not know: %1").arg(name));
+    return r;
+}
+
+std::optional<rg::CalibrationKind> rigKindFrom(const QString &s)
+{
+    for (rg::CalibrationKind k : { rg::CalibrationKind::Intrinsics, rg::CalibrationKind::Extrinsics,
+                                   rg::CalibrationKind::Focus, rg::CalibrationKind::SensorAlignment })
+        if (rg::calibrationKindName(k) == s) return k;
+    return std::nullopt;
+}
+std::optional<rg::CalibrationMethod> rigMethodFrom(const QString &s)
+{
+    for (rg::CalibrationMethod m : { rg::CalibrationMethod::Factory, rg::CalibrationMethod::PerFrame,
+                                     rg::CalibrationMethod::Solved, rg::CalibrationMethod::UserMeasured,
+                                     rg::CalibrationMethod::EstimatedOnline, rg::CalibrationMethod::Assumed,
+                                     rg::CalibrationMethod::DeviceHeld })
+        if (rg::calibrationMethodName(m) == s) return m;
+    return std::nullopt;
+}
+
+// A record, without its subject (the entry's key is the subject).
+QJsonObject recordJson(const rg::CalibrationRecord &r)
+{
+    QJsonObject o;
+    o.insert(QStringLiteral("kind"), rg::calibrationKindName(r.kind));
+    o.insert(QStringLiteral("method"), rg::calibrationMethodName(r.method));
+    if (const auto *p = std::get_if<rg::SensorAlignmentParameters>(&r.parameters)) {
+        QJsonObject params;
+        params.insert(QStringLiteral("role"), analysis::placementRoleName(p->role));
+        if (p->alignment) {
+            params.insert(QStringLiteral("alignA"), quatJson(p->alignment->alignA));
+            params.insert(QStringLiteral("mountM"), quatJson(p->alignment->mountM));
+            params.insert(QStringLiteral("mountDeviationDeg"), p->alignment->mountDeviationDeg);
+            params.insert(QStringLiteral("mountGravityErrorDeg"), p->alignment->mountGravityErrorDeg);
+        }
+        writeTrunkCalibProvenance(params, p->trunkSolve);   // streams[].device's two keys, when present
+        o.insert(QStringLiteral("parameters"), params);
+    } else {
+        o.insert(QStringLiteral("parameters"), namedJson(std::get<rg::NamedValues>(r.parameters)));
+    }
+    o.insert(QStringLiteral("uncertainty"), r.uncertainty.isKnown() ? QJsonValue(namedJson(r.uncertainty.values()))
+                                                                    : QJsonValue());   // null: not known
+    o.insert(QStringLiteral("observedAtUtc"), rigTimeJson(r.observedAtUtc));
+    if (r.evidence)
+        o.insert(QStringLiteral("evidence"), QJsonObject{ { QStringLiteral("sessionId"), r.evidence->sessionId.toString() },
+                                                          { QStringLiteral("fileName"), r.evidence->fileName } });
+    return o;
+}
+
+TrunkCalibProvenance trunkSolveFrom(const QJsonObject &params)
+{
+    const QJsonValue src = params.value(QStringLiteral("calibrationSource"));
+    if (src.isUndefined()) {
+        if (params.contains(QStringLiteral("trunkSolve"))) unreadable(QStringLiteral("trunkSolve with no calibrationSource"));
+        return {};
+    }
+    if (src.toString() != QLatin1String(kTrunkStandTallCalibSource))
+        unreadable(QStringLiteral("a calibration source this build does not know: %1").arg(src.toVariant().toString()));
+    const QJsonObject t = rigObject(params.value(QStringLiteral("trunkSolve")), QStringLiteral("trunkSolve"));
+    if (!t.value(QStringLiteral("deltaTier")).isString()) unreadable(QStringLiteral("trunkSolve.deltaTier is not text"));
+    for (const char *k : { "sigmaDeltaDeg", "sampleFraction", "maxAbsGyroDps", "gravityErrPct", "longAxisFromUpDeg",
+                           "faceFromHorizontalDeg" })
+        rigNumber(t.value(QLatin1String(k)), QStringLiteral("trunkSolve.%1").arg(QLatin1String(k)));
+    return readTrunkCalibProvenance(params);
+}
+
+rg::CalibrationRecord recordFrom(const QJsonValue &v, const std::variant<rg::DeviceKey, rg::PlacementKey> &subject)
+{
+    const QJsonObject o = rigObject(v, QStringLiteral("a calibration record"));
+    const QString kindName = rigString(o, "kind"), methodName = rigString(o, "method");
+    const auto kind = rigKindFrom(kindName);
+    const auto method = rigMethodFrom(methodName);
+    if (!kind) unreadable(QStringLiteral("a calibration kind this build does not know: %1").arg(kindName));
+    if (!method) unreadable(QStringLiteral("a calibration method this build does not know: %1").arg(methodName));
+    const bool isSensor = std::holds_alternative<rg::PlacementKey>(subject);
+    if (isSensor != (*kind == rg::CalibrationKind::SensorAlignment))
+        unreadable(QStringLiteral("a %1 record on a %2").arg(kindName, isSensor ? QStringLiteral("sensor")
+                                                                                 : QStringLiteral("camera")));
+    const QJsonObject params = rigObject(o.value(QStringLiteral("parameters")), QStringLiteral("parameters"));
+
+    const QJsonValue u = o.value(QStringLiteral("uncertainty"));
+    if (!u.isUndefined() && !u.isNull() && !u.isObject()) unreadable(QStringLiteral("uncertainty is not σ by name"));
+    rg::Uncertainty uncertainty = u.isObject() ? rg::Uncertainty::sigmas(namedFrom(u.toObject(), "uncertainty"))
+                                               : rg::Uncertainty::notKnown();
+    const QDateTime observed = rigTimeFrom(o.value(QStringLiteral("observedAtUtc")), "observedAtUtc");
+
+    rg::CalibrationRecord r = [&] {
+        if (!isSensor)
+            return rg::CalibrationRecord::forCamera(std::get<rg::DeviceKey>(subject), *kind, *method,
+                                                    namedFrom(params, "parameters"), uncertainty, observed);
+        rg::SensorAlignmentParameters p;
+        p.role = rigRoleFrom(rigString(params, "role"));
+        const bool hasA = params.contains(QStringLiteral("alignA")), hasM = params.contains(QStringLiteral("mountM"));
+        const bool hasDev = params.contains(QStringLiteral("mountDeviationDeg"));
+        const bool hasGrav = params.contains(QStringLiteral("mountGravityErrorDeg"));
+        if (hasA || hasM || hasDev || hasGrav) {
+            if (!(hasA && hasM && hasDev && hasGrav))
+                unreadable(QStringLiteral("an alignment without all of alignA, mountM and the two mount checks"));
+            rg::SensorAlignment a;
+            a.alignA               = quatFrom(params.value(QStringLiteral("alignA")), "alignA");
+            a.mountM               = quatFrom(params.value(QStringLiteral("mountM")), "mountM");
+            a.mountDeviationDeg    = rigNumber(params.value(QStringLiteral("mountDeviationDeg")), QStringLiteral("mountDeviationDeg"));
+            a.mountGravityErrorDeg = rigNumber(params.value(QStringLiteral("mountGravityErrorDeg")), QStringLiteral("mountGravityErrorDeg"));
+            p.alignment = a;
+        }
+        p.trunkSolve = trunkSolveFrom(params);
+        return rg::CalibrationRecord::forSensor(std::get<rg::PlacementKey>(subject), *method, std::move(p),
+                                                uncertainty, observed);
+    }();
+    const QJsonValue e = o.value(QStringLiteral("evidence"));
+    if (!e.isUndefined() && !e.isNull()) {
+        const QJsonObject eo = rigObject(e, QStringLiteral("evidence"));
+        r.evidence = rg::CalibrationEvidence{ SessionId::fromString(rigString(eo, "sessionId")), rigString(eo, "fileName") };
+    }
+    return r;
+}
+
+rg::CameraSetup cameraFrom(const QJsonValue &v)
+{
+    const QJsonObject o = rigObject(v, QStringLiteral("a camera entry"));
+    const QString keyText = rigString(o, "key");
+    const rg::DeviceKey key = rg::DeviceKey::fromPersistedCameraKey(keyText);
+    if (!key.isCamera()) unreadable(QStringLiteral("a camera key this build cannot read: %1").arg(keyText));
+    rg::CameraSetup c(key);
+    const QJsonValue p = o.value(QStringLiteral("perspective"));
+    if (!p.isUndefined()) {
+        const double code = rigNumber(p, QStringLiteral("perspective"));
+        if (code != double(int(code))) unreadable(QStringLiteral("perspective is not a code"));
+        c.setPerspectiveCode(int(code));   // kept as its number, a code this build does not know included
+    }
+    c.mirrored     = rigFlag(o, "mirrored");
+    c.fixedInPlace = rigFlag(o, "fixedInPlace");
+    const QJsonValue area = o.value(QStringLiteral("hittingArea"));
+    if (!area.isUndefined() && !area.isNull()) {
+        if (!area.isArray() || area.toArray().size() != 4) unreadable(QStringLiteral("hittingArea is not [x, y, w, h]"));
+        const QJsonArray a = area.toArray();
+        const QString w = QStringLiteral("hittingArea");
+        c.hittingArea = QRectF(rigNumber(a[0], w), rigNumber(a[1], w), rigNumber(a[2], w), rigNumber(a[3], w));
+    }
+    for (const QJsonValue &r : rigArray(o, "calibrations")) c.calibrations.append(recordFrom(r, key));
+    return c;
+}
+
+rg::SensorSetup sensorFrom(const QJsonValue &v)
+{
+    const QJsonObject o = rigObject(v, QStringLiteral("a sensor entry"));
+    const QString keyText = rigString(o, "key"), deviceText = rigString(o, "device");
+    const rg::PlacementKey placement = rg::PlacementKey::fromPersisted(keyText);
+    const rg::DeviceKey device = rg::DeviceKey::fromPersistedWithDescription(deviceText);
+    if (placement.isNull() || !device.isSensor() || device.persistedId() != placement.device().persistedId())
+        unreadable(QStringLiteral("a sensor this build cannot read: %1 / %2").arg(keyText, deviceText));
+    rg::SensorSetup s;
+    s.key  = rg::PlacementKey(device, placement.lane());   // the device with its description
+    s.role = rigRoleFrom(rigString(o, "role"));
+    const QJsonValue cal = o.value(QStringLiteral("calibration"));
+    if (!cal.isUndefined() && !cal.isNull()) s.calibration = recordFrom(cal, s.key);
+    return s;
+}
+
+} // namespace
+
+RigReferenceRead readRigReference(const QJsonObject &root)
+{
+    RigReferenceRead out;
+    const QJsonValue v = root.value(QStringLiteral("rig"));
+    if (v.isUndefined())
+        return out;   // no block: Unknown, and nothing to say
+    try {
+        const QJsonObject block = rigObject(v, QStringLiteral("the rig block"));
+        const QJsonValue schema = block.value(QStringLiteral("schema"));
+        if (schema.toString() != QLatin1String(kRigBlockSchema))
+            unreadable(QStringLiteral("a rig block tag this build does not read: %1").arg(schema.toVariant().toString()));
+        const QJsonValue state = block.value(QStringLiteral("state"));
+        if (state.toString() == QLatin1String("none")) {
+            out.reference = rg::RigReference::none();
+            return out;
+        }
+        if (state.toString() != QLatin1String("known"))
+            unreadable(QStringLiteral("a rig state this build does not know: %1").arg(state.toVariant().toString()));
+        const QString idText = rigString(block, "id"), stateText = rigString(block, "stateId");
+        const RigRef ref(RigId::fromString(idText), RigStateId::fromString(stateText));
+        if (ref.isNull()) unreadable(QStringLiteral("a rig id this build cannot read: %1 / %2").arg(idText, stateText));
+        rg::RigState rigState;
+        rigState.sinceUtc = rigTimeFrom(block.value(QStringLiteral("sinceUtc")), "sinceUtc");
+        for (const QJsonValue &c : rigArray(block, "cameras")) rigState.cameras.append(cameraFrom(c));
+        for (const QJsonValue &s : rigArray(block, "sensors")) rigState.sensors.append(sensorFrom(s));
+        out.reference = rg::RigReference::known(ref, std::move(rigState));
+    } catch (const Unreadable &u) {
+        out.reference  = rg::RigReference::unknown();
+        out.whyUnknown = u.why;
+    }
+    return out;
+}
+
+QJsonObject rigReferenceJson(const rig::RigReference &reference)
+{
+    using State = rig::RigReference::State;
+    if (reference.state() == State::Unknown)
+        return {};
+    QJsonObject o{ { QStringLiteral("schema"), QString::fromLatin1(kRigBlockSchema) } };
+    if (reference.state() == State::None) {
+        o.insert(QStringLiteral("state"), QStringLiteral("none"));
+        return o;
+    }
+    const rig::RigState &s = reference.rigState();
+    o.insert(QStringLiteral("state"), QStringLiteral("known"));
+    o.insert(QStringLiteral("id"), reference.ref().rig().toString());
+    o.insert(QStringLiteral("stateId"), reference.ref().state().toString());
+    if (s.sinceUtc.isValid()) o.insert(QStringLiteral("sinceUtc"), rigTimeJson(s.sinceUtc));
+    QJsonArray cameras;
+    for (const rig::CameraSetup &c : s.cameras) {
+        QJsonObject e;
+        e.insert(QStringLiteral("key"), c.key().persistedCameraKey());
+        e.insert(QStringLiteral("perspective"), c.perspectiveCode());
+        e.insert(QStringLiteral("mirrored"), c.mirrored);
+        e.insert(QStringLiteral("fixedInPlace"), c.fixedInPlace);
+        if (c.hittingArea)
+            e.insert(QStringLiteral("hittingArea"), QJsonArray{ c.hittingArea->x(), c.hittingArea->y(),
+                                                                c.hittingArea->width(), c.hittingArea->height() });
+        QJsonArray records;
+        for (const rig::CalibrationRecord &r : c.calibrations) records.append(recordJson(r));
+        e.insert(QStringLiteral("calibrations"), records);
+        cameras.append(e);
+    }
+    o.insert(QStringLiteral("cameras"), cameras);
+    QJsonArray sensors;
+    for (const rig::SensorSetup &x : s.sensors) {
+        QJsonObject e;
+        e.insert(QStringLiteral("key"), x.key.persisted());
+        e.insert(QStringLiteral("device"), x.key.device().persistedWithDescription());
+        e.insert(QStringLiteral("role"), analysis::placementRoleName(x.role));
+        if (x.calibration) e.insert(QStringLiteral("calibration"), recordJson(*x.calibration));
+        sensors.append(e);
+    }
+    o.insert(QStringLiteral("sensors"), sensors);
+    return o;
 }
 
 analysis::ClubReview clubReviewOf(const QJsonObject &root)

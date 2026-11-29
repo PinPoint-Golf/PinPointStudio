@@ -45,6 +45,7 @@
 #include "capture_time_types.h"            // ImuSegmentBinding, BallTrack2D, BallBaselineRef
 #include "analysis_context.h"
 #include "perspective.h"                  // Perspective, perspectiveFromCode, perspectiveCode
+#include "../Rig/rig_state.h"              // pinpoint::rig::RigReference (rig_design.md §6 rule 2: never the reverse)
 
 namespace pinpoint { class SwingWindow; }
 
@@ -80,8 +81,8 @@ inline bool shotKindFromName(const QString &name, ShotKind *out)
 struct CameraStream {
     pinpoint::SourceId source = pinpoint::kInvalidSourceId;
     Perspective        perspective = Perspective::None;
-    // Rig facts per stream. There is no rig reference yet: Studio/Rig has no identity until the
-    // platform refactor (capture), so a Recording keeps each stream's setup (information_model §2).
+    // Rig facts per stream, as the stream's own `setup` records them: what the job builder reads. The
+    // Recording's rig reference (Recording::rig, below) is provenance beside them, not read by analysis.
     bool               mirrored = false;
     bool               fixedInPlace = false;
     // What backs the frames: "" for the live ring, "raw" (raw sidecar) or "mp4" for a loaded window.
@@ -145,6 +146,12 @@ struct Recording {
     std::vector<pinpoint::analysis::ImuSegmentBinding> imuBindings;
     IntegrityInputs  integrity;
     AnalysisContext  context;                    // the analysis context recorded (analysis_context.h)
+    // THE RIG IT WAS CAPTURED WITH (OBJ-RECORDING; rig_design.md §4.5): a recorded input, the swing file's
+    // `rig` block as read (readRigReference, src/Stores/recording_header.h). Unknown for a document with no
+    // block (everything written before the Rig), a block this build cannot read, and the live capture
+    // until the header writer writes one (C-8b); never looked up in this machine's Rig. NOT AN ANALYSIS
+    // INPUT: the job builder reads the per-stream setup above, so the block is not in the input stamp.
+    pinpoint::rig::RigReference rig;   // qualified: the member is named `rig` too
 };
 
 } // namespace pinpoint::recording

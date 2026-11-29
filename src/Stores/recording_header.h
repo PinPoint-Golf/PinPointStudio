@@ -230,6 +230,49 @@ struct ShotKindRead {
 };
 ShotKindRead readShotKind(const QJsonObject &root);
 
+// ── The rig block: on disk (OBJ-RECORDING, FILE-SHOT-01; docs/design/rig_design.md §4.5) ─────────────────────────
+// The Recording's rig reference (rig::RigReference): the optional top-level `rig` block, its own tag. Spelled
+// (the owner, 28 Nov 2026, #379 step 14):
+//
+//   "rig": { "schema": "pinpoint.rigState/1", "state": "none" }
+//   "rig": { "schema": "pinpoint.rigState/1", "state": "known",
+//            "id": "<RigId>", "stateId": "<RigStateId, 64 hex>", "sinceUtc": "<ISO-8601 UTC, ms>" (when known),
+//            "cameras": [ { "key": "<camera key: description|serial>", "perspective": <its integer code>,
+//                           "mirrored": bool, "fixedInPlace": bool, "hittingArea": [x, y, w, h] (when held),
+//                           "calibrations": [ <record> … ] } ],
+//            "sensors": [ { "key": "<placement key: deviceId, deviceId#lowerArm or deviceId#palm>",
+//                           "device": "<description|deviceId>", "role": "pelvis" | "thorax" | "leadUpperArm" |
+//                           "leadForearm" | "leadHand" | "" (none), "calibration": <record> (when held) } ] }
+//
+//   <record>  rig.json's record with no `subject` (the entry's own key is the subject): "kind", "method",
+//             "parameters", "uncertainty" (σ by name, or null: not known), "observedAtUtc" (or null), and
+//             "evidence": { "sessionId", "fileName" } only when set. A camera record's parameters are numbers by
+//             name; a sensorAlignment's are streams[].device's names: "role" (the five names above, "" none),
+//             "alignA" / "mountM" [w, x, y, z] with "mountDeviationDeg" / "mountGravityErrorDeg" (all four, or
+//             none when no A and M are known), and "calibrationSource" + "trunkSolve" when the trunk solve made A/M.
+//
+// READING. No block → Unknown (written before the Rig existed, or by a writer that does not know the rig; never
+// backfilled). "none" → None. "known" → Known, as recorded: the stateId is never recomputed or checked against the
+// entries, and the local Rig is never consulted (a RigId that is not this machine's is normal). UNKNOWN, AS A WHOLE,
+// for a block this build cannot read: a tag other than pinpoint.rigState/1 (a newer one), a `state` it does not
+// know, an id that is not one, or ANY entry or record it cannot read (a key, a role or a kind it does not know, a
+// value of the wrong type, a mount check missing beside A and M) — never Known with an entry left out (the owner,
+// 28 Nov 2026: never hide a reading). A member this build does not know is ignored, a perspective code it does not
+// know is kept as its number, and an absent flag reads false. The block is NOT an analysis input, so none of this
+// makes the document read-only (refusesWrite does not look at it), and every writer keeps it verbatim.
+inline constexpr const char *kRigBlockSchema = "pinpoint.rigState/1";
+
+struct RigReferenceRead {
+    rig::RigReference reference;   // Unknown unless the block was read
+    QString           whyUnknown;  // a block was there but cannot be read: why (for the log); "" otherwise
+};
+// The one reader. Pure: JSON in (the document's root), value out.
+RigReferenceRead readRigReference(const QJsonObject &root);
+
+// The block for a rig reference: {} for Unknown (no block is written). Its spelling is the reader's, above. No
+// production code calls it yet: the one header writer writes the block from C-8b (#379 step 15).
+QJsonObject rigReferenceJson(const rig::RigReference &reference);
+
 // The shot's club facts beyond the captured club, as stored, for effectiveContext(): correction = review.clubOverride
 // (the LM board's), declared = review.club (the popover's), device = capture.deviceClub (follow-club's, R-CLUB-1: its name
 // and geometry, in capture.club's shape; refactor 6.2).

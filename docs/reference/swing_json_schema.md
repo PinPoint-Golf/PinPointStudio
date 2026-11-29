@@ -1,6 +1,6 @@
 # Swing document schema reference (`swing.ppsw`, legacy `swing.json`)
 
-> **Date:** 2026-11-14 · **Applies to:** the per-shot swing document in each swing directory — `swing.ppsw` (written since 2026-09-23), or a legacy `swing.json` (read, never written) for a swing not yet converted · **Schema:** top-level `pinpoint.swing/2`, embedded `analysis` block `pinpoint.analysis/3`, embedded `summary` block `pinpoint.swingsummary/4`
+> **Date:** 2026-11-28 · **Applies to:** the per-shot swing document in each swing directory — `swing.ppsw` (written since 2026-09-23), or a legacy `swing.json` (read, never written) for a swing not yet converted · **Schema:** top-level `pinpoint.swing/2`, embedded `analysis` block `pinpoint.analysis/3`, embedded `summary` block `pinpoint.swingsummary/4`
 
 Every captured shot produces one directory (`<session>/swing_<NNNN>/`) holding the media and one swing document. The document is the same JSON-model tree whichever file holds it: `swing.ppsw` is a binary container for it, and `swing.json` is the old text form. This page documents the tree field by field; the section "On disk" says how the two files relate and how to read either. Snippets are from a real swing — `2026-07-05_Mark-Liversedge_Wrist_02/swing_0006` (a camera-only Wrist shot; "s06" in the shaft-lab corpus) — with IMU-specific blocks taken from an IMU swing, and the down-the-line and 3-D blocks from a two-camera swing, where noted. The snippets are shown as JSON because that is what every reader hands back (`ppsw dump`, `ppswing.load_swing()`, `SwingStore::load()`).
 
@@ -16,7 +16,7 @@ Every captured shot produces one directory (`<session>/swing_<NNNN>/`) holding t
 | `analysisContext` — written by the header writer, read by `readAnalysisContext()` (the block, else the legacy context) | `src/Export/recording_header.{h,cpp}` |
 | `shotKind` — written by the header writer, read by `readShotKind()` (the field, else the one classification of an older document); the type is `recording::ShotKind` (`src/Recording/recording.h`) | `src/Export/recording_header.{h,cpp}` |
 | `imuIntegrity`, `captureIntegrity` | `src/Export/swing_doc_writer.cpp` `imuIntegrityJson`, `captureIntegrityJson`; set by `shot_processor.cpp` (live) and, on re-analysis, by `RecordingRepository::writeAnalysis` (`swing_store_repository.cpp`, through `applyImuIntegrity` / `applyCaptureIntegrity`) from the verdicts `persistReanalysis` hands it (`src/Analysis/reanalyse_and_persist.cpp`) |
-| THE ONE DOOR: every write of the document (step 1.4) | `RecordingRepository` (`src/DomainModel/recording_repository.h`), implemented by `SwingStoreRecordingRepository` (`src/Export/swing_store_repository.{h,cpp}`); `SwingDocWriter`'s writes are private (its friends: the adapter, and `ShotProcessor` until step 1.5). **Every write refuses a document a newer build saved** (`SwingDocWriter::refusesWrite`: its `schema` or its `analysisContext` block's). The archive stub (`SessionArchiver`) still calls `SwingStore::save` (step 2). |
+| THE ONE DOOR: every write of the document (step 1.4) | `RecordingRepository` (`src/DomainModel/recording_repository.h`), implemented by `SwingStoreRecordingRepository` (`src/Export/swing_store_repository.{h,cpp}`); `SwingDocWriter`'s writes are private (its friends: the adapter, and `ShotProcessor` until step 1.5). **Every write refuses a document a newer build saved** (`SwingDocWriter::refusesWrite`: its `schema` or its `analysisContext` block's). The archive stub is written through `RecordingRepository::writeArchiveStub`. |
 | The one write: stamps the schema, seeds `review.club`, replaces `analysis`, carries the `lm.` rows | `swing_doc_writer.cpp` `SwingDocWriter::writeDocument()` (`RecordingRepository::create` / `writeAnalysis`; the live join's `writeSwingJson()` until 1.5) |
 | Every write ends in `saveDocument()`, which rebuilds `summary` and calls `SwingStore::save()` | `writeDocument` (end of shot, re-analysis, PPCP clip with no document), `editReview`, `updateLaunchMonitor`, `refreshLaunchMonitorRows`, `updateStreamOrigin`, `writeDeviceOnlySwing` — all `swing_doc_writer.cpp`, reached through the repository |
 | `analysis` block | `swing_doc_analysis.cpp` `serializeAnalysis()`, composed from the per-block serialisers (its header table names each block's file), plus the write-time additions in `writeSwingJson()`; read back typed by `analysisFromDocument()` |
@@ -133,6 +133,7 @@ Exceptions, each described in its own section:
   "athlete": { … },         // who
   "capture": { … },         // shot setup + provenance (+ club geometry)
   "analysisContext": { … }, // OPTIONAL — the analysis context recorded (pinpoint.analysisContext/1)
+  "rig":     { … },         // OPTIONAL — the rig it was captured with (pinpoint.rigState/1); read, not yet written
   "streams": [ … ],         // video, IMU, ball (and phone clips)
   "thumbnail": { … },       // impact still
   "imuIntegrity":     { … },  // OPTIONAL — IMU re-fusion check
@@ -156,6 +157,7 @@ Exceptions, each described in its own section:
 | `athlete` | capture, analysis-only, device-only | Who, and handedness. |
 | `capture` | capture, analysis-only, device-only | Session type, shot source, impact, latencies, host, club. |
 | `analysisContext` | capture and analysis-only, when capture knew the athlete (step 1.2) | The athlete facts and the club the analysis consumes, frozen at capture. Absent on every document written before step 1.2, and on device-only and phone-only documents: those read as the **legacy context**. |
+| `rig` | read since #379 step 14; **no build writes it yet** (the header writer will, from step 15) | The rig the shot was captured with: the Recording's rig reference (OBJ-RECORDING), its own tag `pinpoint.rigState/1`. **Absent means rig unknown**: written before the Rig existed, or by a writer that does not know the rig. Never backfilled. See "`rig`" below. |
 | `streams` | always (may be `[]`) | One entry per camera, IMU lane, ball track or phone clip. |
 | `thumbnail` | when a JPEG was written | Impact-frame still. Absent on analysis-only, device-only and phone-only documents, and when no camera gave a frame. |
 | `imuIntegrity` | when an IMU lane could be checked | Re-fusion parity verdict. |
@@ -298,6 +300,46 @@ Shot setup and provenance. Built by `captureBlockJson()` (`recording_header.cpp`
 | bag | none |
 
 The golfer's popover club (`review.club`) is not folded into the context: it reaches the analysis as the *declared* club and sets the standard length exactly as re-analysis always has (`effective_context.h`, Solution Architect 14 Nov 2026), so a document with an empty popover, or with capture's seeded `DRIVER`, gives the standard length it gave before step 1.2.
+
+---
+
+## `rig` — the rig it was captured with (`pinpoint.rigState/1`)
+
+**Read since 2026-11-28 (#379 step 14); not written yet.** The Recording's rig reference (`Recording::rig`, `src/Vocabulary/Recording/recording.h`; `docs/design/rig_design.md` §4.5): which cameras and sensors made the shot, with their set-up and calibration records, as an embedded copy. Read by `readRigReference()` and spelled by `rigReferenceJson()` (`src/Stores/recording_header.{h,cpp}`); the Recording loader puts it on the loaded Recording. From step 15 the one header writer writes it once, when the shot is created; no later write changes it.
+
+```json
+"rig": {
+  "schema": "pinpoint.rigState/1",
+  "state": "known",
+  "id": "7d5a3c1e-…", "stateId": "<64 lower-case hex>", "sinceUtc": "2026-11-20T09:15:00.250Z",
+  "cameras": [ { "key": "Blackfly S BFS-U3-16S2C|24123456", "perspective": 2, "mirrored": false, "fixedInPlace": true,
+                 "hittingArea": [0.36, 0.72, 0.3, 0.24],
+                 "calibrations": [ { "kind": "extrinsics", "method": "assumed", "parameters": { "heightM": 1.2 },
+                                     "uncertainty": null, "observedAtUtc": null } ] } ],
+  "sensors": [ { "key": "C6:05:20:9D:04:76", "device": "WT901BLE67|C6:05:20:9D:04:76", "role": "pelvis",
+                 "calibration": { "kind": "sensorAlignment", "method": "solved",
+                                  "parameters": { "role": "pelvis", "alignA": [w, x, y, z], "mountM": [w, x, y, z],
+                                                  "mountDeviationDeg": 2.1, "mountGravityErrorDeg": 0.8 },
+                                  "uncertainty": null, "observedAtUtc": "2026-11-20T09:14:00.000Z" } },
+               { "key": "HM0042#lowerArm", "device": "HackMotion wG3|HM0042", "role": "leadForearm", "calibration": { … } },
+               { "key": "HM0042#palm",     "device": "HackMotion wG3|HM0042", "role": "leadHand",    "calibration": { … } } ]
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `schema` | str | `pinpoint.rigState/1`, the block's own tag (not `rig.json`'s `pinpoint.rig/1`: the two change apart). |
+| `state` | str | `known` (captured on this rig state) or `none` (made with no rig: an external upload; `{schema, state}` only). |
+| `id` / `stateId` | str | The rig (`RigId`, a uuid) and the rig state's digest (`RigStateId`). A `RigId` that is not this machine's is normal. The `stateId` is the digest of the Rig's **whole** state at capture, so an equal one means the same set-up and an unequal one need not: **no reader may check a block against its `stateId`**, and none recomputes it. |
+| `sinceUtc` | ISO-8601 UTC ms | When that rig state came into force; absent when not known. |
+| `cameras[]` | | One per rig camera in the shot. `key`: the camera key (`description|serial`). `perspective`: the integer code, as `streams[].setup.perspective` (a code this build does not know is kept as its number). `mirrored`, `fixedInPlace`: flags, absent = false. `hittingArea`: `[x, y, w, h]`, normalised, only when held. `calibrations`: the camera's records. |
+| `sensors[]` | | One per rig sensor placement in the shot; a HackMotion is two entries. `key`: the placement key as `imu/roles` spells it (`deviceId`, `deviceId#lowerArm`, `deviceId#palm`). `device`: the device with its description (`description|deviceId`), so the block names the instrument without a lookup. `role`: `pelvis`, `thorax`, `leadUpperArm`, `leadForearm`, `leadHand`, or `""`. `calibration`: its alignment record, **absent when the sensor holds none** (it is not calibrated: #417). |
+| a record | | `rig.json`'s record with no `subject` (the entry's key is the subject): `kind` (`intrinsics`, `extrinsics`, `focus`, `sensorAlignment`), `method` (`factory`, `per_frame`, `solved`, `user_measured`, `estimated_online`, `assumed`, `deviceHeld`), `parameters`, `uncertainty` (σ by name, or `null`: not known), `observedAtUtc` (or `null`), and `evidence` `{ sessionId, fileName }` only when set. A camera record's `parameters` are numbers by name. A `sensorAlignment`'s are `streams[].device`'s names: `role`; `alignA` and `mountM` (`[w, x, y, z]`) with `mountDeviationDeg` and `mountGravityErrorDeg`, all four or none (none: no A and M known); `calibrationSource` and `trunkSolve` when the trunk solve made A and M. A HackMotion's record is `deviceHeld`: A identity, M the unit's mount. |
+
+**Reading it.**
+- **No block** reads as **rig unknown**: the swing was written before the Rig existed, or by a writer that does not know the rig. That is every swing before step 15, the phone-only document until Stage F, and any older build's new document. It is never backfilled.
+- **A block this build cannot read also reads unknown, as a whole**: a newer tag, a `state` it does not know, an id that is not one, or any entry or record it cannot read (a key, role, kind or method it does not know, a value of the wrong type, A and M without the mount checks). It never reads as known with an entry left out. The loader logs why. A member this build does not know is ignored.
+- **The block is not an analysis input.** The job builder still reads `streams[].setup` and `streams[].device`. The block is not in the input stamp, and it never makes a document read-only: `refusesWrite` does not look at it. Every writer keeps it verbatim, a newer build's block included (`rig_reference_test`, `session_archiver_test`). The change that first makes analysis read the block also adds its tag to `refusesWrite`.
 
 ---
 
