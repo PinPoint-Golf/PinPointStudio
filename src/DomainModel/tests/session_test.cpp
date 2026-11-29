@@ -65,6 +65,7 @@
 //   ctest --test-dir build/tests -R '^session_test$' --output-on-failure
 
 #include "../athlete.h"
+#include "session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../session.h"
 #include "../shot.h"
 #include "../../App/app.h"
@@ -372,10 +373,10 @@ static void testAddShot()
     meta.wallclockMs = QDateTime::currentMSecsSinceEpoch();
     check(QStringLiteral("S4g the document written into its folder"), rig.recordings->create(shot->ref(), reading(), meta).ok());
     check(QStringLiteral("S4h the landing reported: EVT-01 once"),
-          s->shotDocumentWritten(shot->ref()) && rig.events == QStringList{ ev("EVT-01", shot->ref()) });
-    check(QStringLiteral("S4i a second report emits nothing"), !s->shotDocumentWritten(shot->ref()) && rig.events.size() == 1);
+          pinpoint::SessionTestAccess::announce(*s, shot->ref()) && rig.events == QStringList{ ev("EVT-01", shot->ref()) });
+    check(QStringLiteral("S4i a second report emits nothing"), !pinpoint::SessionTestAccess::announce(*s, shot->ref()) && rig.events.size() == 1);
     check(QStringLiteral("S4j a shot not in the collection emits nothing"),
-          !s->shotDocumentWritten(ShotRef(s->id(), 9)) && rig.events.size() == 1);
+          !pinpoint::SessionTestAccess::announce(*s, ShotRef(s->id(), 9)) && rig.events.size() == 1);
 
     Shot *device = s->addShot(recording::ShotKind::DeviceOnly);
     check(QStringLiteral("S4k a device-only shot: swing 2, its kind as allocated"),
@@ -461,7 +462,7 @@ static void testWithdrawShot()
     // An announced shot is saved: it can be trashed, never withdrawn.
     Shot *four = s->addShot();
     if (!four) { check(QStringLiteral("S15 a fourth shot"), false); return; }
-    s->shotDocumentWritten(four->ref());
+    pinpoint::SessionTestAccess::announce(*s, four->ref());
     const QString fourDir = rig.store.swingFolder(four->ref());
     check(QStringLiteral("S15l an announced shot is refused, its folder kept"),
           s->withdrawShot(four->ref()).status == WriteResult::Status::Failed && QFileInfo::exists(fourDir)
@@ -494,8 +495,8 @@ static void testCommandOrder()
     Shot *b = s->addShot();
     if (!a || !b) { check(QStringLiteral("S6 shots"), false); return; }
     const ShotRef ar = a->ref(), br = b->ref();
-    s->shotDocumentWritten(br);
-    s->shotDocumentWritten(ar);
+    pinpoint::SessionTestAccess::announce(*s, br);
+    pinpoint::SessionTestAccess::announce(*s, ar);
     s->trashShot(br);
     s->end();
     const QStringList want{ ev("EVT-17", s->id()), ev("EVT-01", br), ev("EVT-01", ar), ev("EVT-03", br),
@@ -737,7 +738,7 @@ static void testAddShotAllocation()
               && a.sessionFolderName == QFileInfo(rig.folderOf(s->id())).fileName());
     check(QStringLiteral("S14b its kind is the caller's"), shot && shot->kind() == recording::ShotKind::DeviceOnly);
     check(QStringLiteral("S14c no EVT-01 at the allocation; one at the document's report"),
-          rig.events.isEmpty() && shot && s->shotDocumentWritten(shot->ref())
+          rig.events.isEmpty() && shot && pinpoint::SessionTestAccess::announce(*s, shot->ref())
               && rig.events == QStringList{ ev("EVT-01", shot->ref()) });
     SwingAllocation b;
     s->end();

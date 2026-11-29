@@ -34,7 +34,18 @@
 //                     before M2) resolves to D3's derived id (DEC-150)
 //   swingFolder       the shot's folder, as a property (its media, its log lines)
 //   create            the FIRST write: header + streams (+ analysis) and the seeded review club;
-//                     or a shot the launch monitor alone recorded (written by its Shot: #396 step 92)
+//                     or a shot the launch monitor alone recorded (written by its Shot: #396 step 92);
+//                     or a phone-only shot's header (its Shot's facts, no stream yet: #379 step 15).
+//                     EVERY create REFUSES A SHOT THAT ALREADY HAS A DOCUMENT (R-REC-1): a later part is a
+//                     late part (completeCapture), never a second first document
+//   writeMedia        the shot's video, raw-frame and ball-baseline sidecars and thumbnail, through the
+//                     video writer, into the shot's own folder (FILE-SHOT-03 to 05); refuses a file that is
+//                     already there. The Shot's media command calls it, on capture's worker
+//   createFromCapture the captured shot's FIRST DOCUMENT: its sensor streams, its ball tracks and its video's
+//                     entries, each from its own writer, the header and its rig block, the integrity blocks and
+//                     the analysis; the document last, through create. The Shot's first-document command
+//   writeClipFile     a phone clip's bytes into the shot's own folder (FILE-SHOT-06), atomic; refuses a
+//                     file that is already there
 //   completeCapture   a LATE part of the Recording (IM-4: capture writes in stages): a launch
 //                     monitor reading (which may carry the club the device named: follow-club), or
 //                     a phone clip's stream origin
@@ -66,11 +77,9 @@
 //                     (R-REC-8; DEC-44, DEC-87): the one header writer records it at creation, and
 //                     a document older than the field is classified here, once, by today's rule
 //
-// THE WRITER CONTRACT (R-REC-1; DEC-86): capture CREATES the shot (create, then its late parts through
-// completeCapture); after that only the Shot writes it — until step 3, today's callers of R-REC-3 on its
-// behalf (below); everything else READS. A shot capture wrote no document for is created by its Shot instead, from a
-// launch-monitor reading (the device-only create, through Shot::completeCapture: #396 step 92). The only other writes are one-off migrations Mark approves
-// (backfillAnalysisContext).
+// THE WRITER CONTRACT (R-REC-1; DEC-86; #379 step 15): a shot's files, its first document and its media included,
+// are written only by its Shot, through this door. Capture and the phone filer hand the Shot what they captured and
+// hold no repository. The only other writes are one-off migrations the owner approves (backfillAnalysisContext).
 //
 // A SHOT THAT CANNOT BE RESOLVED — a null ShotRef, or one whose session is not open in the session
 // repository — is never guessed at: every write answers Failed ("not found"), every read answers empty.
@@ -94,6 +103,7 @@
 // Domain model ring (src/DomainModel): names no store type. The analysis and the launch monitor
 // reading are passed by reference to their own (inner-ring) types, declared forward here.
 
+#include "shot_write_values.h"   // WriteResult, ShotTriggerFacts, DeviceOnlyMeta, StreamArrival and the first write's values
 #include "../Vocabulary/Identity/identity.h"
 #include "../Vocabulary/Metrics/measurement.h"   // MeasurementSet (OBJ-MEASUREMENT; refactor 6.1a)
 
@@ -113,31 +123,10 @@ struct ImuRefusionVerdict;        // IMU/imu_refusion_check.h
 struct CaptureIntegrityVerdict;   // Analysis/capture_integrity_check.h
 struct PersistedShot;             // the reloaded shot the JSON-era sidecar is derived from
 
-// What a write did. ok() = the document is as asked (written, or already so).
-struct WriteResult {
-    enum class Status {
-        Written,      // the document was rewritten (on a dry run: WOULD be)
-        Unchanged,    // nothing to change; nothing written
-        NoDocument,   // no document, or it could not be read: nothing written (the empty-document guard)
-        ReadOnly,     // saved by a newer build: never rewritten by this one
-        Failed,       // the arguments were refused, the shot could not be found, or the write failed
-        Locked,       // another writer holds the folder's advisory lock (FolderLock, R-PERS-6) past the
-                      // wait; nothing written. `error` names the holder (step 2.4: J-22)
-    };
-    Status  status = Status::Failed;
-    QString error;   // why, for every status but Written / Unchanged
-
-    bool ok() const      { return status == Status::Written || status == Status::Unchanged; }
-    bool changed() const { return status == Status::Written; }
-};
-
 // How an analysis is persisted (design §4.7).
 struct PersistOptions {
-    // Storage → Save pose keypoints. false omits the pose tracks (analysis.pose2d / poseDtl, about
-    // half a document) and their version stamps, so a later re-analysis runs pose again rather than
-    // looking for a track that is not there. The app fills it from the setting; SwingLab keeps the
-    // app's default (true).
-    bool savePose = true;
+    // (The pose tracks are always written: the "Save pose keypoints" setting and its savePose option were removed in
+    // #379 step 15, the owner, 29 Nov 2026: no setting discards a kind of data.)
     // writeAnalysis only: say whether the document WOULD be rewritten (Written) or not (Unchanged),
     // and write nothing (lm_repair's dry run). Every other write ignores it.
     bool dryRun = false;
@@ -154,72 +143,6 @@ struct NewRecording {
     // The club the session was on, seeded into review.club when the document has none there yet.
     // Empty writes no review block.
     QString reviewClub;
-};
-
-// WHAT A SHOT CARRIED AT ITS TRIGGER (#396 step 92): the club the golfer had declared and the session's type, as the
-// capture service read them when the shot was allocated (Session::addShot). Kept by the Shot, in memory, until its
-// document records them: the device-only document a late reading writes takes them from here, never from the app's
-// state when the reading lands (the shot owns its facts). sessionType is SessionController's type (-1: unknown).
-struct ShotTriggerFacts {
-    QString club;
-    int     sessionType = -1;
-};
-
-// Who a launch-monitor-only shot belongs to and where it sits: everything its document needs that
-// the reading cannot supply. Its Shot writes it (Shot::completeCapture on a shot with no document: #396 step 92): the
-// caller fills the wall clock; the Shot its kind, its golfer (its Session's athlete), its club and its session type
-// (ShotTriggerFacts), all as bound at the trigger; the repository the shot's identity from its ShotRef and folder.
-struct DeviceOnlyMeta {
-    QString swingId;              // "swing_0007"
-    int     swingIndex = 0;
-    QString sessionId;            // the session FOLDER name, for the draw-from filter
-    QString athleteName;
-    QString athleteUuid;          // what a norm COHORT is resolved through
-    // THE GOLFER'S HANDEDNESS (J-101; the owner, 28 Nov 2026: "critical to interpreting the LM data, so it should be in
-    // the shot"): the athlete record's spelling, the shot's own golfer's (its Session's athlete, never the Unassigned
-    // owner's), written as the header's athlete.handedness. Unset: not written, as before #396 step 92
-    // (an older device-only document reads "" and the readers' existing rules apply; nothing is guessed).
-    std::optional<QString> handedness;
-    QString club;                 // the shot's club at its trigger (ShotTriggerFacts; the Shot fills it), not the device's code
-    int     sessionType = -1;
-    qint64  wallclockMs = 0;      // when the reading was taken
-    // A STANDALONE shot: the launch monitor's own, in a folder it allocated, which no capture or
-    // phone clip files into — so its kind is device-only for its whole life and the document records
-    // it (`shotKind`, R-REC-8). False for the rescue path (a failed camera shot's folder, which a phone
-    // clip may still join): no kind is recorded there, and the content rule reads it.
-    bool    standalone = false;
-};
-
-// ── completeCapture ──────────────────────────────────────────────────────────────────────────────
-// Where a stream's bytes came from, when they came off a wire (CORE §8.5). PROVENANCE ONLY: nothing
-// in src/Analysis may key on it.
-struct StreamOrigin {
-    // ⚠ THE TWO WORDS THAT ARE NOT THE SAME WORD.
-    //   `transfer`     — THIS HOST's view of the exchange. Ours to assert.
-    //   `completeness` — the OWNER's assertion about the Capture (CORE 5.14, I10), carried verbatim
-    //                    and NEVER inferred from how many bytes turned up.
-    QString transport;      // "ppcp"
-    QString peerId;         // the MINTING peer — I34's first part
-    QString sessionId;
-    QString captureId;
-    QString streamId;
-    QString transfer;       // requested|arriving|complete|absent|timeout|failed
-    QString completeness;   // complete|partial|absent — the owner's word
-    QString absentReason;   // 7.3b, e.g. "outside_buffer"; only when absent
-    QString committedAt;    // ISO-8601 UTC; empty until capture_committed went
-
-    bool isEmpty() const { return transport.isEmpty() && captureId.isEmpty(); }
-};
-
-// A phone clip's late part: its origin on the `streams[]` element `alias` (created when no element
-// carries it), and, once the bytes landed, the file, its frame times and its frame rate.
-struct StreamArrival {
-    QString         alias;
-    StreamOrigin    origin;
-    QString         fileName;       // relative to the swing folder; empty = not landed (not written)
-    QVector<qint64> frameTUs;       // per-frame µs; empty = not written
-    double          playbackFps = 0.0;   // the FILE's rate; 0 = not written
-    QString         framesClock;    // the clock frameTUs run on when not the window's ("clip")
 };
 
 // ── writeAnalysis ────────────────────────────────────────────────────────────────────────────────
@@ -356,6 +279,16 @@ public:
     // A shot ONLY a launch monitor saw: no streams, the raw reading, its rows and one Impact phase.
     virtual WriteResult create(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
                                const DeviceOnlyMeta &meta) = 0;
+    // A PHONE-ONLY shot's first document (#379 step 15): its Shot's facts and no stream; its clip is recorded on it next.
+    virtual WriteResult create(const ShotRef &shot, const DeviceOnlyMeta &facts) = 0;
+
+    // THE CAPTURED SHOT'S FIRST WRITE, in two halves, each from capture's worker (any thread): its media through the
+    // video writer, then its first document (above). The window and the job are capture's, borrowed for the call.
+    virtual MediaWritten    writeMedia(const ShotRef &shot, const CapturedMedia &media) = 0;
+    virtual DocumentWritten createFromCapture(const ShotRef &shot, const FirstDocument &document,
+                                              const PersistOptions &options = {}) = 0;
+    // A phone clip's bytes, as `fileName` (relative, no folder) in the shot's folder. Any thread.
+    virtual WriteResult writeClipFile(const ShotRef &shot, const QString &fileName, const QByteArray &bytes) = 0;
 
     // A launch monitor reading folded into the shot (idempotent). `followedClub`, when not empty,
     // is the club the device named (follow-club, in capture.club's shape): stored BESIDE the captured
@@ -399,7 +332,7 @@ public:
     // that has none, built from its legacy fields and `facts`. Written = written (on a dry run:
     // WOULD be); Unchanged = nothing to record — the document already has a block (capture recorded
     // it: never rewritten), or the facts add nothing to what its legacy context already reads;
-    // NoDocument / ReadOnly as every write. PersistOptions::dryRun is honoured; savePose is ignored
+    // NoDocument / ReadOnly as every write. PersistOptions::dryRun is honoured
     // (no analysis is written).
     virtual WriteResult backfillAnalysisContext(const ShotRef &shot, const AthleteRecordFacts &facts,
                                                 const PersistOptions &options = {}) = 0;

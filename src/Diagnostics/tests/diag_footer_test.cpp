@@ -35,6 +35,7 @@
 //   ctest --test-dir build/tests -R '^diag_footer_test$' --output-on-failure
 
 #include "../../DomainModel/athlete.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../../DomainModel/session.h"
 #include "../../DomainModel/session_diagnostics.h"
 #include "../../DomainModel/shot.h"
@@ -164,7 +165,7 @@ struct Rig {
                           QFileDevice::FileModificationTime);
             f.close();
         }
-        s->shotDocumentWritten(shot->ref());
+        pinpoint::SessionTestAccess::announce(*s, shot->ref());
         settle(s->diagnostics());
         return shot;
     }

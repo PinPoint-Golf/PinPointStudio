@@ -55,7 +55,7 @@ struct ExportToneMembers {
     // stream it recorded from the cameras (a stream with a source format: a phone clip never makes one). The
     // zip's thumb.jpg is then curved: ruled (the Product Owner, 26 Nov 2026, #183 batch 3 (4)).
     // ⚠ The recorder falls back to its other streams when the face-on one can't make a thumbnail
-    // (swing_exporter.cpp); the document doesn't say which stream did, so on a rig that mixes a webcam with a
+    // (swing_video_writer.cpp); the document doesn't say which stream did, so on a rig that mixes a webcam with a
     // studio camera this guess can pick the wrong curve.
     bool thumbnail = false;
 };

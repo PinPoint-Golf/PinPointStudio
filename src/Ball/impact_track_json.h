@@ -21,7 +21,7 @@
 // THE ONE SERIALISER of `analysis.impact` (the impact camera's track, impact_camera_design.md §7)
 // — the writer and its typed reader side by side, beside the producer (ImpactRunner). Refactor
 // step 1.3a (information_model.md §8 "One serialiser per analysis block"). The document
-// (swing_doc_analysis.cpp) writes through impactTrackToAnalysisJson, and the live, replay and
+// (Analysis/swing_analysis_detail.cpp) writes through impactTrackToAnalysisJson, and the live, replay and
 // reload detail are all projected from that disk form (analysisDetailFor, swing_doc_reader.cpp),
 // so the overlay reads one shape from every surface.
 //

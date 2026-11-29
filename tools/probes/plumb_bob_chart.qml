@@ -39,7 +39,7 @@
 // whether an on-screen chart exists and what preset it is sitting on, so the two can be compared.
 //
 // ⚠ TIMEBASE. Both analysisDetail sources are window-relative: serializeAnalysis
-// (swing_doc_analysis.cpp) writes window time (`analysis.timeBase: "window"`), and every map is
+// (Analysis/swing_analysis_detail.cpp) writes window time (`analysis.timeBase: "window"`), and every map is
 // projected from that disk form by analysisDetailFor (swing_doc_reader.cpp, refactor step 1.3b).
 // So the fallback source below is directly comparable to the replay one.
 
@@ -404,7 +404,7 @@ Item {
         // ── valid[] ───────────────────────────────────────────────────────────────────────
         // ABSENT is the C4 contract: "every sample valid", which is what every series written
         // before the field existed carries, AND what a series with nothing to mark still
-        // carries (swing_doc_analysis.cpp only emits it when at least one sample is 0).
+        // carries (Analysis/swing_analysis_detail.cpp only emits it when at least one sample is 0).
         if (raw.valid === undefined) {
             probe.w("valid[]             = ABSENT  ⇒ every sample valid (C4). "
                     + "Nothing was gated on this series, so §5.1's mask cannot fire here.")

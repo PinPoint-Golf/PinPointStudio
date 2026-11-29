@@ -8,7 +8,8 @@
 # not count them, since no ring library holds them):
 #  - swing_store.cpp, ppsw_qt.cpp: pinpoint_swingstore's;
 #  - the files that need OpenCV or the Buffer: recording_loader.cpp (and the MP4 reader it builds,
-#    Analysis/mp4_frame_reader.cpp), recording_phase_grid.cpp (it calls the loader), swing_exporter.cpp and
+#    Analysis/mp4_frame_reader.cpp), recording_phase_grid.cpp (it calls the loader), swing_video_writer.cpp, sensor_stream_writer.cpp and
+#    capture_writers.cpp (the Buffer's window) and
 #    export_tone.cpp (cv::Mat). In here they would make every user of the stores link OpenCV for five files;
 #  - the encoders and the zip exporter (video_encoder.cpp, ffmpeg_video_encoder.cpp, swing_zip_exporter.cpp): FFmpeg,
 #    OpenCV and Qt Concurrent, which the test tree does not build; so this library needs no AUTOMOC;
@@ -24,6 +25,7 @@ pp_require_ring(domain)
 set(_st ${PP_RINGS_SRC}/Stores)
 add_library(pp_stores STATIC
     ${_st}/athlete_store.cpp
+    ${_st}/ball_track_writer.cpp
     ${_st}/firing_reader_store.cpp
     ${_st}/phase_grid_store.cpp
     ${_st}/recording_header.cpp
@@ -36,7 +38,8 @@ add_library(pp_stores STATIC
     ${_st}/session_list_reads.cpp
     ${_st}/session_store.cpp
     ${_st}/studio_profile_store.cpp
-    ${_st}/swing_doc_analysis.cpp
+    # The analysis block and its one projection, pure JSON, in the Analysis folder (#379 step 15): built here, as before.
+    ${PP_RINGS_SRC}/Analysis/swing_analysis_detail.cpp
     ${_st}/swing_doc_reader.cpp
     ${_st}/swing_doc_writer.cpp
     ${_st}/swing_paths.cpp

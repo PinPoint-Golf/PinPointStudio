@@ -117,7 +117,7 @@ const QList<LeftOut> &kLeftInExecutables()
         { QStringLiteral("Stores/recording_loader.cpp"), storesCv },
         { QStringLiteral("Analysis/mp4_frame_reader.cpp"), storesCv + QStringLiteral(" (the MP4 reader the loader builds)") },
         { QStringLiteral("Stores/recording_phase_grid.cpp"), storesCv + QStringLiteral(" (it calls the loader)") },
-        { QStringLiteral("Stores/swing_exporter.cpp"), storesCv },
+        { QStringLiteral("Stores/swing_video_writer.cpp"), storesCv },
         { QStringLiteral("Stores/export_tone.cpp"), storesCv },
         { QStringLiteral("Vocabulary/Recording/frame_decode.cpp"), cv },
         { QStringLiteral("Timeline/event_refine.cpp"), cv + QStringLiteral(" (through Club/ball_anchor.h)") },

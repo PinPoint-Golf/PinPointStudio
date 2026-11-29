@@ -33,7 +33,7 @@
 //
 // ⚠ THE ENCODE MUST BE THE LIVE ONE, or the study measures an encoder nobody ships. So nothing
 // here is an encoder: the window is rebuilt from the .raw by SwingDiskLoader (the same payloads
-// the live window held in RAM) and handed to the production SwingExporter with the job fields
+// the live window held in RAM) and handed to the production SwingVideoWriter with the job fields
 // ShotProcessor sets (h264, native resolution, only the CRF varied). The study's own gate checks
 // it: a CRF 23 re-encode must reproduce the recorded mp4's re-analysis deltas.
 
@@ -50,7 +50,7 @@
 #include "../../../src/Core/PpMessageLog.h"
 #include "../../../src/Analysis/swing_reanalyzer.h"
 #include "../../../src/Stores/swing_folder_reanalysis.h"   // a folder by its path (refactor step 3.4b-ii)
-#include "../../../src/Stores/swing_exporter.h"
+#include "../../../src/Stores/swing_video_writer.h"
 #include "../../../src/Stores/swing_store.h"
 #include "../../../src/Stores/rule_data_store.h"   // the norm slot's assembly with no RuleData (refactor step 7.1)
 
@@ -140,9 +140,7 @@ int main(int argc, char **argv)
         job.codec          = cli.value(optCodec);
         job.crf            = crf;
         job.resolutionMode = QStringLiteral("native");
-        job.saveImu        = false;
         job.saveRaw        = cli.isSet(optSaveRaw);
-        job.savePose       = false;
         job.thumbnailSourceId    = kInvalidSourceId;
         job.thumbnailTimestampUs = -1;
         if (cli.isSet(optKeep)) {
@@ -154,7 +152,7 @@ int main(int argc, char **argv)
             job.cameras.front().keepEndUs   = last;
         }
 
-        const SwingExportResult res = SwingExporter::run(*ls.window, job);
+        const SwingExportResult res = SwingVideoWriter::run(*ls.window, job);
         if (!res.ok)
             return fail(QStringLiteral("encode failed at crf %1: %2").arg(crf).arg(res.error));
         const QFileInfo out(outDir + QLatin1Char('/') + fileName);
@@ -166,7 +164,7 @@ int main(int argc, char **argv)
         if (cli.isSet(optWriteDoc)) {
             QJsonObject doc = SwingStore::load(swingDir);
             QJsonObject mine;
-            for (const QJsonValue &v : res.manifest.value(QStringLiteral("streams")).toArray())
+            for (const QJsonValue &v : res.videoStreams)
                 if (v.toObject().value(QStringLiteral("alias")).toString() == alias) mine = v.toObject();
             if (mine.isEmpty())
                 return fail(QStringLiteral("the exporter wrote no stream element for %1").arg(alias));

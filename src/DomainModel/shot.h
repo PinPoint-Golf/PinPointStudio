@@ -65,6 +65,15 @@
 //                                …or, for a reading into a shot capture wrote no document for, and only when the
 //                                caller says so (its DeviceOnlyMeta), the shot's first document: the device-only
 //                                Recording (R-REC-1, R-REC-8; #396 step 92), announced by its Session  EVT-01
+//   recordMedia(media, later)    THE FIRST WRITE, its first half (#379 step 15; R-REC-1): the shot's video, raw-frame
+//                                and ball-baseline sidecars and thumbnail, through the video writer, on capture's worker
+//   recordFirstDocument(doc, …)  …and its second half: the first document — the sensor streams, the ball tracks and the
+//                                video's entries, each from its own writer, then the header with its rig block, the
+//                                integrity blocks and the analysis — on capture's worker; announced by its Session  EVT-01
+//   storeClip(name, bytes)       a phone clip's bytes into its folder (FILE-SHOT-06); no event
+//   completeCapture(arrival, first)  …and the clip's arrival: a late part (EVT-22), or, for a shot with no document yet
+//                                and when the caller says so, its first document (the Shot's own facts) with the clip
+//                                recorded on it, announced by its Session                 EVT-01
 //   setMarkupTruth(view, json)   the video markup's ground truth (FILE-SHOT-12); no event (DEC-187: IM-S3-9);
 //                                markupTruth(view) reads it back, kept nowhere (refactor 5.7d)
 //   applyAnalysis(outcome)       re-analysis's write-back: the analysis and both integrity verdicts a pass
@@ -100,6 +109,7 @@
 #include <QString>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -186,12 +196,38 @@ public:
     // name, id and handedness) and its club and session type as they were at its trigger (ShotTriggerFacts; the club
     // the device named, `followedClub`, when follow-club names one: the reading's own fact) — and its Session announces it (EVT-01, once), not EVT-22. Without it, a shot with no
     // document refuses the reading (NoDocument), as before: a late part is never a first document by accident. The
-    // caller holds a reading until capture's own write has landed or failed (the launch monitor's pairing), so the
-    // two never race. The repository's create does not refuse an existing document: it refuses one only when a newer
-    // build saved it, and otherwise overwrites it (the Shot's first-document command, next, makes it refuse).
+    // caller holds a reading until capture's own write has landed or failed (the launch monitor's pairing), and the
+    // repository's create refuses a shot that already has a document (R-REC-1), so a first document is never written
+    // twice, whatever the order its parts arrive in.
     WriteResult completeCapture(const lm::LaunchMonitorReading &reading, const QJsonObject &followedClub = {},
                                 bool *clubReplaced = nullptr, const DeviceOnlyMeta *ifNoDocument = nullptr);
-    WriteResult completeCapture(const StreamArrival &arrival);
+    // A phone clip's arrival (R-REC-2(b)): a late part (EVT-22). With `firstIfNone`, a shot with no document yet (capture
+    // saved nothing for it: the phone-only shot) gets its first document from its own facts — its golfer and handedness,
+    // its club and session type as at its trigger, the rig as at its trigger — with the arrival recorded on it, and its
+    // Session announces it (EVT-01, once), not EVT-22. Without it a shot with no document refuses it (NoDocument).
+    WriteResult completeCapture(const StreamArrival &arrival, bool firstIfNone = false);
+    // A phone clip's bytes (FILE-SHOT-06), written as `fileName` into the shot's folder, atomically; a file already
+    // there is refused. No event: the arrival above records it.
+    WriteResult storeClip(const QString &fileName, const QByteArray &bytes);
+
+    // ── THE FIRST WRITE (#379 step 15; R-REC-1): capture hands its Shot what it captured, and the Shot writes it ─────
+    // Two halves, each on `later.pool` (capture's worker: the 28–33 MB document never on the GUI thread) and delivered
+    // back on this thread: recordMedia (the shot's media files, no event), then — capture's join deciding, on this
+    // thread, whether the shot has anything to keep — recordFirstDocument (the document; EVT-01 when it lands).
+    // THE WORKER HOLDS NO Shot: it reaches the shot's data through the repository by the ShotRef, and the window and
+    // the job capture lent it (capture keeps them alive until the write is delivered, or waited for). A Shot deleted
+    // while its worker runs emits nothing; `later.done` is still called, on this thread.
+    // DELIVERY, ONCE: from the queued post the worker makes when it is done, or sooner from settleCapture() (a caller
+    // on this thread that must have it now: End anyway), whichever comes first; the other finds nothing to do.
+    // waitForCapture() waits for the write without delivering it (a teardown: the delivery is left to the event loop,
+    // and a document that landed is announced then, or at the next load), and hands back what it did.
+    void recordMedia(const CapturedMedia &media, const WriteLater<MediaWritten> &later);
+    void recordFirstDocument(const FirstDocument &document, const PersistOptions &options,
+                             const WriteLater<DocumentWritten> &later);
+    void settleCapture();
+    bool waitForCapture(MediaWritten *media = nullptr, DocumentWritten *document = nullptr);
+    bool captureInFlight() const;   // a half of the first write whose worker has not finished yet
+    CaptureWait captureWait() const;   // the half last started, waitable after this Shot is gone (CaptureWait)
     // The markup truth (FILE-SHOT-12), written whole; no event (DEC-187: IM-S3-9).
     WriteResult setMarkupTruth(TruthView view, const QJsonObject &truth);
     // …and read back through the same repository, as it is stored NOW (OBJ-MARKUP-TRUTH: the Shot its one reader and
@@ -233,6 +269,16 @@ private:
     // A save's result: logged when it failed, the event emitted once when it changed the fact.
     WriteResult finish(const WriteResult &result, Event event, const char *command);
     WriteResult saveReview(const ReviewEdit &edit, Event event, const char *command);
+    // THE ONE FIRST-DOCUMENT PATH's two shared steps (#379 step 15): the Shot's own facts for a first document that has
+    // no capture of its own (device-only, phone-only), and the landing of any first document (EVT-01, once).
+    DeviceOnlyMeta ownFacts(const DeviceOnlyMeta &base) const;
+    void           firstDocumentLanded();
+    // A write handed to a worker, and its delivery (above).
+    using PendingWrite = ShotPendingWrite;
+    void           deliver(const std::shared_ptr<PendingWrite> &pending);
+    static void    deliverWithoutShot(const std::shared_ptr<PendingWrite> &pending);
+    void           startPending(const std::shared_ptr<PendingWrite> &pending, QThreadPool *pool,
+                                std::function<void()> work);
     // A saved review edit's fields into the kept summary (the summary follows the saves).
     void        keepInSummary(const ReviewEdit &edit);
     void        saveReviewLater(const ReviewEdit &edit, Event event, const char *command, const SaveLater &later,
@@ -251,6 +297,7 @@ private:
     bool                                       m_measurementsRead = false;   // m_measurements holds a read set
     LabelCorrectionNote                        m_lastCorrection;
     quint64                                    m_latestAsk = 0;
+    std::shared_ptr<PendingWrite>              m_pending;   // the first write's half in flight, until delivered
 };
 
 } // namespace pinpoint

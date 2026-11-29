@@ -39,7 +39,7 @@
 #include "../swing_doc.h"
 #include "../../Vocabulary/Analysis/swing_analysis.h"
 #include "../../Analysis/swing_analysis_json.h"
-#include "../analysis_path_json.h"
+#include "../../Vocabulary/Analysis/analysis_path_json.h"
 #include "../../Vocabulary/Analysis/recorded_products.h"
 #include "../../Vocabulary/Analysis/gate_record.h"
 #include "../../Pose/pose_track_json.h"
@@ -331,7 +331,7 @@ int main()
 }
 
 // The document's `analysis` block, through the production composition (serializeAnalysis is
-// internal to swing_doc_analysis.cpp; SwingDocWriter would need a store, so the test reaches it
+// internal to Analysis/swing_analysis_detail.cpp; SwingDocWriter would need a store, so the test reaches it
 // through the internal header).
 #include "../swing_doc_internal.h"
 static QJsonObject writeBlock(const SwingAnalysis &a, int64_t t0)

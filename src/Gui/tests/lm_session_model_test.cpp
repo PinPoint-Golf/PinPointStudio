@@ -41,6 +41,7 @@
 // monitor reads one, then the monitor's.
 
 #include "launchmonitor/lm_session_model.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../../Stores/rule_data_install.h"
 #include "../../DomainModel/rule_data.h"   // the packs and norms: RuleData's snapshot (refactor step 3.2)
 #include "variability/variability_measures.h"
@@ -660,7 +661,7 @@ int main(int argc, char **argv)
                                 QDir(a.swingFolder).filePath(QStringLiteral("swing.json")));
         check("T0 a session and a camera shot with its document on disk", staged);
         if (staged) {
-            session->shotDocumentWritten(shot->ref());   // EVT-01: the carousel's row
+            pinpoint::SessionTestAccess::announce(*session, shot->ref());   // EVT-01: the carousel's row
             ShotListModel shots;
             shots.setSource(pinpoint::shotSourceOf(session));
             LmSessionModel board;                        // NO detail reader: each row's Shot

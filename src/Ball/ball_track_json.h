@@ -20,7 +20,7 @@
 
 // THE ONE SERIALISER of `analysis.ball` (the face-on ball track, v3.4 design §9) — the writer and
 // its typed reader side by side, beside the producer (BallRunner / the live accumulator). Refactor
-// step 1.3a (information_model.md §8 "One serialiser per analysis block"). swing_doc_analysis.cpp
+// step 1.3a (information_model.md §8 "One serialiser per analysis block"). Analysis/swing_analysis_detail.cpp
 // writes through ballTrackToAnalysisJson; BallRunner::fromAnalysisJson (version-gated reuse) and
 // the document's typed read go through ballTrackFromAnalysisJson.
 //

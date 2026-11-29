@@ -21,7 +21,7 @@
 // THE ONE SERIALISER of three `analysis` blocks — `club` (the face-on shaft track: samples,
 // predicted, synth, lengths, positions, plane, diag), `phases[]` and `segmentation` — each a
 // writer and its typed reader side by side (refactor step 1.3a; information_model.md §8 "One
-// serialiser per analysis block"). swing_doc_analysis.cpp composes the document from the writers;
+// serialiser per analysis block"). Analysis/swing_analysis_detail.cpp composes the document from the writers;
 // version-gated re-analysis (analysis_versions.h, swing_reanalyzer.cpp) rebuilds the RECORDED
 // products from the readers, so a reused track is exactly the one that was written.
 //

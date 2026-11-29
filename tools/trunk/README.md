@@ -38,7 +38,7 @@ needs them. Swing documents are read only through `tools/pp_swingdoc.py`.
 **Time base (checked in the source).** IMU `samples.t_us` and pose `frames[].t_us` share one
 clock. Both are EventBuffer host-monotonic stamps, and both are made window-relative by
 subtracting the same `t0 = window.startTimestampUs()`:
-- `swing_exporter.cpp:141` sets t0; `:305` applies it to video frames and `:605` to IMU samples.
+- `swing_video_writer.cpp` sets t0 and applies it to video frames; `sensor_stream_writer.cpp` applies the same t0 to IMU samples.
 - `poseTrackToJson` (`swing_doc_analysis.cpp`) uses `windowTimeUs()` with the same `windowT0`.
 
 The two stamps mark different events, though. A pose frame's stamp is its video frame's

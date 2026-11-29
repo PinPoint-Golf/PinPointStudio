@@ -98,8 +98,8 @@ constexpr bool joinIsReachable(const ShotLaunch &l)
 // Which swing.json, if any, the join writes.
 enum class PersistPath : uint8_t {
     None,                  // nothing to write — the shot is in-memory only
-    FullDocument,          // the exporter's manifest (+ inline analysis when there is any)
-    AnalysisOnlyDocument,  // export failed/skipped — synthesised header + analysis
+    FullDocument,          // the shot's streams, each from its own writer (+ inline analysis when there is any)
+    AnalysisOnlyDocument,  // no stream to keep — the header + analysis
 };
 
 // The single terminal statement (§7.5 R4).
@@ -117,6 +117,10 @@ struct ShotJoinInputs {
     bool skipAnalysisCapture = false;
     bool autoReplay          = true;   // AppSettings::autoReplayAfterCapture()
     bool hasReplayTracks     = false;  // the window captured at least one camera track
+    // Anything of the shot to keep beside its analysis (#379 step 15): a camera's video the video writer wrote, a
+    // sensor lane with samples, a ball track. Each is written by its own writer, so a video that failed or was never
+    // asked for (no camera) does not stop the others being kept.
+    bool streamsToKeep       = false;
 };
 
 struct ShotJoinDecision {
@@ -141,7 +145,7 @@ struct ShotJoinDecision {
 // write itself comes back as ShotJoinInputs::documentWritten.
 constexpr PersistPath persistPathFor(const ShotJoinInputs &in)
 {
-    if (in.mediaExport == StageOutcome::Succeeded)
+    if (in.mediaExport == StageOutcome::Succeeded || (in.streamsToKeep && in.swingDirAllocated))
         return PersistPath::FullDocument;
     if (in.analysis == StageOutcome::Succeeded && in.hasAnalysisDetail && in.swingDirAllocated)
         return PersistPath::AnalysisOnlyDocument;

@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <QFile>
+
 // TEST HELPER: the swing-document writes the tests make, in the call shapes they made them in
 // before step 1.4 (a folder; translated to its ShotRef here, step 2.4), through THE ONE DOOR (RecordingRepository, implemented by
 // SwingStoreRecordingRepository). SwingDocWriter's writes are private now; a test that writes a
@@ -134,14 +136,17 @@ inline bool report(const WriteResult &w, QString *error)
 
 inline bool writeSwingJson(const QString &swingDir, const QJsonObject &rawManifest,
                            const analysis::SwingAnalysis *analysis, QString *error = nullptr,
-                           const QString &club = QString(), bool savePose = true)
+                           const QString &club = QString())
 {
     NewRecording rec;
     rec.header     = rawManifest;
     rec.analysis   = analysis;
     rec.reviewClub = club;
     PersistOptions o;
-    o.savePose = savePose;
+    // A TEST STAGES A DOCUMENT, over any it staged before in the same scratch folder: the repository's create is a
+    // shot's first write and refuses a document already there (R-REC-1; #379 step 15), so the stage removes the
+    // earlier one first. Scratch folders only (a QTemporaryDir, or the suite's own /tmp folder).
+    QFile::remove(swingDir + QStringLiteral("/swing.ppsw"));
     return report(repo().create(ref(swingDir), rec, o), error);
 }
 

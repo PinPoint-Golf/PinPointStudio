@@ -76,6 +76,7 @@
 //   ctest --test-dir build/tests -R '^shot_commands_test$' --output-on-failure
 
 #include "../athlete.h"
+#include "session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../session.h"
 #include "../shot.h"
 #include "../../App/app.h"
@@ -92,6 +93,7 @@
 #include "../../Stores/swing_doc.h"
 #include "../../Stores/swing_store.h"
 #include "../../Stores/swing_store_repository.h"
+#include "../../Stores/swing_video_writer.h"   // SwingExportJob, SwingExportResult: the fake video writer (C22)
 #include "../../Gui/diagnostics/session_diagnostics_model.h"
 #include "../../Gui/shot/reanalysis_controller.h"
 #include "../../Gui/shot/shot_list_model.h"
@@ -113,6 +115,11 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QThreadPool>
+
+#include <new>
+#include <stdexcept>
+#include <QSemaphore>
+#include <QPointer>
 #include <QUuid>
 
 #include <atomic>
@@ -542,7 +549,7 @@ static void carouselView()
     Shot *first = s ? shotWithDocument(s, rig) : nullptr;
     check(QStringLiteral("V0 a session with a shot"), first != nullptr);
     if (!first) return;
-    s->shotDocumentWritten(first->ref());
+    pinpoint::SessionTestAccess::announce(*s, first->ref());
     const QString folder = s->entry()->folder;
 
     // app.state over this session, as main.cpp wires it: the live carousel follows liveSessionChanged.
@@ -573,7 +580,7 @@ static void carouselView()
     // V1
     Shot *second = shotWithDocument(s, rig);
     check(QStringLiteral("V1 a shot allocated, its document not announced: no row"), second && live.rowCount() == 1);
-    s->shotDocumentWritten(second->ref());
+    pinpoint::SessionTestAccess::announce(*s, second->ref());
     check(QStringLiteral("V1 EVT-01: one row inserted, at the top, no reset"),
           live.rowCount() == 2 && inserted.count() == 1 && resets.isEmpty()
               && live.data(live.index(0), ShotListModel::OrdinalRole).toInt() == second->summary().ordinal);
@@ -665,7 +672,7 @@ static void carouselView()
     meta.swingIndex = rescued ? rescued->swingNumber() : 0;
     meta.club       = QStringLiteral("8 IRON");
     const bool wrote = rescued && rig.recordings->create(rescued->ref(), reading("V8"), meta).ok();
-    if (wrote) s->shotDocumentWritten(rescued->ref());
+    if (wrote) pinpoint::SessionTestAccess::announce(*s, rescued->ref());
     check(QStringLiteral("V8 the card, then its document: one row, the same id, now its Shot's"),
           wrote && rowsWithCard == 2 && live.rowCount() == 2 && live.idOfShotRef(rescued->ref()) == cardId
               && !live.data(live.index(0), ShotListModel::SwingDirRole).toString().isEmpty());
@@ -721,7 +728,7 @@ static void lateClipOnTheCard()
               !root.isEmpty() && f.open(QIODevice::WriteOnly | QIODevice::Truncate)
                   && f.write(QJsonDocument(root).toJson()) > 0);
     }
-    s->shotDocumentWritten(shot->ref());
+    pinpoint::SessionTestAccess::announce(*s, shot->ref());
 
     ShotListModel live;
     live.setSource(shotSourceOf(s));
@@ -1417,6 +1424,323 @@ static void firstDocumentFromTheReading()
           f.reached && f.result.changed() && added.contains(ev("EVT-01", viaDoor->ref())));
 }
 
+
+// ── C21: a phone-only shot's first document is its Shot's, with its own facts (#379 step 15; F2) ──────────────────
+//
+// A camera-less shot that the phone saw: its first document comes with its clip, and the Shot writes it with the facts
+// it carried at its trigger — its golfer (its Session's athlete) and that golfer's handedness, its club and its session
+// type. A launch-monitor reading that lands after the clip is a late part of that document, so the shot keeps all four.
+static void phoneOnlyShotKeepsItsFacts()
+{
+    std::printf("\nC21: a phone-only shot keeps its golfer, handedness, club and session type\n");
+    Rig rig;
+    Session *s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+    check(QStringLiteral("C21a a session"), s != nullptr);
+    if (!s) return;
+    AthleteRecord lefty = rig.athlete->record();
+    lefty.handedness = QStringLiteral("Left");
+    check(QStringLiteral("C21b the session's golfer is left-handed"), rig.athlete->editRecord(lefty).ok());
+    QStringList added;
+    QObject::connect(s, &Session::shotAdded, s, [&](const ShotRef &r) { added << ev("EVT-01", r); }, Qt::DirectConnection);
+
+    SwingAllocation a;
+    Shot *shot = s->addShot(recording::ShotKind::Captured, &a, ShotTriggerFacts{ QStringLiteral("7 IRON"), 2 });
+    check(QStringLiteral("C21c a camera-less shot, hit with the 7 iron in a session of type 2"), shot != nullptr);
+    if (!shot) return;
+
+    // The phone's clip lands: the shot's first document, through its Shot.
+    StreamArrival arrival;
+    arrival.alias            = QStringLiteral("iphone-wide-1");
+    arrival.origin.transport = QStringLiteral("ppcp");
+    arrival.origin.peerId    = QStringLiteral("peer:phone-1");
+    arrival.origin.captureId = QStringLiteral("cap:1");
+    arrival.origin.transfer  = QStringLiteral("absent");
+    // Through the door, as the phone filer reaches it: the Shot writes its first document with the clip on it. (Before
+    // #379 step 15 the filer wrote a placeholder itself, with none of the shot's facts: seen red on 29 Nov 2026.)
+    const ForwardResult clip = rig.app->completeCapture(s->entry()->folder, shot->ref(), arrival, /*firstIfNone=*/true);
+    check(QStringLiteral("C21d the clip's arrival is the shot's first document, announced once"),
+          clip.reached && clip.result.ok() && added == QStringList{ ev("EVT-01", shot->ref()) });
+
+    // A reading lands after it, with the app's club and type changed since: a late part.
+    DeviceOnlyMeta now;
+    now.club        = QStringLiteral("DRIVER");
+    now.sessionType = 0;
+    const WriteResult w = shot->completeCapture(reading("p21"), QJsonObject(), nullptr, &now);
+    const QJsonObject root = SwingStore::load(a.swingFolder);
+    const QJsonObject who  = root.value(QStringLiteral("athlete")).toObject();
+    const QString club = root.value(QStringLiteral("review")).toObject().value(QStringLiteral("club")).toString();
+    const int type = root.value(QStringLiteral("capture")).toObject().value(QStringLiteral("sessionType")).toInt(-99);
+    check(QStringLiteral("C21e the late reading keeps the golfer (\"%1\"), the handedness (\"%2\"), the club (\"%3\") and the "
+                         "session type (%4)")
+              .arg(who.value(QStringLiteral("name")).toString(), who.value(QStringLiteral("handedness")).toString(), club)
+              .arg(type),
+          w.ok() && who.value(QStringLiteral("name")).toString() == rig.athlete->record().name
+              && who.value(QStringLiteral("handedness")).toString() == QStringLiteral("Left")
+              && club == QStringLiteral("7 IRON") && type == 2
+              && root.contains(QStringLiteral("launchMonitor")));
+    check(QStringLiteral("C21f still one EVT-01"), added.size() == 1);
+}
+
+
+// ── C22: the first write is the Shot's, once (#379 step 15; R-REC-1) ────────────────────────────────────────────────
+//
+// Capture hands its Shot what it captured; the Shot writes its media (recordMedia) and its first document
+// (recordFirstDocument) on the caller's pool, and delivers each back on its own thread exactly once — from the queued
+// post, or sooner from settleCapture(), whichever comes first. EVT-01 fires once, when the first document lands; a
+// second first write is refused (R-REC-1), and later parts are late parts. The worker holds no Shot: a Shot deleted while
+// its worker runs emits nothing, and `done` is still called. A teardown's wait (waitForCapture) delivers nothing, and a
+// document that landed in it is announced by the queued delivery when the event loop runs (or at the next load).
+namespace {
+// A video writer that writes one small file into the shot's folder (as the real one writes a camera's video), and
+// blocks until `gate` opens when one is set.
+struct FakeVideo {
+    std::shared_ptr<QSemaphore> gate;
+    std::shared_ptr<std::atomic<int>> runs = std::make_shared<std::atomic<int>>(0);
+    CaptureWriters writers()
+    {
+        CaptureWriters w;
+        auto g = gate;
+        auto n = runs;
+        w.video = [g, n](const SwingWindow &, const SwingExportJob &job) {
+            if (g) g->acquire();
+            ++*n;
+            SwingExportResult r;
+            QFile f(job.swingDir + QStringLiteral("/Cam.mp4"));
+            r.ok = f.open(QIODevice::WriteOnly) && f.write("video") == 5;
+            r.videoStreams = QJsonArray{ QJsonObject{ { "kind", "video" }, { "alias", "Cam" }, { "file", "Cam.mp4" },
+                                                       { "frames", QJsonObject{ { "t_us", QJsonArray{ 0, 10000 } } } } } };
+            return r;
+        };
+        w.sensors = [](const SwingWindow &, const SwingExportJob &, QStringList *) { return QJsonArray{}; };
+        return w;
+    }
+};
+
+FirstDocument firstDocumentOf(const MediaWritten &media)
+{
+    FirstDocument doc;
+    auto job = std::make_shared<SwingExportJob>();
+    job->swingId = QStringLiteral("swing_0001");
+    job->wallclockAnchorUtc = QDateTime::currentDateTimeUtc();
+    doc.capture.job = job;
+    doc.capture.windowStartUs = 1000000;
+    doc.capture.windowEndUs   = 1200000;
+    doc.media = media;
+    return doc;
+}
+} // namespace
+
+static void firstWriteIsTheShots()
+{
+    std::printf("\nC22: the first write is the Shot's, delivered once\n");
+    Rig rig;
+    FakeVideo video;
+    rig.recordings->setCaptureWriters(video.writers());
+    Session *s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+    check(QStringLiteral("C22a a session"), s != nullptr);
+    if (!s) return;
+    QStringList added;
+    QObject::connect(s, &Session::shotAdded, s, [&](const ShotRef &r) { added << ev("EVT-01", r); }, Qt::DirectConnection);
+    QThreadPool pool;
+    // A stand-in window: the fake video writer never reads it, and no sensor writer is asked without one being there.
+    alignas(SwingWindow) static unsigned char windowBytes[sizeof(SwingWindow)];
+    const SwingWindow *window = reinterpret_cast<const SwingWindow *>(windowBytes);
+
+    // (1) The queued delivery: media, then the document, then EVT-01 once.
+    SwingAllocation a;
+    Shot *shot = s->addShot(recording::ShotKind::Captured, &a);
+    check(QStringLiteral("C22b a camera shot"), shot != nullptr);
+    if (!shot) return;
+    rig.listen(shot);
+    CapturedMedia media;
+    media.window = window;
+    media.job    = std::make_shared<SwingExportJob>();
+    int mediaDone = 0, docDone = 0, before = 0;
+    MediaWritten gotMedia;
+    WriteLater<MediaWritten> mediaLater;
+    mediaLater.pool = &pool;
+    mediaLater.done = [&](const MediaWritten &m) { ++mediaDone; gotMedia = m; };
+    shot->recordMedia(media, mediaLater);
+    check(QStringLiteral("C22c the media half runs on the pool: nothing delivered yet"), mediaDone == 0);
+    pool.waitForDone();
+    check(QStringLiteral("C22d …and the worker is done, still undelivered until the event loop runs"), mediaDone == 0);
+    QCoreApplication::processEvents();
+    check(QStringLiteral("C22e the queued delivery: the media, once, with the camera's video in the shot's folder"),
+          mediaDone == 1 && gotMedia.ok && QFile::exists(a.swingFolder + QStringLiteral("/Cam.mp4")) && added.isEmpty());
+    WriteLater<DocumentWritten> docLater;
+    docLater.pool = &pool;
+    docLater.beforeLanding = [&]() { before = added.size() + 1; };
+    docLater.done = [&](const DocumentWritten &d) { ++docDone; check(QStringLiteral("C22f the document written"), d.result.ok()); };
+    shot->recordFirstDocument(firstDocumentOf(gotMedia), PersistOptions{}, docLater);
+    pool.waitForDone();
+    QCoreApplication::processEvents();
+    check(QStringLiteral("C22g delivered once: beforeLanding, then EVT-01 once, then done"),
+          docDone == 1 && before == 1 && added == QStringList{ ev("EVT-01", shot->ref()) });
+    QCoreApplication::processEvents();
+    check(QStringLiteral("C22h a second delivery never comes"), docDone == 1 && mediaDone == 1 && added.size() == 1);
+
+    // (2) A second first write is refused: the document stays as it is, and nothing is announced again.
+    const QByteArray bytes = [&] { QFile f(a.swingFolder + QStringLiteral("/swing.ppsw")); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }();
+    DocumentWritten again;
+    WriteLater<DocumentWritten> nowLater;
+    nowLater.done = [&](const DocumentWritten &d) { again = d; };
+    shot->recordFirstDocument(firstDocumentOf(gotMedia), PersistOptions{}, nowLater);
+    QFile f(a.swingFolder + QStringLiteral("/swing.ppsw"));
+    check(QStringLiteral("C22i a second first document is refused, the first untouched, no second EVT-01"),
+          !again.result.ok() && f.open(QIODevice::ReadOnly) && f.readAll() == bytes && added.size() == 1);
+    // …and a reading after it is a late part (EVT-22), not a first document.
+    DeviceOnlyMeta meta;
+    const WriteResult late = shot->completeCapture(reading("c22"), QJsonObject(), nullptr, &meta);
+    check(QStringLiteral("C22j a late reading is a late part: EVT-22, no second EVT-01"),
+          late.changed() && added.size() == 1 && rig.events.contains(ev("EVT-22", shot->ref())));
+
+    // (3) settleCapture first: it delivers now, and the queued post then finds nothing to do.
+    SwingAllocation b;
+    Shot *second = s->addShot(recording::ShotKind::Captured, &b);
+    int settledMedia = 0;
+    WriteLater<MediaWritten> settleLater;
+    settleLater.pool = &pool;
+    settleLater.done = [&](const MediaWritten &) { ++settledMedia; };
+    second->recordMedia(media, settleLater);
+    second->settleCapture();
+    check(QStringLiteral("C22k settleCapture delivers now, on this thread, once"), settledMedia == 1 && !second->captureInFlight());
+    QCoreApplication::processEvents();
+    check(QStringLiteral("C22l …and the queued delivery that follows finds nothing to do"), settledMedia == 1);
+
+    // (4) THE WORKER HOLDS NO Shot: the Shot deleted while its worker runs. Nothing is emitted; `done` is still told.
+    video.gate = std::make_shared<QSemaphore>(0);
+    rig.recordings->setCaptureWriters(video.writers());
+    SwingAllocation c;
+    Shot *doomed = s->addShot(recording::ShotKind::Captured, &c);
+    const ShotRef doomedRef = doomed->ref();
+    int orphanDone = 0;
+    WriteLater<MediaWritten> orphanLater;
+    orphanLater.pool = &pool;
+    orphanLater.done = [&](const MediaWritten &) { ++orphanDone; };
+    doomed->recordMedia(media, orphanLater);
+    QPointer<Shot> watch(doomed);
+    check(QStringLiteral("C22m a shot whose first write is running is neither withdrawn nor trashed under it"),
+          !s->withdrawShot(doomedRef).ok() && !s->trashShot(doomedRef).ok() && !watch.isNull());
+    delete static_cast<QObject *>(doomed);   // the Shot gone while its worker waits (as its Session's teardown would)
+    check(QStringLiteral("C22n …and the Shot deleted while its worker waits"), watch.isNull());
+    video.gate->release();
+    pool.waitForDone();
+    QCoreApplication::processEvents();
+    check(QStringLiteral("C22o the worker finished with no Shot to reach: `done` told once, no event"),
+          orphanDone == 1 && !added.contains(ev("EVT-01", doomedRef)));
+    video.gate.reset();
+    rig.recordings->setCaptureWriters(video.writers());
+
+    // (5) A TEARDOWN BETWEEN THE MEDIA AND THE DOCUMENT: the media have landed, undelivered; the wait hands them back,
+    // the document is written and waited for, and nothing is delivered from the wait — the queued deliveries run when
+    // the event loop does, and the shot is announced once.
+    SwingAllocation d;
+    Shot *quitting = s->addShot(recording::ShotKind::Captured, &d);
+    int quitMedia = 0, quitDoc = 0;
+    WriteLater<MediaWritten> qm;
+    qm.pool = &pool;
+    qm.done = [&](const MediaWritten &) { ++quitMedia; };
+    quitting->recordMedia(media, qm);
+    MediaWritten landed;
+    check(QStringLiteral("C22p the teardown's wait hands back the media, delivering nothing"),
+          quitting->waitForCapture(&landed) && landed.ok && quitMedia == 0);
+    WriteLater<DocumentWritten> qd;
+    qd.pool = &pool;
+    qd.done = [&](const DocumentWritten &) { ++quitDoc; };
+    quitting->recordFirstDocument(firstDocumentOf(landed), PersistOptions{}, qd);
+    DocumentWritten written;
+    check(QStringLiteral("C22q …the document is written in the wait, before anything is announced"),
+          quitting->waitForCapture(nullptr, &written) && written.result.ok() && SwingStore::hasDocument(d.swingFolder)
+              && !added.contains(ev("EVT-01", quitting->ref())));
+    QCoreApplication::processEvents();
+    check(QStringLiteral("C22r …and when the event loop runs it is announced once"),
+          added.count(ev("EVT-01", quitting->ref())) == 1 && quitDoc == 1 && quitMedia == 1);
+}
+
+
+// ── C23: a writer that throws is a failed write, never the end of the app (#379 step 15; the review's finding 1) ────────
+//
+// The video writer (an allocation failure, an OpenCV error) or the document's writer may throw on the worker. The Shot's
+// barrier turns the throw into a failed result for that half: the worker's part still ends (`finished`, so a teardown's
+// wait returns), the result is delivered once with the reason, and the next half (the document) can still be written.
+// Without it the throw leaves the pool thread and ends the process, and the shot, analysed in memory, is lost.
+static void aWriterThatThrowsIsAFailedWrite()
+{
+    std::printf("\nC23: a writer that throws is a failed write\n");
+    Rig rig;
+    CaptureWriters throwing;
+    throwing.video = [](const SwingWindow &, const SwingExportJob &) -> SwingExportResult {
+        throw std::runtime_error("out of memory in the encode (a stand-in throw)");
+    };
+    throwing.sensors = [](const SwingWindow &, const SwingExportJob &, QStringList *) { return QJsonArray{}; };
+    rig.recordings->setCaptureWriters(throwing);
+    Session *s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+    check(QStringLiteral("C23a a session"), s != nullptr);
+    if (!s) return;
+    QStringList added;
+    QObject::connect(s, &Session::shotAdded, s, [&](const ShotRef &r) { added << ev("EVT-01", r); }, Qt::DirectConnection);
+    alignas(SwingWindow) static unsigned char windowBytes[sizeof(SwingWindow)];
+    CapturedMedia media;
+    media.window = reinterpret_cast<const SwingWindow *>(windowBytes);
+    media.job    = std::make_shared<SwingExportJob>();
+    QThreadPool pool;
+    for (const bool onPool : { true, false }) {
+        const QString how = onPool ? QStringLiteral("on the pool") : QStringLiteral("made now");
+        SwingAllocation a;
+        Shot *shot = s->addShot(recording::ShotKind::Captured, &a);
+        if (!shot) { check(QStringLiteral("C23b a camera shot ") + how, false); continue; }
+        int mediaDone = 0;
+        MediaWritten got;
+        got.ok = true;
+        WriteLater<MediaWritten> later;
+        later.pool = onPool ? &pool : nullptr;
+        later.done = [&](const MediaWritten &m) { ++mediaDone; got = m; };
+        shot->recordMedia(media, later);
+        MediaWritten waited;
+        if (onPool)
+            shot->waitForCapture(&waited);   // returns: the worker's part ended, though it threw
+        pool.waitForDone();
+        QCoreApplication::processEvents();
+        check(QStringLiteral("C23b the throw, %1: a failed media result, delivered once, with the reason (\"%2\")").arg(how, got.error),
+              mediaDone == 1 && !got.ok && got.error.contains(QStringLiteral("out of memory in the encode"))
+                  && !shot->captureInFlight());
+        // The document half still writes the shot: its header, its sensors and its analysis (none here) with no video.
+        WriteLater<DocumentWritten> docLater;
+        docLater.pool = later.pool;
+        DocumentWritten doc;
+        docLater.done = [&](const DocumentWritten &d) { doc = d; };
+        shot->recordFirstDocument(firstDocumentOf(got), PersistOptions{}, docLater);
+        pool.waitForDone();
+        QCoreApplication::processEvents();
+        check(QStringLiteral("C23c …and the document is still written after it, %1, and announced once").arg(how),
+              doc.result.ok() && SwingStore::hasDocument(a.swingFolder) && added.count(ev("EVT-01", shot->ref())) == 1);
+    }
+    // The document's writer throwing is a failed document, the same way (no video writer is asked for one).
+    CaptureWriters throwingSensors;
+    throwingSensors.video = [](const SwingWindow &, const SwingExportJob &) { return SwingExportResult{}; };
+    throwingSensors.sensors = [](const SwingWindow &, const SwingExportJob &, QStringList *) -> QJsonArray {
+        throw std::bad_alloc();
+    };
+    rig.recordings->setCaptureWriters(throwingSensors);
+    SwingAllocation b;
+    Shot *third = s->addShot(recording::ShotKind::Captured, &b);
+    if (!third) { check(QStringLiteral("C23d a third shot"), false); return; }
+    FirstDocument doc = firstDocumentOf(MediaWritten{});
+    doc.capture.window = media.window;   // so the sensor writer is asked
+    DocumentWritten written;
+    int docDone = 0;
+    WriteLater<DocumentWritten> docLater;
+    docLater.pool = &pool;
+    docLater.done = [&](const DocumentWritten &d) { ++docDone; written = d; };
+    third->recordFirstDocument(doc, PersistOptions{}, docLater);
+    pool.waitForDone();
+    QCoreApplication::processEvents();
+    check(QStringLiteral("C23d a document writer that throws: a failed document, delivered once, nothing announced (\"%1\")")
+              .arg(written.result.error),
+          docDone == 1 && !written.result.ok() && !written.result.error.isEmpty() && !third->captureInFlight()
+              && !added.contains(ev("EVT-01", third->ref())));
+}
+
 int main(int argc, char **argv)
 {
     // ppSettings() is IniFormat/UserScope: pointed at a scratch folder before the first QSettings (never the live INI).
@@ -1440,6 +1764,9 @@ int main(int argc, char **argv)
     measurementsFollowTheShot();
     spellingsReachTheShot();
     firstDocumentFromTheReading();
+    phoneOnlyShotKeepsItsFacts();
+    firstWriteIsTheShots();
+    aWriterThatThrowsIsAFailedWrite();
     std::printf("\n%s: %d of %d checks failed\n", g_fail ? "FAIL" : "PASS", g_fail, g_run);
     return g_fail ? 1 : 0;
 }

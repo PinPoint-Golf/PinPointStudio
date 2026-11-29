@@ -43,14 +43,14 @@
 #include "../Club/club_length_fusion.h"
 #include "../Analysis/shot_analyzer.h"
 #include "../Analysis/analysis_service.h"   // the one run + the Recording's integrity verdicts (step 1.5)
-#include "../../Stores/swing_exporter.h"
+#include "../../Stores/swing_video_writer.h"
 #include "../../Stores/swing_paths.h"   // SwingPaths::sanitise, for the camera files' names
 #include "../../Vocabulary/Identity/identity.h"      // SessionId: the session swings are written into
 #include "../../Vocabulary/Rig/club_length_prior_key.h"   // ClubLengthPriorKey (SET-05)
-#include "../DomainModel/recording_repository.h"   // WriteResult (the allocation's, J-22)
+#include "../DomainModel/shot_write_values.h"   // WriteResult (the allocation's, J-22); the first write's values
 #include "shot_outcome.h"
 
-namespace pinpoint { class Athlete; class EventBuffer; class RecordingRepository; class RigLearningCommands;
+namespace pinpoint { class Athlete; class EventBuffer; class RigLearningCommands; class Shot;
                      class Session; struct SwingAllocation; }
 namespace pinpoint::rig { struct RigParts; }
 namespace pinpoint::capture { struct CaptureSnapshot; }
@@ -70,9 +70,10 @@ class ShotListModel;
 //                ─► the RECORDING of the shot, read once at the freeze
 //                             (capture_context.h: the live facts → the Recording)
 //                ─► PROCESSING analysis (the analysis service, on the ONE job
-//                             builder) then export (SwingExporter) — QtConcurrent
+//                             builder) then the Shot's first write — QtConcurrent
 //                             workers reading the frozen window (const, zero-copy)
-//                ─► join      the first write through RecordingRepository::create;
+//                ─► join      the first write, the shot's own (#379 step 15): its Shot writes its media
+//                             (recordMedia) and then its first document (recordFirstDocument), on capture's worker;
 //                             ShotListModel::landShot() always (5.2); then
 //                ─► REPLAYING ¼× on-screen replay iff analysis AND export
 //                             both succeeded
@@ -157,18 +158,18 @@ public:
                   QObject               *parent = nullptr);
     ~ShotProcessor() override;
 
-    // THE ONE DOOR to the swing file (RecordingRepository, step 1.4): the live join's first write
-    // goes through it (create). Held by the composition root (main.cpp). Without one, a shot's
-    // document is not written and the join says so.
-    void setRecordingRepository(pinpoint::RecordingRepository *repository) { m_repository = repository; }
     // THE RIG'S LEARNED PRIOR (SET-05; platform refactor C-7): the Rig's learning command, which a live shot calls after
     // its analysis (learnClubLength), and its two parts, read at each freeze for the prior the shot joins. Both are the
     // Rig's own, handed in by the composition root (main.cpp), which outlives this; the parts are the Rig's live value,
     // never a copy, since a learned prior emits no event. Without them (a tool), no prior is joined or learned.
-    void attachRig(pinpoint::RigLearningCommands *commands, const pinpoint::rig::RigParts *parts)
+    // And THE RIG'S ID (#379 step 15): the rig a shot is captured on is read at its trigger and at its freeze, as the
+    // Rig's id and its two parts' state (whose digest is the RigStateId), into the shot's rig block.
+    void attachRig(pinpoint::RigLearningCommands *commands, const pinpoint::rig::RigParts *parts,
+                   const pinpoint::RigId &rigId = {})
     {
         m_rigLearning = commands;
         m_rigParts    = parts;
+        m_rigId       = rigId;
     }
     // THE SESSION CAPTURE WRITES INTO (refactor step 3.4a-ii; BRIEF §4.8): a Session of the current
     // Athlete, started, resumed and ended through the Athlete's and the Session's commands (DEC-78,
@@ -333,11 +334,15 @@ private slots:
     void onPostRollExpired();
     void onSegmentationFinished();
     void onAnalysisFinished();
-    void onSwingSaveFinished();
+    void onProjectionFinished();   // a shot with no Shot: its card's projection, off the GUI thread
+
+private:
+    // The shot's media have been written (or not), through its Shot (recordMedia; #379 step 15).
+    void onSwingSaveFinished(const pinpoint::MediaWritten &media);
     // The swing document has been written (or failed to be). Everything the shot is announced as —
     // the carousel row, shotProcessed/shotFailed, the outcome toast, the replay promotion — happens
-    // here, because until this returns none of it is true yet.
-    void onSwingDocWritten();
+    // here, because until this returns none of it is true yet. EVT-01 has already fired, from the Shot.
+    void onSwingDocWritten(const SwingDocWriteResult &res);
     void onReplayTick();
 
 private:
@@ -484,9 +489,19 @@ private:
     // bindings; the analysis service runs it.
     ShotAnalysisJob                 m_analysisJob;
     pinpoint::analysis::AnalysisService m_analysisService;   // stateless (analysis_service.h)
-    pinpoint::RecordingRepository  *m_repository = nullptr;  // the one door (setRecordingRepository)
     pinpoint::RigLearningCommands  *m_rigLearning = nullptr; // the Rig's learnClubLength (attachRig)
     const pinpoint::rig::RigParts  *m_rigParts    = nullptr; // the Rig's two parts, live (attachRig)
+    pinpoint::RigId                 m_rigId;                 // the Rig's id (attachRig)
+    // The rig as it stands now, whole (Unknown with no Rig): read once at the trigger and once at the freeze.
+    pinpoint::rig::RigReference rigNow() const;
+    // The shot in flight's Shot, through its Session (null when it has none).
+    pinpoint::Shot *shotInFlight() const;
+    // The first document's half, started from the join (or a teardown's wait).
+    void startFirstDocument(pinpoint::PersistPath persist);
+    // A teardown's wait for the shot's first write: a media half is waited for and carried on to its document, and the
+    // document waited for; a document that lands counts as saved. Nothing is delivered here (finishNowBlocking).
+    void finishSaveForTeardown();
+    bool windowHasSensorData() const;   // the frozen window holds a sensor lane with samples
 
     // Persistent club-length prior (club_length_fusion.h / plan: robust club
     // length — starry-shimmying-wind). Stashed from the capture snapshot when the
@@ -497,19 +512,20 @@ private:
     pinpoint::rig::ClubLengthPriorKey  m_lengthPriorKey;
     pinpoint::analysis::LengthPriorState m_lengthPriorState;
 
-    // Workers. Both borrow &*m_swingWindow; the window may only be destroyed
-    // once BOTH have returned (and replay has stopped) — see maybeJoin()/
-    // finishShot()/finishNowBlocking().
-    QFutureWatcher<pinpoint::SwingExportResult> m_swingSaveWatcher;
+    // Workers. The analysis, and the Shot's two first-write halves, borrow &*m_swingWindow; the window may only be
+    // destroyed once each has returned (and replay has stopped) — see maybeJoin()/finishShot()/finishNowBlocking().
     QFutureWatcher<pinpoint::analysis::AnalysedRecording> m_analysisWatcher;
-    bool    m_swingSaveInFlight = false;
+    bool    m_swingSaveInFlight = false;   // the Shot's media half (recordMedia), until delivered
     bool    m_analysisInFlight  = false;
-    // The document writer (SwingDocWriteResult). It borrows &*m_swingWindow for the integrity checks
-    // and m_analysisResult.detail for the write, so — like the two above — finishNowBlocking() must
-    // join it, and the processor stays in State::Processing until it returns, which is what keeps both
-    // of those alive (a new shot clears them, and it cannot start from Processing).
-    QFutureWatcher<SwingDocWriteResult> m_docWriteWatcher;
+    // The document half (recordFirstDocument), until delivered. It borrows &*m_swingWindow (the sensor streams, the
+    // integrity checks) and m_analysisResult.detail, so finishNowBlocking() waits for it, and the processor stays in
+    // State::Processing until it is delivered, which keeps both alive (a new shot cannot start from Processing).
     bool    m_docWriteInFlight = false;
+    // A shot with no Shot (its allocation failed, or its session went): no document, but its card's projection (the
+    // replay's detail, the data warning) is still computed off the GUI thread.
+    QFutureWatcher<SwingDocWriteResult> m_projectionWatcher;
+    bool    m_projectionInFlight = false;
+    pinpoint::MediaWritten m_media;   // what the Shot's video writer wrote, for the document
     Outcome m_exportOutcome     = Outcome::Pending;
     Outcome m_analysisOutcome   = Outcome::Pending;
     // Corpus capture: saveRawFrames && skipAnalysisForRawCapture, resolved per shot
@@ -530,6 +546,7 @@ private:
     QString m_allocName;            // "swing_0007"
     QString m_allocSessionFolder;   // the session folder's name: provenance only
     bool    m_shotDocumentLanded = false;   // this shot's document was written: never withdrawn
+    bool    m_shotAnnounced = false;   // its Session announced it (EVT-01): heard once (onShotAnnounced)
     bool    allocated() const { return !m_shot.isNull() && !m_allocFolder.isEmpty() && m_allocResult.ok(); }
     void    clearAllocation() { m_allocFolder.clear(); m_allocName.clear(); m_allocSessionFolder.clear(); }
     bool    m_shotSessionHeld = false;   // a use held on m_shotSession while the shot is in flight (Session::addUse)
@@ -547,8 +564,8 @@ private:
     // golfer's "End anyway" once its analysis is done (settleSavingShot: no replay, finish at once).
     std::vector<std::function<void()>> m_heldDeviceChanges;
     bool                               m_settling = false;
-    QString m_thumbnailPath;     // from SwingExportResult
-    QJsonObject m_exportManifest; // raw manifest from the exporter, for the unified write
+    QString m_thumbnailPath;     // from the video writer
+    QJsonObject m_exportManifest; // the document's header as written, with its integrity blocks
 
     // ── The session swings are written into (SessionRepository's; step 2.2) ──
     // Its folder is fixed for its life: never re-resolved per shot (E-01). A rename, midnight or a
@@ -569,6 +586,9 @@ private:
     pinpoint::WriteResult endOpenSession(bool golferEnd);
     UnassignedAthlete            m_unassigned;
     QPointer<pinpoint::Session>  m_openSessionObject;   // the Athlete's Session capture writes into; null: none
+    // The shot's first-write half last started (#379 step 15): a teardown waits on it even with the Shot gone, since its
+    // worker borrows the window (CaptureWait).
+    pinpoint::CaptureWait        m_captureWait;
     QPointer<pinpoint::Session>  m_shotSession;         // the Session the shot was hit in: bound and added to at its trigger
     pinpoint::SessionId m_openSession;     // null: none
     QString m_openSessionDir;              // its folder, as the repository spells it

@@ -340,7 +340,7 @@ input (P1): written once, never regenerated, and no late part changes it[^rrec].
 |---|---|
 | Capture; analysis-only (the same header writer) | `Known` |
 | Device-only (`writeDeviceOnlySwing`) | `Known`, no entries |
-| Phone-only (`ensureSwingDocument`: schema, streams and summary only) | none: reads as `Unknown`, as today. Stage F decides |
+| Phone-only (the `Shot`'s own facts, written when its clip arrives: `Shot::completeCapture`) | `Known`, no entries (the phone is not a rig device). The owner, 29 Nov 2026 (#379 step 15), replacing "none, Stage F decides" |
 | An archived stub | kept: the stub is the whole document with only `analysis` and `streams` thinned (table A4) |
 | An external upload, when the coaching track builds it | `None` |
 
@@ -661,7 +661,7 @@ ruled. Questions 1 and 2 are the plan's Q2[^q2].)
 | 9 | One Rig per machine, or several? | One now; `RigId` lets a machine hold more later | Each machine has one bay today. Choosing between rigs is a feature, and it would need a screen |
 | 10 | How does QML get the one perspective enum? | `Q_ENUM_NS` on the Vocabulary header, in a namespace of its own, registered by the Adapters ring | It keeps one type. The identity types already carry Qt's meta-object macros in this ring. A mirror enum in an adapter is the second type A-13 removes |
 | 11 | Are "fixed cameras are square" and the down-the-line yaw σ written into the rig state in Stage C? | Yes, as `extrinsics` records with method `assumed`; the analysis keeps its constants | The assumption becomes visible per Recording now, and #74 replaces the record, not a constant. Changing what the analysis reads is a later change with a re-run |
-| 12 | Does a device-only shot carry a rig reference? Does a phone-only document? | Device-only: yes. Phone-only: not in Stage C | The device-only writer goes through the repository at creation. The phone-only writer is the phone link's, which Stage F reworks |
+| 12 | Does a device-only shot carry a rig reference? Does a phone-only document? | Device-only: yes. Phone-only: yes since #379 step 15 (`Known`, no entries; the owner, 29 Nov 2026), its first document being the `Shot`'s | The device-only writer goes through the repository at creation. The phone-only writer is the phone link's, which Stage F reworks |
 | 13 | Does `RigChanged` recompute anything? | Nothing | No derived fact reads the current Rig. If one ever does, that is its own change |
 | 14 | Does `trunkCeremony` leave the QML globals in Stage C? | Yes, for `app.calibration` (overtaken: it stays until #291[^c-v1]) | It is the plan's recommendation for the globals[^q17]: each leaves with the stage that gives it an owner |
 | 15 | May Stage C add `assumed` and `deviceHeld` to the calibration methods the camera design took from the phone protocol? | Yes, as internal values that the phone link maps or omits | Without them an assumption and a device-held calibration would be recorded as something they are not |

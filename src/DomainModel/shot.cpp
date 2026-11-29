@@ -21,6 +21,7 @@
 #include "recording_repository.h"
 
 #include "../Core/pp_debug.h"
+#include "../Core/post_shot_trace.h"   // [PostShot]: EVT-01's listeners, timed (refactor 3.7-S)
 
 #include <QCoreApplication>
 
@@ -28,6 +29,10 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QThreadPool>
+
+#include <condition_variable>
+#include <exception>
+#include <mutex>
 
 namespace pinpoint {
 
@@ -268,6 +273,45 @@ void Shot::correctLabel(const QVector<LabelCorrection> &corrections, const Label
     saveReviewLater(e, Event::LabelCorrected, "correctLabel", later, note);
 }
 
+// ── The one first-document path's shared steps (#379 step 15) ────────────────────────────────────────────────────
+
+DeviceOnlyMeta Shot::ownFacts(const DeviceOnlyMeta &base) const
+{
+    DeviceOnlyMeta meta = base;
+    meta.standalone = m_kind && *m_kind == recording::ShotKind::DeviceOnly;   // added for the reading alone
+    // THE GOLFER IS THE SHOT'S: its Session's athlete, bound when it was hit (the session capture allocated it in at its
+    // trigger), never whoever is current when a late part lands. Its name, its id and its handedness (J-101), from its
+    // record, as a camera shot records them; none for the Unassigned owner, which records no golfer (J-67).
+    meta.athleteName.clear();
+    meta.athleteUuid.clear();
+    meta.handedness.reset();
+    // ITS CLUB, SESSION TYPE AND RIG ARE ITS OWN TOO: as they were at its trigger (ShotTriggerFacts), never the app's
+    // state when a late part lands (a club changed, or the session ended, since). A shot that carried none (listed from
+    // disk) records none.
+    meta.club        = m_trigger ? m_trigger->club : QString();
+    meta.sessionType = m_trigger ? m_trigger->sessionType : -1;
+    meta.rig         = m_trigger ? m_trigger->rig : rig::RigReference();
+    const auto *session = qobject_cast<const Session *>(parent());
+    if (const Athlete *golfer = session ? session->athlete() : nullptr; golfer && !golfer->isUnassigned()) {
+        meta.athleteName = golfer->record().name;
+        meta.athleteUuid = golfer->id().toString();
+        meta.handedness  = golfer->record().handedness;
+    }
+    return meta;
+}
+
+void Shot::firstDocumentLanded()
+{
+    // The document is the truth: its summary and measurements are read again when next asked.
+    m_summaryRead      = false;
+    m_measurementsRead = false;
+    // EVT-01 is its Session's, once (D19): the shot's first document has landed.
+    if (auto *session = qobject_cast<Session *>(parent())) {
+        PostShotTrace::Scope t("evt01");
+        session->shotDocumentWritten(m_ref);
+    }
+}
+
 WriteResult Shot::completeCapture(const lm::LaunchMonitorReading &reading, const QJsonObject &followedClub,
                                   bool *clubReplaced, const DeviceOnlyMeta *ifNoDocument)
 {
@@ -279,47 +323,276 @@ WriteResult Shot::completeCapture(const lm::LaunchMonitorReading &reading, const
     if (w.status != WriteResult::Status::NoDocument || !ifNoDocument)
         return finish(w, Event::CaptureCompleted, "completeCapture");
 
-    // The shot's first document, from its reading alone (#396 step 92; R-REC-8).
-    DeviceOnlyMeta meta = *ifNoDocument;
-    meta.standalone = m_kind && *m_kind == recording::ShotKind::DeviceOnly;   // added for the reading alone
-    // THE GOLFER IS THE SHOT'S: its Session's athlete, bound when it was hit (the session capture allocated it in at its
-    // trigger), never whoever is current when the reading lands. Its name, its id and its handedness (J-101), from its
-    // record, as a camera shot records them; none for the Unassigned owner, which records no golfer (J-67).
-    meta.athleteName.clear();
-    meta.athleteUuid.clear();
-    meta.handedness.reset();
-    // ITS CLUB AND SESSION TYPE ARE ITS OWN TOO: as they were at its trigger (ShotTriggerFacts), never the app's state
-    // when the reading lands (a club changed, or the session ended, since). With follow-club the club the device named
-    // for this very reading is the shot's (R-REC-2(a)). A shot that carried none (listed from disk) records none.
-    meta.club        = m_trigger ? m_trigger->club : QString();
-    meta.sessionType = m_trigger ? m_trigger->sessionType : -1;
+    // The shot's first document, from its reading alone (#396 step 92; R-REC-8), with the Shot's own facts. With
+    // follow-club the club the device named for this very reading is the shot's (R-REC-2(a)).
+    DeviceOnlyMeta meta = ownFacts(*ifNoDocument);
     if (const QString named = followedClub.value(QStringLiteral("name")).toString().trimmed(); !named.isEmpty())
         meta.club = named;
-    const auto *session = qobject_cast<const Session *>(parent());
-    if (const Athlete *golfer = session ? session->athlete() : nullptr; golfer && !golfer->isUnassigned()) {
-        meta.athleteName = golfer->record().name;
-        meta.athleteUuid = golfer->id().toString();
-        meta.handedness  = golfer->record().handedness;
-    }
     const WriteResult created = m_doors.recordings->create(m_ref, reading, meta);
     if (!created.ok()) {
         ppWarn() << "[Shot] completeCapture: the device-only document not saved for" << m_ref.toString() << "-"
                  << created.error;
         return created;
     }
-    m_summaryRead      = false;
-    m_measurementsRead = false;
     ppInfo() << "[Shot] completeCapture: the device-only document written for" << m_ref.toString();
-    // EVT-01 is its Session's, once (D19): the shot's first document has landed.
-    if (auto *session = qobject_cast<Session *>(parent()))
-        session->shotDocumentWritten(m_ref);
+    firstDocumentLanded();
     return created;
 }
 
-WriteResult Shot::completeCapture(const StreamArrival &arrival)
+WriteResult Shot::completeCapture(const StreamArrival &arrival, bool firstIfNone)
 {
-    return finish(m_doors.recordings ? m_doors.recordings->completeCapture(m_ref, arrival) : noDoor(),
-                  Event::CaptureCompleted, "completeCapture");
+    if (!m_doors.recordings)
+        return finish(noDoor(), Event::CaptureCompleted, "completeCapture");
+    const WriteResult w = m_doors.recordings->completeCapture(m_ref, arrival);
+    if (w.status != WriteResult::Status::NoDocument || !firstIfNone)
+        return finish(w, Event::CaptureCompleted, "completeCapture");
+
+    // THE PHONE-ONLY SHOT'S FIRST DOCUMENT (#379 step 15; F2): its own facts and no stream, then the clip recorded on it
+    // as its first part, then EVT-01 (once; not EVT-22), so a listener reads a document that names the clip.
+    const WriteResult created = m_doors.recordings->create(m_ref, ownFacts(DeviceOnlyMeta{}));
+    if (!created.ok()) {
+        ppWarn() << "[Shot] completeCapture: the phone-only document not saved for" << m_ref.toString() << "-"
+                 << created.error;
+        return created;
+    }
+    ppInfo() << "[Shot] completeCapture: the phone-only document written for" << m_ref.toString();
+    const WriteResult recorded = m_doors.recordings->completeCapture(m_ref, arrival);
+    if (!recorded.ok())
+        ppWarn() << "[Shot] completeCapture: the clip not recorded on" << m_ref.toString() << "-" << recorded.error;
+    firstDocumentLanded();
+    return recorded.ok() ? created : recorded;
+}
+
+WriteResult Shot::storeClip(const QString &fileName, const QByteArray &bytes)
+{
+    const WriteResult w = m_doors.recordings ? m_doors.recordings->writeClipFile(m_ref, fileName, bytes) : noDoor();
+    if (!w.ok())
+        ppWarn() << "[Shot] storeClip not saved for" << m_ref.toString() << "-" << w.error;
+    return w;
+}
+
+// ── The first write (#379 step 15; R-REC-1) ──────────────────────────────────────────────────────────────────────
+
+// A write handed to a worker. The worker fills it and posts its delivery; whoever delivers first (the post, or
+// settleCapture) runs `land` once, on the Shot's thread.
+struct ShotPendingWrite {
+    std::mutex                      mutex;
+    std::condition_variable         doneCv;
+    bool                            finished  = false;   // the worker's part is over (under `mutex`)
+    bool                            delivered = false;   // `land` has run, or is running (Shot's thread only)
+    std::optional<MediaWritten>     media;               // what it did (under `mutex` until `finished`)
+    std::optional<DocumentWritten>  document;
+    QString                         thrown;              // what the worker's write threw, if it did (under `mutex`)
+    std::function<void(Shot *self)> land;                // runs on the Shot's thread; `self` null if it is gone
+};
+
+void Shot::startPending(const std::shared_ptr<PendingWrite> &pending, QThreadPool *pool, std::function<void()> work)
+{
+    // One half at a time: a half still undelivered is delivered first (capture starts the document only once the media
+    // are delivered, so this finds nothing in the app).
+    if (m_pending && m_pending != pending)
+        settleCapture();
+    m_pending = pending;
+    // ⚠ THE WORKER HOLDS NO Shot*: only `work` (the repository door, the ShotRef, and what capture lent) and the pending
+    // record. Its delivery reaches the Shot through a QPointer, on the Shot's thread.
+    const QPointer<Shot> self(this);
+    auto run = [work = std::move(work), pending, self]() {
+        // ⚠ THE BARRIER: a write that throws (an allocation failure, an OpenCV error in the encode) is a FAILED WRITE,
+        // never the end of the app. A throw that left this worker would end the process (the pool rethrows it), and the
+        // shot, analysed in memory, would be lost. The half is delivered as failed, with the reason, and its part still
+        // ends (`finished`), so a teardown's wait returns and the next half (the document) can still be written.
+        QString thrown;
+        try {
+            work();
+        } catch (const std::exception &e) {
+            thrown = QStringLiteral("the write threw: %1").arg(QString::fromLocal8Bit(e.what()));
+        } catch (...) {
+            thrown = QStringLiteral("the write threw an unknown exception");
+        }
+        {
+            std::lock_guard<std::mutex> lock(pending->mutex);
+            if (!thrown.isEmpty())
+                pending->thrown = thrown;
+            pending->finished = true;
+        }
+        pending->doneCv.notify_all();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, pending]() {
+            if (self)
+                self->deliver(pending);
+            else
+                deliverWithoutShot(pending);
+        }, Qt::QueuedConnection);
+    };
+    if (!pool) {
+        run();
+        deliver(pending);   // made now: delivered now (the queued post then finds nothing to do)
+        return;
+    }
+    pool->start(std::move(run));
+}
+
+void Shot::deliver(const std::shared_ptr<PendingWrite> &pending)
+{
+    {
+        std::lock_guard<std::mutex> lock(pending->mutex);
+        if (!pending->finished || pending->delivered)
+            return;
+        pending->delivered = true;   // before `land`: its callbacks may start this Shot's next write
+    }
+    if (m_pending == pending)
+        m_pending.reset();
+    // Taken out first: `land` holds the record, so leaving it there would keep the two alive for ever.
+    const std::function<void(Shot *)> land = std::move(pending->land);
+    pending->land = nullptr;
+    if (land)
+        land(this);
+}
+
+void Shot::deliverWithoutShot(const std::shared_ptr<PendingWrite> &pending)
+{
+    {
+        std::lock_guard<std::mutex> lock(pending->mutex);
+        if (!pending->finished || pending->delivered)
+            return;
+        pending->delivered = true;
+    }
+    const std::function<void(Shot *)> land = std::move(pending->land);
+    pending->land = nullptr;
+    if (land)
+        land(nullptr);
+}
+
+bool Shot::captureInFlight() const
+{
+    if (!m_pending)
+        return false;
+    std::lock_guard<std::mutex> lock(m_pending->mutex);
+    return !m_pending->finished;
+}
+
+void Shot::settleCapture()
+{
+    const std::shared_ptr<PendingWrite> pending = m_pending;
+    if (!pending)
+        return;
+    {
+        std::unique_lock<std::mutex> lock(pending->mutex);
+        pending->doneCv.wait(lock, [&] { return pending->finished; });
+    }
+    deliver(pending);
+}
+
+bool Shot::waitForCapture(MediaWritten *media, DocumentWritten *document)
+{
+    return captureWait().wait(media, document);
+}
+
+CaptureWait Shot::captureWait() const
+{
+    CaptureWait w;
+    w.m_pending = m_pending;
+    return w;
+}
+
+bool CaptureWait::running() const
+{
+    if (!m_pending)
+        return false;
+    std::lock_guard<std::mutex> lock(m_pending->mutex);
+    return !m_pending->finished;
+}
+
+bool CaptureWait::wait(MediaWritten *media, DocumentWritten *document) const
+{
+    const std::shared_ptr<ShotPendingWrite> pending = m_pending;
+    if (!pending)
+        return false;
+    std::unique_lock<std::mutex> lock(pending->mutex);
+    pending->doneCv.wait(lock, [&] { return pending->finished; });
+    if (media) {
+        if (pending->media)
+            *media = *pending->media;
+        else if (!pending->thrown.isEmpty()) {
+            *media       = MediaWritten{};
+            media->error = pending->thrown;
+        }
+    }
+    if (document) {
+        if (pending->document)
+            *document = *pending->document;
+        else if (!pending->thrown.isEmpty())
+            document->result = WriteResult{ WriteResult::Status::Failed, pending->thrown };
+    }
+    return true;
+}
+
+void Shot::recordMedia(const CapturedMedia &media, const WriteLater<MediaWritten> &later)
+{
+    auto pending = std::make_shared<PendingWrite>();
+    RecordingRepository *repo = m_doors.recordings;
+    const ShotRef        ref  = m_ref;
+    pending->land = [pending, later, ref](Shot *) {
+        // No event: the media are not the shot's document. Told to the caller, whether or not the Shot still exists.
+        MediaWritten r;
+        {
+            std::lock_guard<std::mutex> lock(pending->mutex);
+            r = pending->media.value_or(MediaWritten{});
+            if (!pending->media && !pending->thrown.isEmpty()) {
+                r.ok    = false;
+                r.error = pending->thrown;
+            }
+        }
+        if (!r.ok && !r.error.isEmpty())
+            ppWarn() << "[Shot] recordMedia: not every camera was written for" << ref.toString() << "-" << r.error;
+        if (later.done)
+            later.done(r);
+    };
+    startPending(pending, later.pool, [repo, ref, media, pending]() {
+        MediaWritten r;
+        if (repo)
+            r = repo->writeMedia(ref, media);
+        else
+            r.error = QStringLiteral("no recording repository");
+        std::lock_guard<std::mutex> lock(pending->mutex);
+        pending->media = std::move(r);
+    });
+}
+
+void Shot::recordFirstDocument(const FirstDocument &document, const PersistOptions &options,
+                               const WriteLater<DocumentWritten> &later)
+{
+    auto pending = std::make_shared<PendingWrite>();
+    RecordingRepository *repo = m_doors.recordings;
+    const ShotRef        ref  = m_ref;
+    pending->land = [pending, later, ref](Shot *self) {
+        DocumentWritten r;
+        {
+            std::lock_guard<std::mutex> lock(pending->mutex);
+            r = pending->document.value_or(DocumentWritten{});
+            if (!pending->document && !pending->thrown.isEmpty())
+                r.result = WriteResult{ WriteResult::Status::Failed, pending->thrown };
+        }
+        if (later.beforeLanding)
+            later.beforeLanding();
+        if (r.result.ok()) {
+            ppInfo() << "[Shot] recordFirstDocument: the first document written for" << ref.toString();
+            if (self)
+                self->firstDocumentLanded();   // EVT-01, once, by its Session
+        } else {
+            ppWarn() << "[Shot] recordFirstDocument not saved for" << ref.toString() << "-" << r.result.error;
+        }
+        if (later.done)
+            later.done(r);
+    };
+    startPending(pending, later.pool, [repo, ref, document, options, pending]() {
+        DocumentWritten r;
+        if (repo)
+            r = repo->createFromCapture(ref, document, options);
+        else
+            r.result = noDoor();
+        std::lock_guard<std::mutex> lock(pending->mutex);
+        pending->document = std::move(r);
+    });
 }
 
 WriteResult Shot::setMarkupTruth(TruthView view, const QJsonObject &truth)

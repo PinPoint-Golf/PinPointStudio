@@ -40,8 +40,8 @@ namespace pinpoint { class ShotCommandDoor; }
 // on a worker thread ONE SWING AT A TIME (each runs ViTPose at physical-core
 // thread count — sequential bounds memory/CPU), and writes the fresh analysis back
 // into swing.json (preserving capture/streams/review) through the one write-back,
-// persistReanalysis (Analysis/reanalyse_and_persist.h), on the GUI thread. "Save pose keypoints" is honoured
-// (PersistOptions, read from the setting at each write).
+// persistReanalysis (Analysis/reanalyse_and_persist.h), on the GUI thread. The pose tracks are always written back
+// (the "Save pose keypoints" setting was removed in #379 step 15).
 //
 // THROUGH THE SHOT (refactor step 3.4b-ii; DEC-103; 04 step 3 item 8): for a shot a Session holds, the worker reads
 // it through the Shot's RecordingSource and the write-back is the Shot's applyAnalysis (EVT-02), both reached
@@ -86,8 +86,7 @@ public:
     // `app` (refactor step 3.4b-ii): the shot is found (shotOfFolder), read through its Shot's RecordingSource and
     // written back by Shot::applyAnalysis. Unset (a test): every swing fails, and says why.
     void setShotCommands(pinpoint::ShotCommandDoor *door) { m_commands = door; }
-    // How a write-back is persisted, asked at each write (the "Save pose keypoints" setting can
-    // change mid-batch). Unset: PersistOptions' defaults (pose kept).
+    // How a write-back is persisted, asked at each write. Unset: PersistOptions' defaults.
     void setPersistOptions(std::function<pinpoint::PersistOptions()> options)
     { m_persistOptions = std::move(options); }
 

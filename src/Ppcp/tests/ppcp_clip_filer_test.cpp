@@ -112,7 +112,6 @@ int main(int argc, char **argv)
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
 
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
         int filed = 0;
@@ -166,7 +165,6 @@ int main(int argc, char **argv)
         Ppcp::PpcpImportLedger led;
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
 
@@ -204,7 +202,6 @@ int main(int argc, char **argv)
         Ppcp::PpcpImportLedger led;
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
         int filed = 0;
@@ -266,7 +263,6 @@ int main(int argc, char **argv)
         Ppcp::PpcpImportLedger led;
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
 
@@ -299,7 +295,6 @@ int main(int argc, char **argv)
         Ppcp::PpcpImportLedger led;
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
         int filed = 0;
@@ -323,7 +318,6 @@ int main(int argc, char **argv)
         Ppcp::PpcpImportLedger led;
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
 
@@ -362,7 +356,6 @@ int main(int argc, char **argv)
         Ppcp::PpcpImportLedger led;
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
         std::vector<Declined> said;
@@ -404,7 +397,6 @@ int main(int argc, char **argv)
         Ppcp::PpcpImportLedger led;
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
         std::vector<Declined> said;
@@ -442,7 +434,6 @@ int main(int argc, char **argv)
         Ppcp::PpcpImportLedger led;
         led.setPath(QDir(tmp.path()).filePath("ppcp-ledger.json").toStdString());
         PpcpClipFiler filer;
-        filer.setRecordingRepository(&pinpoint::testdoc::repo());
         filer.setShotCommands(&clipDoor());   // the late part is its Shot\'s (step 5.1: no write of the filer\'s own)
         filer.setLedger(&led);
         int said = 0;

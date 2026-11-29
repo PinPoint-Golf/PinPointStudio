@@ -295,7 +295,6 @@ class AppSettings : public QObject
     Q_PROPERTY(QString videoQuality          READ videoQuality          WRITE setVideoQuality          NOTIFY videoQualityChanged)
     Q_PROPERTY(bool    saveRawFrames         READ saveRawFrames         WRITE setSaveRawFrames         NOTIFY saveRawFramesChanged)
     Q_PROPERTY(bool    skipAnalysisForRawCapture READ skipAnalysisForRawCapture WRITE setSkipAnalysisForRawCapture NOTIFY skipAnalysisForRawCaptureChanged)
-    Q_PROPERTY(bool    savePoseKeypoints     READ savePoseKeypoints     WRITE setSavePoseKeypoints     NOTIFY savePoseKeypointsChanged)
     // Archiving (swing_storage_impl.md, Phase 2 stage 6). Every automatic behaviour defaults OFF:
     // moving a golfer's sessions off the library is never something an upgrade starts doing.
     Q_PROPERTY(QString archiveLocation       READ archiveLocation       WRITE setArchiveLocation       NOTIFY archivingChanged)
@@ -303,7 +302,6 @@ class AppSettings : public QObject
     Q_PROPERTY(int     archiveAfterDays      READ archiveAfterDays      WRITE setArchiveAfterDays      NOTIFY archivingChanged)
     Q_PROPERTY(int     archiveFloorGb        READ archiveFloorGb        WRITE setArchiveFloorGb        NOTIFY archivingChanged)
     Q_PROPERTY(bool    archiveKeepRaw        READ archiveKeepRaw        WRITE setArchiveKeepRaw        NOTIFY archivingChanged)
-    Q_PROPERTY(bool    saveImuStreams        READ saveImuStreams        WRITE setImuStreams            NOTIFY saveImuStreamsChanged)
 
     // ── Launch monitor ──────────────────────────────────────────────────────
     // Which connector, and where it writes. `launchMonitorKind` holds the token
@@ -546,13 +544,11 @@ public:
         m_videoQuality          = ppSettings().value(QStringLiteral("storage/videoQuality"),          QStringLiteral("medium")).toString();
         m_saveRawFrames         = ppSettings().value(QStringLiteral("storage/saveRawFrames"),         false).toBool();
         m_skipAnalysisForRawCapture = ppSettings().value(QStringLiteral("storage/skipAnalysisForRawCapture"), false).toBool();
-        m_savePoseKeypoints     = ppSettings().value(QStringLiteral("storage/savePoseKeypoints"),     true).toBool();
         m_archiveLocation       = ppSettings().value(QStringLiteral("storage/archiveLocation"),       QString()).toString();
         m_trashRetentionDays    = ppSettings().value(QStringLiteral("storage/trashRetentionDays"),    0).toInt();
         m_archiveAfterDays      = ppSettings().value(QStringLiteral("storage/archiveAfterDays"),      0).toInt();
         m_archiveFloorGb        = ppSettings().value(QStringLiteral("storage/archiveFloorGb"),        0).toInt();
         m_archiveKeepRaw        = ppSettings().value(QStringLiteral("storage/archiveKeepRaw"),        true).toBool();
-        m_saveImuStreams         = ppSettings().value(QStringLiteral("storage/saveImuStreams"),        true).toBool();
 
         // ⚠ DEFAULTS TRUE, AND THAT IS THE COMPATIBILITY-CRITICAL BIT. Every
         // existing installation has a configured connector and no such key; a
@@ -683,13 +679,11 @@ public:
     QString videoQuality()          const { return m_videoQuality; }
     bool    saveRawFrames()         const { return m_saveRawFrames; }
     bool    skipAnalysisForRawCapture() const { return m_skipAnalysisForRawCapture; }
-    bool    savePoseKeypoints()     const { return m_savePoseKeypoints; }
     QString archiveLocation()       const { return m_archiveLocation; }
     int     trashRetentionDays()    const { return m_trashRetentionDays; }   // 0 = keep forever
     int     archiveAfterDays()      const { return m_archiveAfterDays; }     // 0 = never by age
     int     archiveFloorGb()        const { return m_archiveFloorGb; }       // 0 = never by space
     bool    archiveKeepRaw()        const { return m_archiveKeepRaw; }
-    bool    saveImuStreams()        const { return m_saveImuStreams; }
 
     QString launchMonitorKind()         const { return m_launchMonitorKind; }
     QString launchMonitorPath()         const { return m_launchMonitorPath; }
@@ -1454,22 +1448,6 @@ public:
         emit archivingChanged();
     }
 
-    void setSavePoseKeypoints(bool v)
-    {
-        if (m_savePoseKeypoints == v) return;
-        m_savePoseKeypoints = v;
-        ppSettings().setValue(QStringLiteral("storage/savePoseKeypoints"), v);
-        emit savePoseKeypointsChanged();
-    }
-
-    void setImuStreams(bool v)
-    {
-        if (m_saveImuStreams == v) return;
-        m_saveImuStreams = v;
-        ppSettings().setValue(QStringLiteral("storage/saveImuStreams"), v);
-        emit saveImuStreamsChanged();
-    }
-
     void setLaunchMonitorKind(const QString &v)
     {
         if (m_launchMonitorKind == v) return;
@@ -1642,9 +1620,7 @@ signals:
     void videoQualityChanged();
     void saveRawFramesChanged();
     void skipAnalysisForRawCaptureChanged();
-    void savePoseKeypointsChanged();
     void archivingChanged();
-    void saveImuStreamsChanged();
     void launchMonitorKindChanged();
     void launchMonitorPathChanged();
     void launchMonitorPremierPathChanged();
@@ -1757,13 +1733,11 @@ private:
     QString m_videoQuality          = QStringLiteral("medium");   // CRF 23 — see the load above
     bool    m_saveRawFrames         = false;
     bool    m_skipAnalysisForRawCapture = false;
-    bool    m_savePoseKeypoints     = true;
     QString m_archiveLocation;
     int     m_trashRetentionDays    = 0;
     int     m_archiveAfterDays      = 0;
     int     m_archiveFloorGb        = 0;
     bool    m_archiveKeepRaw        = true;
-    bool    m_saveImuStreams        = true;
     QString m_launchMonitorKind;
     QString m_launchMonitorPath;
     QString m_launchMonitorPremierPath;

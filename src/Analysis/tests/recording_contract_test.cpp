@@ -62,7 +62,7 @@
 #include "../recording_integrity.h"
 #include "../../Stores/swing_doc.h"   // imuIntegrityJson / captureIntegrityJson — the verdicts as stored
 #include "../../Stores/capture_export_facts.h"   // the export's Recording inputs from the freeze (Test 9)
-#include "../../Stores/swing_exporter.h"
+#include "../../Stores/swing_video_writer.h"
 #include "recording_fixture.h"
 
 #include <memory>

@@ -108,7 +108,9 @@ public:
                                   const QJsonObject &followedClub, bool *clubReplaced,
                                   const DeviceOnlyMeta *ifNoDocument = nullptr) override;
     ForwardResult completeCapture(const QString &sessionFolder, const ShotRef &shot,
-                                  const StreamArrival &arrival) override;
+                                  const StreamArrival &arrival, bool firstIfNone = false) override;
+    ForwardResult storeClip(const QString &sessionFolder, const ShotRef &shot, const QString &fileName,
+                            const QByteArray &bytes) override;
     ForwardResult setMarkupTruth(const QString &sessionFolder, const ShotRef &shot, TruthView view,
                                  const QJsonObject &truth) override;
     std::optional<QJsonObject> markupTruth(const QString &sessionFolder, const ShotRef &shot, TruthView view) override;

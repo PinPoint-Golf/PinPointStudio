@@ -227,17 +227,20 @@ static void testTerminalStatement()
         expectTerminal("T4 analysis skipped by request, export fine", in, Terminal::Processed);
     }
 
-    // ⭐ An IMU-only shot has no camera to encode, so the export is Skipped and
-    // an analysis-only swing.json is written on purpose.  That is the designed
-    // path ("no exportable cameras — analysis-only swing"), not a failure.
+    // ⭐ An IMU-only shot has no camera to encode, so the video is Skipped — not a
+    // failure — and its sensor streams are still written, by their own writer, into
+    // its document (#379 step 15: no camera never means no sensor data).
     {
         ShotJoinInputs in;
         in.analysis          = StageOutcome::Succeeded;
         in.mediaExport       = StageOutcome::Skipped;
         in.hasAnalysisDetail = true;
         in.swingDirAllocated = true;
+        in.streamsToKeep     = true;
         in.documentWritten   = true;
-        expectTerminal("T5 export skipped, analysis-only swing written", in, Terminal::Processed);
+        expectTerminal("T5 no camera: video skipped, the sensor streams written with the analysis", in, Terminal::Processed);
+        check("T5 …and the document holds the shot's streams (FullDocument)",
+              persistPathFor(in) == PersistPath::FullDocument);
     }
 
     // The genuinely empty shot: nothing ran, nothing was saved.  This one IS a
@@ -312,6 +315,29 @@ static void testPersistPath()
         in.swingDirAllocated = true;
         expectPersist("P3 export failed, analysis succeeded -> analysis-only document",
                       in, PersistPath::AnalysisOnlyDocument);
+    }
+    {
+        // #379 step 15: a video that failed takes nothing else with it — the sensor streams (or another camera's
+        // video, or a ball track) are kept, in a document of the shot's streams.
+        ShotJoinInputs in;
+        in.analysis          = StageOutcome::Succeeded;
+        in.mediaExport       = StageOutcome::Failed;
+        in.hasAnalysisDetail = true;
+        in.swingDirAllocated = true;
+        in.streamsToKeep     = true;
+        expectPersist("P3b export failed, sensor streams to keep -> the shot's streams are written",
+                      in, PersistPath::FullDocument);
+    }
+    {
+        // A skip-analysis corpus shot with no camera: before #379 step 15 nothing at all was saved (no export, no
+        // analysis), and its sensor data was thrown away. Its sensor streams are a document.
+        ShotJoinInputs in;
+        in.analysis            = StageOutcome::Skipped;
+        in.mediaExport         = StageOutcome::Skipped;
+        in.swingDirAllocated   = true;
+        in.skipAnalysisCapture = true;
+        in.streamsToKeep       = true;
+        expectPersist("P3c no camera, no analysis, sensor streams -> their document", in, PersistPath::FullDocument);
     }
     {
         // No folder to write into — nothing can be persisted, and the row stays

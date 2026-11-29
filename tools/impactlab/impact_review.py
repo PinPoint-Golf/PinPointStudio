@@ -34,7 +34,7 @@ ACCENT_DIM = (0, 100, 160)
 def load_swing(swing_dir):
     d = load_swing_doc(swing_dir)
     im = d.get('analysis', {}).get('impact')
-    st = [s for s in d['streams'] if s.get('setup', {}).get('perspective') == 4]
+    st = [s for s in d['streams'] if s.get('kind') == 'video' and s.get('setup', {}).get('perspective') == 4]
     if not im or not st:
         return None, None, None
     cap = cv2.VideoCapture(os.path.join(swing_dir, st[0]['file']))

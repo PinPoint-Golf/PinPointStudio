@@ -26,7 +26,7 @@
 //       pass reached (a verdict it could not reach is withdrawn), or with no result a launch-monitor-only shot's
 //       rows derived again — handed to `write`, the shot's write-back. In the app `write` is the Shot's
 //       applyAnalysis (through `app`, the door); a tool's is its repository's writeAnalysis (R-REC-3's tools).
-//       The empty-document guard and PersistOptions::savePose (Save pose keypoints) are the repository's, as
+//       The empty-document guard is the repository's, as
 //       before.
 //   reanalyseAndPersist(write, source, deviceOnly, PersistOptions, ReanalyzeOptions)
 //       both halves on the calling thread: a launch-monitor-only shot (`deviceOnly`, its kind) has nothing to
@@ -35,8 +35,7 @@
 //
 // The in-app ReanalysisController runs the analysis on a worker and persists it on the GUI thread, as it always has
 // — so a rating or a launch monitor reading written on the GUI thread meanwhile is never lost to a write-back that
-// read the document before it. SwingLab's --write-back calls reanalyseAndPersist over its own repository (its
-// --save-pose fills PersistOptions::savePose).
+// read the document before it. SwingLab's --write-back calls reanalyseAndPersist over its own repository.
 //
 // Names no repository (P11): the write is the caller's. Application ring (src/Analysis).
 

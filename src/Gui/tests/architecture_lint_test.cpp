@@ -96,6 +96,14 @@
 //       Rig (docs/design/rig_design.md §6 rule 8; platform refactor C-4): the composition root (Gui/main, App/),
 //       app.rig (Gui/app/rig_presenter) and the Rig's store (Stores/rig_store); rig.cpp is its own. The managers
 //       reach the Rig through its contracts, never this header. No allow-list line: the list refuses one.
+//   A12 a shot-file writer named by capture, the phone filer or the launch monitor (Gui/shot/shot_processor,
+//       capture_context, ppcp_clip_filer, Gui/launchmonitor/launch_monitor_controller; #379 step 15, R-REC-1): the
+//       repository (a forward declaration included), the swing store and its writer, the capture writers, the atomic
+//       write, in code (comments and strings stripped). They hand their Shot what they captured. No allow-list line.
+//   A11 file, folder or store access in the analysis block's pure JSON (Analysis/swing_analysis_detail.{h,cpp},
+//       analysis_path_json.h, dtl_overlay_payload.h; #379 step 15): any QFile-family class, stdio or std file stream,
+//       std::filesystem, the atomic write, the folder lock, or a SwingStore / SwingDoc name, in code (comments and
+//       strings stripped). No allow-list line: the list refuses one.
 //
 // THE RING TABLE. A file's ring is its directory's (dirRings(), longest prefix wins) unless it is
 // named in fileRings(), which exists because four directories straddled rings (03 §2) — Analysis,
@@ -1342,6 +1350,49 @@ int main()
                                   .arg(QLatin1String(ruleNames[r])).arg(allowed).arg(entries).arg(entries == 1 ? "" : "s"));
         for (const QString &s : slack) std::printf("      note: %s\n", qPrintable(s));
     }
+    // A11 (#379 step 15; the owner, 29 Nov 2026): the analysis block's composition and its one projection, the integrity
+    // blocks and the card's data warning are pure JSON — capture reaches them with no store, so they open nothing. Their
+    // code (comments and string text stripped) names no file, folder or store access at all: wider than A5's list, and
+    // with no allow-list line possible.
+    {
+        static const QRegularExpression fileAccess(QStringLiteral(
+            R"(\b(QFile|QSaveFile|QDir|QFileInfo|QDirIterator|QTemporaryFile|QTemporaryDir|QStandardPaths|QLockFile|)"
+            R"(fopen|fstream|ofstream|ifstream|filesystem|AtomicFile|atomicWrite\w*|FolderLock|SwingStore\w*|SwingDoc\w*)\b)"));
+        for (const char *rel : { "Analysis/swing_analysis_detail.h", "Analysis/swing_analysis_detail.cpp",
+                                 "Vocabulary/Analysis/analysis_path_json.h", "Analysis/dtl_overlay_payload.h" }) {
+            QFile f(root + QLatin1Char('/') + QLatin1String(rel));
+            const bool read = f.open(QIODevice::ReadOnly);
+            const Source src = makeSource(QLatin1String(rel), read ? QString::fromUtf8(f.readAll()) : QString());
+            const QRegularExpressionMatch m = fileAccess.match(src.code);
+            check(read && !m.hasMatch(),
+                  QStringLiteral("A11 %1 opens no file and names no store%2").arg(QLatin1String(rel),
+                      m.hasMatch() ? QStringLiteral(" (it names %1)").arg(m.captured(1)) : QString()));
+        }
+    }
+
+    // A12 (#379 step 15; R-REC-1): ONE WRITER of a shot's files, its Shot. Capture, the phone filer and the launch monitor
+    // hand their Shot what they captured, and their code (comments and strings stripped) names no repository, no shot
+    // writer and no file write: no RecordingRepository (not even a forward declaration), no SwingStore / SwingDocWriter,
+    // none of the capture writers, no atomic write. No allow-list line: the list refuses one.
+    {
+        static const QRegularExpression writerName(QStringLiteral(
+            R"(\b(RecordingRepository|SwingStoreRecordingRepository|SwingStore|SwingDocWriter|SwingVideoWriter|)"
+            R"(SensorStreamWriter|BallTrackWriter|CaptureWriters|AtomicFile|atomicWrite\w*|writeClipFile|createFromCapture|)"
+            R"(writeMedia|writeDocument|writeDeviceOnlySwing|writeHeaderOnlySwing)\b)"));
+        for (const char *rel : { "Gui/shot/shot_processor.h", "Gui/shot/shot_processor.cpp", "Gui/shot/capture_context.h",
+                                 "Gui/shot/capture_context.cpp", "Gui/shot/ppcp_clip_filer.h", "Gui/shot/ppcp_clip_filer.cpp",
+                                 "Gui/launchmonitor/launch_monitor_controller.h",
+                                 "Gui/launchmonitor/launch_monitor_controller.cpp" }) {
+            QFile f(root + QLatin1Char('/') + QLatin1String(rel));
+            const bool read = f.open(QIODevice::ReadOnly);
+            const Source src = makeSource(QLatin1String(rel), read ? QString::fromUtf8(f.readAll()) : QString());
+            const QRegularExpressionMatch m = writerName.match(src.code);
+            check(read && !m.hasMatch(),
+                  QStringLiteral("A12 %1 writes no shot file: it hands its Shot what it captured%2").arg(QLatin1String(rel),
+                      m.hasMatch() ? QStringLiteral(" (it names %1)").arg(m.captured(1)) : QString()));
+        }
+    }
+
     std::printf("\n  A9 read %d includes that cross a context (tools/refactor/context_check.py counts the same on the ruled tags).\n",
                 g_contextCrossings);
     QStringList steps;

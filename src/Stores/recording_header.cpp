@@ -18,11 +18,12 @@
 
 #include "recording_header.h"
 
-#include "swing_exporter.h"
+#include "swing_video_writer.h"
 #include "../Vocabulary/Club/club_standards.h"
 #include "../Vocabulary/Club/club_vocabulary.h"
 #include "../Vocabulary/Common/trunk_calib_provenance.h"
 
+#include <QSet>
 #include <variant>
 
 namespace pinpoint {
@@ -164,8 +165,55 @@ QJsonObject recordingHeaderJson(const RecordingHeader &h, const QJsonArray &stre
         root[QStringLiteral("capture")] = h.capture;
     if (h.analysisContext)
         root[QStringLiteral("analysisContext")] = analysisContextJson(*h.analysisContext);
+    if (h.rig.state() != rig::RigReference::State::Unknown)
+        root[QStringLiteral("rig")] = rigReferenceJson(h.rig);
     root[QStringLiteral("streams")] = streams;
     return root;
+}
+
+rig::RigReference rigReferenceOf(const rig::RigReference &whole, const QList<rig::DeviceKey> &cameras,
+                                 const QStringList &placements)
+{
+    if (whole.state() != rig::RigReference::State::Known)
+        return whole;
+    QSet<QString> camKeys;
+    for (const rig::DeviceKey &k : cameras)
+        if (!k.isNull()) camKeys.insert(k.persistedCameraKey());
+    const QSet<QString> sensorKeys(placements.begin(), placements.end());
+    rig::RigState narrowed;
+    narrowed.sinceUtc = whole.rigState().sinceUtc;
+    for (const rig::CameraSetup &c : whole.rigState().cameras)
+        if (camKeys.contains(c.key().persistedCameraKey())) narrowed.cameras.append(c);
+    for (const rig::SensorSetup &sensor : whole.rigState().sensors)
+        if (sensorKeys.contains(sensor.key.persisted())) narrowed.sensors.append(sensor);
+    return rig::RigReference::known(whole.ref(), narrowed);
+}
+
+QJsonObject captureHeaderJson(const SwingExportJob &job, int64_t t0Us, int64_t durationUs, const CaptureStreams &in)
+{
+    RecordingHeader header = recordingHeaderFor(job, t0Us, durationUs);
+    if (!in.thumbnailFile.isEmpty())
+        header.thumbnail = RecordingHeader::Thumbnail{ in.thumbnailFile, in.thumbnailTUs };
+    QJsonArray streams = in.video;
+    for (const QJsonValue &v : in.sensors) streams.append(v);
+    for (const QJsonValue &v : in.ballTracks) streams.append(v);
+    // The shot kind (R-REC-8): captured, written only when the document carries streams, so it is true now and stays
+    // true (no write removes a stream). With none it stays unwritten and the content rule reads it (above).
+    if (!streams.isEmpty())
+        header.kind = recording::ShotKind::Captured;
+    // The rig devices whose data the document holds: each camera with its video, or with its ball track (the
+    // detector's, kept whatever the encode did); each sensor lane with its stream.
+    QList<rig::DeviceKey> cameras = in.camerasWritten;
+    for (const QJsonValue &v : in.ballTracks) {
+        const QString alias = v.toObject().value(QStringLiteral("alias")).toString();
+        for (const SwingExportCamera &cam : job.cameras)
+            if (cam.alias == alias && !cam.rigKey.isNull()) cameras.append(cam.rigKey);
+    }
+    QStringList placements;
+    for (const QString &serial : in.sensorSerials)
+        if (const QString p = job.imuPlacementBySerial.value(serial); !p.isEmpty()) placements.append(p);
+    header.rig = rigReferenceOf(job.rig, cameras, placements);
+    return recordingHeaderJson(header, streams);
 }
 
 RecordingHeader recordingHeaderFor(const SwingExportJob &job, int64_t t0Us, int64_t durationUs)

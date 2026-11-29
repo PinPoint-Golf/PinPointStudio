@@ -25,6 +25,9 @@
 #include <QQuaternion>
 #include <QRectF>
 #include <QString>
+#include <functional>
+#include <memory>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -34,6 +37,10 @@
 #include "types.h"
 #include "../Vocabulary/Common/trunk_calib_provenance.h"   // TrunkCalibProvenance
 #include "../Vocabulary/Recording/analysis_context.h"   // the analysis context recorded with the swing (IM-1)
+#include "../Vocabulary/Rig/rig_state.h"   // rig::RigReference, rig::DeviceKey: the rig at the freeze (#379 step 15)
+#include <QJsonArray>
+#include <QList>
+#include <QStringList>
 // DeviceClockStats — the camera clock → host clock mapping recorded on every stream
 // (event_buffer_design.md §9).
 #include "device_clock_mapper.h"
@@ -46,6 +53,9 @@ class SwingWindow;
 // the UI thread before the job is handed to the worker.
 struct SwingExportCamera {
     SourceId sourceId = kInvalidSourceId;
+    // The camera's rig key (#379 step 15): which of the rig's cameras this is, read at the freeze, so the rig block
+    // lists the camera beside its stream. Null: not a rig camera (none is listed for it).
+    rig::DeviceKey rigKey;
     QString  alias;        // human label recorded in swing.json
     QString  fileName;     // "<alias>.mp4"
     // Camera setup at capture time (stream "setup" object): CameraInstance
@@ -322,6 +332,15 @@ struct SwingExportJob {
     std::vector<SwingExportCamera> cameras;
     QHash<QString, QString> imuAliasBySerial;  // device serial/id -> alias
     QHash<QString, SwingImuDeviceInfo> imuDeviceBySerial;  // device serial/id -> config
+    // Each sensor lane's rig placement key (PlacementKey::persisted(): "<deviceId>", "<deviceId>#lowerArm" …), by the
+    // serial its source registered with (#379 step 15): the rig block lists the placement of every lane written.
+    QHash<QString, QString> imuPlacementBySerial;
+    // Each sensor lane recorded but bound to no segment, by its serial, with why (#379 step 15; the owner, 29 Nov 2026):
+    // its stream entry says so (`unbound`), never dropped silently. A lane bound has no entry here.
+    QHash<QString, QString> imuUnboundBySerial;
+    // THE RIG AT THE FREEZE (#379 step 15; rig_design.md §4.5): the whole rig state and its RigRef, read once, with the
+    // devices' facts above. The header writer projects it onto the streams written (recordingHeaderFor). Unknown: no Rig.
+    rig::RigReference rig;
     std::vector<SwingPoseStream> poseStreams;  // pose to serialise (empty today)
     std::vector<SwingBallStream> ballStreams;  // v3.4 (design §9.7) — face-on ball stream(s)
 
@@ -341,7 +360,6 @@ struct SwingExportJob {
 
     QString codec = QStringLiteral("h264");  // AppSettings videoCodec -> factory key
     int  crf     = 23;     // from AppSettings videoQuality
-    bool saveImu = true;   // AppSettings saveImuStreams
 
     // AppSettings videoResolutionMode — export-time downscale (never upscale):
     // "native" (source) or "half" (½ each axis).
@@ -349,8 +367,6 @@ struct SwingExportJob {
     // AppSettings saveRawFrames — also dump the undecoded sensor payloads to an
     // "<alias>.raw" sidecar (single concatenated blob) per camera.
     bool    saveRaw = false;
-    // AppSettings savePoseKeypoints — gate for serialising poseStreams (above).
-    bool    savePose = true;
 
     QString athleteName, athleteUuid, handedness;
     double  athleteHeightM = 0.0;   // athlete profile height (m), 0 = unknown → athlete.heightM
@@ -407,31 +423,49 @@ struct SwingExportJob {
     // analyzer's scan only.
 };
 
+// What the video writer wrote. Each camera with frames is written on its own: one that fails is named in `error`, and
+// the others are still written.
 struct SwingExportResult {
-    bool        ok = false;
-    QString     swingDir;
-    QString     error;
-    QString     thumbnailPath;   // absolute path to thumb.jpg; empty if none written
-    QJsonObject manifest;        // the raw pinpoint.swing tree (no "analysis"); the GUI
-                                 // thread writes the unified swing.json at the join.
+    bool                  ok = false;        // every camera with frames was written
+    QString               swingDir;
+    QString               error;             // the cameras that were not, and why
+    QString               thumbnailPath;     // absolute path to thumb.jpg; empty if none written
+    int64_t               thumbnailTUs = -1; // its instant, window-relative; -1: none
+    QJsonArray            videoStreams;      // each written camera's `streams[]` entry
+    QList<rig::DeviceKey> camerasWritten;    // …and its rig key, in the same order
 };
 
 // Stateless worker entry point.  Runs on a worker thread; the window must stay
 // alive (buffer Paused) until this returns — enforced by CameraManager's
 // resume gating.  Peak extra memory is one BGR scratch frame plus the
 // encoder's single YUV frame; payloads are read zero-copy from the window.
-// The document's header (schema, swing, athlete, session, clock, window, thumbnail, capture,
-// analysisContext) is NOT built here: run() and the analysis-only shot both call the one header
-// writer (recording_header.h, recordingHeaderFor + recordingHeaderJson), so the two headers are
-// the same but for the media (streams, thumbnail).
-class SwingExporter {
+// SwingVideoWriter (#379 step 15: the video half of what was SwingExporter): the cameras' video (FILE-SHOT-03), their
+// raw-frame and ball-baseline sidecars (FILE-SHOT-04) and the thumbnail (FILE-SHOT-05), into the shot's folder, and
+// each written camera's `streams[]` entry. VIDEO ONLY: the sensor streams are SensorStreamWriter's and the ball tracks
+// BallTrackWriter's, and the document (its header and `rig` block from every entry written) is the Shot's first-document
+// command's, through the recording repository. The Shot's media command calls it through the repository
+// (RecordingRepository::writeMedia), never capture.
+class IVideoEncoder;
+
+class SwingVideoWriter {
 public:
     static SwingExportResult run(const SwingWindow& window, const SwingExportJob& job);
+    // The same, with test hooks: the encoders made by `makeEncoder` (run() above: makeVideoEncoder, video_encoder.h),
+    // for an encoder that fails or throws as a real one can; and `afterCamera`, told each camera's alias once that camera
+    // is done, outside its own catch, for a throw between cameras.
+    using EncoderFactory = std::function<std::unique_ptr<IVideoEncoder>(const std::string& codec)>;
+    struct Hooks {
+        EncoderFactory                              makeEncoder;
+        std::function<void(const QString& alias)>  afterCamera;
+    };
+    static SwingExportResult run(const SwingWindow& window, const SwingExportJob& job, const Hooks& hooks);
 
-    // The analysis-only shot's header (ShotProcessor, until step 1.5's RecordingRepository::create):
-    // the same one header writer run() calls, without the media — no streams, no thumbnail.
-    // `t0Us` / `durationUs` are the window's start (ring clock) and length.
-    static QJsonObject analysisOnlyHeader(const SwingExportJob& job, int64_t t0Us, int64_t durationUs);
+    // A camera whose video failed, kept: its `videoFailed` entry (swing_json_schema.md), with its frames as a raw sidecar
+    // in the job's folder. `rawFile` and `rawTUs` are what this run already kept of it, both or neither: a raw sidecar
+    // it committed, and that sidecar's frame times. run() makes every failed camera's entry through it; the tests call it.
+    static QJsonObject keptFailedCamera(const SwingWindow& window, const SwingExportJob& job, const SwingExportCamera& cam,
+                                        const QString& reason, const QString& rawFile = {},
+                                        const std::vector<int64_t>& rawTUs = {});
 };
 
 } // namespace pinpoint

@@ -53,6 +53,7 @@
 //       reads — a gadget's fields and a list of gadgets used as an array, a QList<int> as an array
 
 #include "../app.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../app_state.h"
 #include "../../DomainModel/athlete.h"
 #include "../../DomainModel/session.h"
@@ -585,7 +586,7 @@ int main(int argc, char **argv)
             AppState st;
             const auto land = [&] {   // the shot's analysis lands: its document, in the session it was hit in; idle
                 if (!inFlight) return;
-                if (bound && bound->shotDocumentWritten(pending))
+                if (bound && pinpoint::SessionTestAccess::announce(*bound, pending))
                     landedIn = bound->id();
                 inFlight = false;
                 st.refreshShotSaving();

@@ -428,7 +428,14 @@ LoadedRecording loadRecording(const QString &swingDir, const RecordingLoadOption
             out.storedStreams.push_back(std::move(d));
         }
 
-        if (kind == QLatin1String("video")) {
+        // A camera whose video failed (`videoFailed`, #379 step 15) is read as a camera from its raw sidecar, as a
+        // video stream's raw sidecar is read: its frames are the shot's, whatever became of its video. With no sidecar on
+        // disk it has no frames to read, and is skipped.
+        const bool failedCameraWithFrames = kind == QLatin1String("videoFailed")
+            && QFile::exists(swingDir + QLatin1Char('/')
+                             + s[QStringLiteral("raw")].toObject()[QStringLiteral("file")].toString())
+            && !s[QStringLiteral("raw")].toObject()[QStringLiteral("file")].toString().isEmpty();
+        if (kind == QLatin1String("video") || failedCameraWithFrames) {
             std::vector<int64_t> tUs =
                 readTimestamps(s[QStringLiteral("frames")].toObject()[QStringLiteral("t_us")].toArray());
             if (tUs.empty())
@@ -666,7 +673,7 @@ LoadedRecording loadRecording(const QString &swingDir, const RecordingLoadOption
 
             // ⚠ THE INSTRUMENT IS RECORDED, SO READ IT RATHER THAN ASSUMING WITMOTION.
             // The exporter tags a HackMotion lane `"instrument": "hackmotion"`
-            // (swing_exporter.cpp) precisely because the two lanes share the
+            // (sensor_stream_writer.cpp) precisely because the two lanes share the
             // imu_sample_v2 byte layout while meaning different things by it — accel is
             // gravity-removed here and raw there, and the quaternion runs world->body
             // here and body->world there. Hardcoding WitMotion threw that away on every
@@ -805,8 +812,11 @@ LoadedRecording loadRecording(const QString &swingDir, const RecordingLoadOption
         r.integrity.windowStartUs = qint64(windowIn[QStringLiteral("start_us")].toDouble());
         r.integrity.windowEndUs   = qint64(windowIn[QStringLiteral("end_us")].toDouble());
     }
-    if (r.sources.cameras.empty()) {
-        out.error = QStringLiteral("no video streams in swing.json");
+    // WHAT THE SHOT HOLDS IS READ (#379 step 15): a shot with no camera video — a camera-less shot that kept its sensor
+    // lanes, or one whose only camera's video failed — is re-analysed from its sensors (and a failed camera's raw
+    // frames, above). Refused only when it holds no frame and no sample at all.
+    if (entries.empty()) {
+        out.error = QStringLiteral("nothing recorded to re-analyse: no camera frames and no sensor samples in swing.json");
         return out;
     }
 

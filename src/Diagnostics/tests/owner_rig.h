@@ -17,6 +17,7 @@
 #pragma once
 
 #include "../../App/app.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../../Core/work_pool.h"
 #include "../../DomainModel/athlete.h"
 #include "../../DomainModel/rule_data.h"
@@ -205,7 +206,7 @@ struct ViewRig {
             f.setFileTime(QDateTime::fromMSecsSinceEpoch(mtimeMs, QTimeZone::UTC), QFileDevice::FileModificationTime);
             f.close();
         }
-        s->shotDocumentWritten(shot->ref());   // EVT-01
+        pinpoint::SessionTestAccess::announce(*s, shot->ref());   // EVT-01
         settle(s->diagnostics());
         return shot;
     }

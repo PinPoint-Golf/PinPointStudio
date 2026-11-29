@@ -32,7 +32,7 @@
 //                [--bands <csv mm>] [--club-length-mm N] [--hosel-mm N]
 //                [--shaft-length-mm N] [--hands-end-mm N] [--height-m N]
 //                [--tone-curve <exponent>]   (#183's A/B: the display tone curve on every decoded frame)
-//   swinglab_run <swing_dir> --write-back [--save-pose on|off] [--allow-in-progress]
+//   swinglab_run <swing_dir> --write-back [--allow-in-progress]
 //                  (a session whose session.json says it is in progress is refused: D11, DEC-158)
 //
 // Outputs in <run_dir>:
@@ -704,15 +704,11 @@ int main(int argc, char **argv)
         "(reanalyzeShot, production defaults, no overrides) and write the fresh "
         "analysis back into the SOURCE swing.json, preserving capture/streams/review. "
         "Exclusive: every other option except the positional swing dir is ignored "
-        "(and --force, --full-window, --session-type, --params, --pooled, --save-pose).");
+        "(and --force, --full-window, --session-type, --params, --pooled).");
     QCommandLineOption optLive("allow-in-progress",
         "--write-back only: also write back into a session whose session.json says it is in progress (one a crash "
         "left open). Without it such a session is refused, never written (D11): it is being recorded here or on "
         "another computer.");
-    QCommandLineOption optSavePose("save-pose",
-        "--write-back only: Storage → Save pose keypoints for the write-back, \"on\" (the app's default) "
-        "or \"off\". Off, newly inferred pose tracks are not written back; a reused one always is "
-        "(PersistOptions::savePose, as the in-app re-analysis honours the setting).", "on|off", "on");
     // skeleton3d session pool (swing_3d_viz_design.md §13.2 (C)): pass 2 holds a pool's values for
     // this swing fixed; --pool builds a pool from pass-1 result.json files.
     QCommandLineOption optCalib("skeleton-calib",
@@ -741,7 +737,7 @@ int main(int argc, char **argv)
                      optBall, optRefuse, optRefuseBeta, optWriteBack, optBind, optIgnoreRole, optTrunkCalib,
                      optDtl, optDtlPose, optDtlCalib,
                      optBands, optClubLen, optHosel, optShaftLen, optHandsEnd, optHeight,
-                     optCalib, optPool, optPoolPrefix, optPoolOut, optDag, optDocBlocks, optSavePose, optLive, optTone });
+                     optCalib, optPool, optPoolPrefix, optPoolOut, optDag, optDocBlocks, optLive, optTone });
     cli.process(app);
 
     // ── Pool mode ────────────────────────────────────────────────────────────
@@ -800,7 +796,7 @@ int main(int argc, char **argv)
     // capture/streams/review ride through untouched, and the repository's empty-document
     // guard never replaces a document it could not read back. A launch-monitor-only swing
     // has nothing to re-analyse: its launch monitor rows are rebuilt from the reading it holds.
-    // Pose is kept unless --save-pose off (PersistOptions::savePose; the app's "Save pose keypoints").
+    // The pose tracks are always written back (#379 step 15: the app's "Save pose keypoints" setting is removed).
     if (cli.isSet(optWriteBack)) {
         using namespace pinpoint::analysis;
         // A CURVED ANALYSIS NEVER REACHES A SWING DOCUMENT (#183): the tone curve is the A/B's test input only.
@@ -812,11 +808,6 @@ int main(int argc, char **argv)
             && pinpoint::SessionStore::fileSaysInProgress(pinpoint::SessionStore::sessionFolderOfSwing(swingDir)))
             return fail(pinpoint::SessionStore::inProgressRefusal(pinpoint::SessionStore::sessionFolderOfSwing(swingDir)));
         pinpoint::PersistOptions persist;
-        // --save-pose: the app's "Save pose keypoints" for this write-back (default on, the app's default).
-        const QString savePose = cli.value(optSavePose).trimmed().toLower();
-        if (savePose != QLatin1String("on") && savePose != QLatin1String("off"))
-            return fail(QStringLiteral("--save-pose %1: say on or off").arg(cli.value(optSavePose)));
-        persist.savePose = savePose == QLatin1String("on");
         ReanalyzeOptions ropts;
         ropts.forceRerun = cli.isSet(optForce);
         ropts.fullWindow = cli.isSet(optFullWindow);
@@ -1364,7 +1355,6 @@ int main(int argc, char **argv)
         scratch.header   = full;
         scratch.analysis = result.detail.get();
         pinpoint::PersistOptions noPose;
-        noPose.savePose = false;
         // Not a shot: a scratch folder of this run's own output (writeOutsideLibrary).
         const pinpoint::WriteResult dw = pinpoint::SwingStoreRecordingRepository::writeOutsideLibrary(docDir, scratch, noPose);
         derr = dw.error;

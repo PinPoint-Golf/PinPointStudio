@@ -21,7 +21,7 @@
 // THE ONE SERIALISER of a pose track — `analysis.pose2d` (face-on) and `analysis.poseDtl`
 // (down the line) share the shape — the writer and its typed reader side by side, beside the
 // producer (PoseRunner, DtlPoseStage). Refactor step 1.3a (information_model.md §8 "One serialiser
-// per analysis block"). swing_doc_analysis.cpp composes the document from the writer; the reuse
+// per analysis block"). Analysis/swing_analysis_detail.cpp composes the document from the writer; the reuse
 // reader PoseRunner::fromJsonObject and the document's typed read (analysisFromDocument) read
 // through poseTrackFromAnalysisJson.
 //

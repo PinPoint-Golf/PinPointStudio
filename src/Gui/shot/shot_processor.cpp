@@ -45,6 +45,7 @@
 #include "../Core/post_shot_trace.h"     // [PostShot]: the GUI thread's steps after a shot lands (3.7-S)
 #include "../DomainModel/athlete.h"            // the current Athlete, whose sessions capture writes into
 #include "../DomainModel/session.h"                // the Session capture writes into (step 3.4a-ii)
+#include "../DomainModel/shot.h"                   // the Shot writes its own first document and media (#379 step 15)
 #include "../DomainModel/session_diagnostics.h"  // D7's carry: the owner's last diagnosis input (refactor 4-d)
 #include "../App/session_focus.h"                // the declared focus at a start, and D7's carry (refactor 4-d)
 #include "../../Vocabulary/Recording/recording.h"               // recording::ShotKind (Session::addShot)
@@ -60,6 +61,7 @@
 #include <QTime>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QThreadPool>
 #include <algorithm>
 #include <atomic>
 #include <memory>
@@ -157,16 +159,15 @@ ShotProcessor::ShotProcessor(pinpoint::EventBuffer *buffer,
 
     // Worker completion is delivered on this (UI) thread, strictly after the
     // worker lambda has returned — the join in maybeJoin()/finishShot() relies
-    // on that ordering to destroy the SwingWindow safely.
-    connect(&m_swingSaveWatcher, &QFutureWatcher<pinpoint::SwingExportResult>::finished,
-            this, &ShotProcessor::onSwingSaveFinished);
+    // on that ordering to destroy the SwingWindow safely. (The first write's two halves are the Shot's, and it
+    // delivers them on this thread the same way: #379 step 15.)
     connect(&m_analysisWatcher, &QFutureWatcher<ShotAnalysisResult>::finished,
             this, &ShotProcessor::onAnalysisFinished);
     connect(&m_segmentationWatcher,
             &QFutureWatcher<pinpoint::analysis::Segmentation>::finished,
             this, &ShotProcessor::onSegmentationFinished);
-    connect(&m_docWriteWatcher, &QFutureWatcher<SwingDocWriteResult>::finished,
-            this, &ShotProcessor::onSwingDocWritten);
+    connect(&m_projectionWatcher, &QFutureWatcher<SwingDocWriteResult>::finished,
+            this, &ShotProcessor::onProjectionFinished);
 
     // The UI-thread stall watchdog — see m_uiStallTimer. 50 ms ticks; anything later than 250 ms is a
     // stall the user can see (the video stops), so it is logged with how long the thread was gone.
@@ -305,6 +306,7 @@ void ShotProcessor::allocateAtTrigger()
     m_shotSession = nullptr;
     m_allocResult = {};
     m_shotDocumentLanded = false;
+    m_shotAnnounced      = false;
     const pinpoint::SessionId session = captureSession();
     m_shotSession = m_openSessionObject;
     // ⚠ HELD WHILE THE SHOT IS IN FLIGHT: an End (or D7) may end this session before the shot is saved, and an ended
@@ -319,7 +321,7 @@ void ShotProcessor::allocateAtTrigger()
         // What the shot carries from its trigger (#396 step 92): the declared club and the session's type, so a late
         // launch-monitor reading writes them, not whatever the app holds by then.
         m_openSessionObject->addShot(pinpoint::recording::ShotKind::Captured, &alloc,
-                                     pinpoint::capture::triggerFactsOf(m_session, m_sessionType));
+                                     pinpoint::capture::triggerFactsOf(m_session, m_sessionType, rigNow()));
     else
         alloc.result = { pinpoint::WriteResult::Status::Failed,
                          session.isNull() ? QStringLiteral("no session could be started")
@@ -609,6 +611,7 @@ void ShotProcessor::finishGatherAndLaunch()
     }
 
     m_exportOutcome   = Outcome::Pending;
+    m_media           = {};
     m_analysisOutcome = Outcome::Pending;
     m_analysisResult  = {};
     m_integrity.reset();
@@ -693,7 +696,7 @@ void ShotProcessor::finishGatherAndLaunch()
     // full-window behaviour.
     //
     // ⚠ IT DOES NOT TRIM THE EXPORT, whatever this comment used to claim.
-    // SwingExportJob carries no span and SwingExporter reads no bounds: the
+    // SwingExportJob carries no span and SwingVideoWriter reads no bounds: the
     // encode is the whole frozen window, always. Playback trims instead —
     // DiskReplaySource on the persisted Finish event, startReplay() below on
     // the analysed one — which is why a swing.json can hold a 4 s clip and
@@ -828,28 +831,47 @@ void ShotProcessor::startSwingSave()
         return;
     }
 
-    // The optional's storage is stable; the window is destroyed only in
-    // finishShot()/finishNowBlocking(), strictly after the worker has returned.
-    const pinpoint::SwingWindow *win = &*m_swingWindow;
+    // THE SHOT WRITES ITS MEDIA (#379 step 15; R-REC-1): capture hands it the window and the job built at the freeze,
+    // and its video writer writes into the shot's own folder, on the global pool as the export always ran. The
+    // optional's storage is stable; the window is destroyed only in finishShot()/finishNowBlocking(), strictly after
+    // the Shot's worker has returned (delivered, or waited for).
+    pinpoint::Shot *shot = shotInFlight();
+    if (!shot) {
+        ppWarn() << "[SwingExport] the shot's Shot is gone — not saving";
+        m_exportOutcome = Outcome::Failed;
+        return;
+    }
+    pinpoint::CapturedMedia media;
+    media.window        = &*m_swingWindow;
+    media.job           = std::make_shared<const pinpoint::SwingExportJob>(std::move(job));
+    media.windowStartUs = m_swingWindow->startTimestampUs();
+    media.windowEndUs   = m_swingWindow->endTimestampUs();
     m_swingSaveInFlight = true;
-    ppInfo() << "[SwingExport] saving swing to" << job.swingDir;
-    m_swingSaveWatcher.setFuture(QtConcurrent::run(
-        [job = std::move(job), win] {
-            // Same exception barrier as the analysis worker above.
-            try {
-                return pinpoint::SwingExporter::run(*win, job);
-            } catch (const std::exception &e) {
-                pinpoint::SwingExportResult r;
-                r.swingDir = job.swingDir;
-                r.error = QString::fromUtf8(e.what());
-                return r;
-            } catch (...) {
-                pinpoint::SwingExportResult r;
-                r.swingDir = job.swingDir;
-                r.error = QStringLiteral("unknown exception in swing export");
-                return r;
-            }
-        }));
+    ppInfo() << "[SwingExport] saving swing to" << m_swingDir;
+    pinpoint::WriteLater<pinpoint::MediaWritten> later;
+    later.pool = QThreadPool::globalInstance();
+    const QPointer<ShotProcessor> self(this);
+    const pinpoint::ShotRef ref = m_shot;
+    later.done = [self, ref](const pinpoint::MediaWritten &written) {
+        if (self && self->m_shot == ref)
+            self->onSwingSaveFinished(written);
+    };
+    shot->recordMedia(media, later);
+    m_captureWait = shot->captureWait();   // waited for by a teardown, whether or not the Shot is still there
+}
+
+pinpoint::Shot *ShotProcessor::shotInFlight() const
+{
+    return (m_shotSession && !m_shot.isNull()) ? m_shotSession->shot(m_shot) : nullptr;
+}
+
+pinpoint::rig::RigReference ShotProcessor::rigNow() const
+{
+    // The whole state as it stands, and its ref: the RigStateId is the state's digest (ID-RIG).
+    if (!m_rigParts || m_rigId.isNull())
+        return {};
+    return pinpoint::rig::RigReference::known(pinpoint::RigRef(m_rigId, pinpoint::rig::rigStateIdOf(m_rigParts->state)),
+                                             m_rigParts->state);
 }
 
 pinpoint::SwingExportJob ShotProcessor::buildSwingExportJob()
@@ -866,10 +888,8 @@ pinpoint::SwingExportJob ShotProcessor::buildSwingExportJob()
             : quality == QLatin1String("lossless") ? 0
                                                    : 23;   // "medium"
     job.codec   = s->videoCodec();
-    job.saveImu = s->saveImuStreams();
     job.resolutionMode = s->videoResolutionMode();
     job.saveRaw        = s->saveRawFrames();
-    job.savePose       = s->savePoseKeypoints();
     // job.poseStreams intentionally left empty: pose production (analyzer / pose
     // buffering) is a separate scope. The exporter serialises whatever is here,
     // so this is forward-compatible — populate it upstream once a producer lands.
@@ -926,6 +946,7 @@ pinpoint::SwingExportJob ShotProcessor::buildSwingExportJob()
         pinpoint::SwingExportCamera cam;
         cam.sourceId = track.sourceId;
         cam.alias    = name;
+        cam.rigKey   = track.ctrl->deviceKey();   // which rig camera it is, for the rig block (#379 step 15)
         cam.fileName = name + QStringLiteral(".mp4");   // the extension picks FFmpeg's muxer
         // Placement, mirroring, fixed-in-place, search box, baseline: the frozen facts.
         const pinpoint::CaptureCameraFacts *facts =
@@ -1079,6 +1100,10 @@ pinpoint::SwingExportJob ShotProcessor::buildSwingExportJob()
         const QString alias  = m_imuManager ? m_imuManager->aliasOf(dev.description, dev.id).trimmed() : QString();
         if (!alias.isEmpty())
             job.imuAliasBySerial.insert(serial, alias);
+        // Its rig placement (#379 step 15): a Witmotion's is its device id (PlacementKey), by the serial its lane
+        // registered with; a HackMotion's lanes are each their own (below).
+        job.imuPlacementBySerial.insert(
+            serial, pinpoint::rig::PlacementKey(pinpoint::rig::DeviceKey::sensor(dev.description, dev.id)).persisted());
 
         // Per-device config for the stream "device" object. The live
         // instance's rate is authoritative; settings are the fallback when
@@ -1162,6 +1187,8 @@ pinpoint::SwingExportJob ShotProcessor::buildSwingExportJob()
                     if (!unit || unit->sourceId() == pinpoint::kInvalidSourceId)
                         continue;
                     const QString unitId = unit->unitId();
+                    // The lane's placement is its unit id: "<deviceId>#lowerArm" / "#palm" (PlacementKey's spelling).
+                    job.imuPlacementBySerial.insert(unitId, unitId);
                     job.imuAliasBySerial.insert(
                         unitId, baseAlias + QStringLiteral(" · ") + unit->unitLabel());
 
@@ -1296,6 +1323,10 @@ pinpoint::SwingExportJob ShotProcessor::buildSwingExportJob()
     // devices' facts are re-applied from it, which is idempotent).
     if (snap)
         pinpoint::capture::fillExportFromSnapshot(job, *snap);
+
+    // THE RIG AT THE FREEZE (#379 step 15; rig_design.md §4.5): read once, here, with the devices' facts above (step 91),
+    // never again for this shot. The header writer lists from it every rig camera and sensor whose data the shot holds.
+    job.rig = rigNow();
 
     // One allocator (D10: DEC-157), used once, AT THE TRIGGER (allocateAtTrigger; #396 step 90): the swing number
     // and folder of the session the shot was hit in, whatever the open session is now. Every session capture writes
@@ -1477,7 +1508,7 @@ pinpoint::ShotRef ShotProcessor::addDeviceOnlyShot(pinpoint::SwingAllocation *al
     if (m_openSessionObject && !session.isNull())
         // DEC-142. The reading is its trigger: the club and the session's type now.
         m_openSessionObject->addShot(pinpoint::recording::ShotKind::DeviceOnly, &out,
-                                     pinpoint::capture::triggerFactsOf(m_session, -1));
+                                     pinpoint::capture::triggerFactsOf(m_session, -1, rigNow()));
     else
         out.result = { pinpoint::WriteResult::Status::Failed, QStringLiteral("no session to record it in") };
     return out.ok() ? out.shot : pinpoint::ShotRef();
@@ -1485,15 +1516,17 @@ pinpoint::ShotRef ShotProcessor::addDeviceOnlyShot(pinpoint::SwingAllocation *al
 
 void ShotProcessor::onShotAnnounced(const pinpoint::ShotRef &shot)
 {
-    // The join announces its own (it set m_shotDocumentLanded first, and emits shotDocumentAnnounced in its trace).
+    // This shot's first document landed — its Shot wrote it, from what capture handed it (#379 step 15), or from a
+    // launch monitor's reading (the rescue: a shot capture saved nothing for) or a phone clip: saved, so the terminal
+    // statement says saved, and a later drop never withdraws it. Announced once: the Session reports each shot once.
     if (!shot.isNull() && shot == m_shot) {
-        if (m_shotDocumentLanded)
+        if (m_shotAnnounced)
             return;
-        // A launch monitor's reading wrote this shot's first document through its Shot (the rescue: a shot capture saved
-        // nothing for): saved after all, so the terminal statement says saved, and a later drop never withdraws it.
+        m_shotAnnounced      = true;
         m_shotDocumentLanded = true;
     }
-    emit shotDocumentAnnounced(shot);   // [GpuMem] (3.7-I): main.cpp logs a line
+    pinpoint::PostShotTrace::Scope t("gpumem");   // [GpuMem] at EVT-01 (3.7-I; main.cpp logs it): timed
+    emit shotDocumentAnnounced(shot);
 }
 
 void ShotProcessor::onLibraryChanged()
@@ -1702,19 +1735,19 @@ void ShotProcessor::onAnalysisFinished()
     maybeJoin();
 }
 
-void ShotProcessor::onSwingSaveFinished()
+void ShotProcessor::onSwingSaveFinished(const pinpoint::MediaWritten &result)
 {
     if (!m_swingSaveInFlight)
-        return;   // already joined blockingly in finishNowBlocking()
+        return;   // already waited for in finishNowBlocking()
     m_swingSaveInFlight = false;
-    const pinpoint::SwingExportResult result = m_swingSaveWatcher.result();
+    m_media         = result;
+    m_thumbnailPath = result.thumbnailPath;
     if (result.ok) {
-        ppInfo() << "[SwingExport] media saved:" << result.swingDir;
-        m_exportOutcome  = Outcome::Succeeded;
-        m_thumbnailPath  = result.thumbnailPath;
-        m_exportManifest = result.manifest;   // unified swing.json written at the join
-        emit swingSaved(result.swingDir);
+        ppInfo() << "[SwingExport] media saved:" << m_swingDir;
+        m_exportOutcome = Outcome::Succeeded;
+        emit swingSaved(m_swingDir);
     } else {
+        // A camera that failed is that camera's: the others' video, and every other part of the shot, are still saved.
         ppError() << "[SwingExport] swing save failed:" << result.error;
         m_exportOutcome = Outcome::Failed;
         emit swingSaveFailed(result.error);
@@ -1756,79 +1789,131 @@ void ShotProcessor::maybeJoin()
     // write). Both stay alive because the processor remains in State::Processing until the handler
     // runs — a new shot clears them and cannot start from here — and finishNowBlocking() joins this
     // watcher on teardown.
-    const pinpoint::PersistPath persist = pinpoint::persistPathFor(join);
+    // ANYTHING TO KEEP IS KEPT (#379 step 15; the owner, 29 Nov 2026): the video the writer wrote, every sensor lane with
+    // samples, a ball track, or the analysis. Each part is written by its own writer, so none waits on another.
+    join.streamsToKeep = !m_media.videoStreams.isEmpty() || windowHasSensorData() || !m_exportJob.ballStreams.empty();
+    startFirstDocument(pinpoint::persistPathFor(join));
+}
 
-    // The header the document gets: the exporter's manifest, or — a degraded persist (export failed
-    // or skipped, analysis did not) — the ONE header writer's analysis-only header (recording_header.h),
-    // as the exporter calls it minus the media, so a reloaded analysis-only shot is indistinguishable
-    // from an exported one apart from hasVideo=false.
-    QJsonObject header = m_exportManifest;
-    if (persist == pinpoint::PersistPath::AnalysisOnlyDocument) {
-        const int64_t t0 = m_swingWindow->startTimestampUs();
-        header = pinpoint::SwingExporter::analysisOnlyHeader(m_exportJob, t0, m_swingWindow->endTimestampUs() - t0);
-    }
+bool ShotProcessor::windowHasSensorData() const
+{
+    if (!m_swingWindow)
+        return false;
+    for (const pinpoint::IndexEntry &e : m_swingWindow->entries())
+        if (std::holds_alternative<pinpoint::ImuFormat>(m_swingWindow->formatOf(e.source_id).format))
+            return true;
+    return false;
+}
 
-    // Storage → Save pose keypoints. Read here, with the other settings, not on the worker.
-    const bool savePose = m_appSettings ? m_appSettings->savePoseKeypoints() : true;
+void ShotProcessor::startFirstDocument(pinpoint::PersistPath persist)
+{
+    pinpoint::Shot *shot = (persist != pinpoint::PersistPath::None) ? shotInFlight() : nullptr;
 
-    m_docWriteInFlight = true;
-    m_docWriteWatcher.setFuture(QtConcurrent::run(
-        [this, persist, header, savePose]() -> SwingDocWriteResult {
-            // The Recording's integrity verdicts — the IMU re-fusion parity and the frame-timestamp
-            // holes / coverage of each camera lane — by the ONE rule (integrityFor, the analysis
-            // service): reached with the analysis, or here, alone, for a capture that ran none. A
-            // mismatch or a hole flags the carousel item (⚠); the blocks are persisted.
+    if (!shot) {
+        // NO DOCUMENT (nothing to keep, or no Shot to keep it: an allocation that failed, a session gone). The card still
+        // gets the replay's detail and its data warning, off the GUI thread, from the analysis-only header.
+        m_projectionInFlight = true;
+        const int64_t t0 = m_swingWindow ? m_swingWindow->startTimestampUs() : 0;
+        const int64_t t1 = m_swingWindow ? m_swingWindow->endTimestampUs() : 0;
+        m_projectionWatcher.setFuture(QtConcurrent::run([this, t0, t1]() -> SwingDocWriteResult {
             pinpoint::analysis::IntegrityVerdicts verdicts;
             if (m_integrity)
                 verdicts = *m_integrity;
             else if (m_capture)
                 verdicts = m_analysisService.integrity(m_capture->recording);
-
-            pinpoint::capture::LiveDocumentInput in;
-            in.repository = m_repository;
-            in.shot       = m_shot;
-            in.swingDir   = m_swingDir;
-            in.persist    = persist;
-            in.header     = header;
-            in.integrity  = &verdicts;
-            in.analysis   = m_analysisResult.detail ? m_analysisResult.detail.get() : nullptr;
-            in.windowT0Us = m_swingWindow ? m_swingWindow->startTimestampUs() : 0;
-            in.capturedClub = m_capture ? m_capture->athlete.sessionClub : QString();
-            in.savePose   = savePose;
-            const pinpoint::capture::LiveDocument doc = pinpoint::capture::writeLiveDocument(in);
-
+            const pinpoint::capture::CardDetail card = pinpoint::capture::cardDetailWithoutDocument(
+                m_exportJob, t0, t1 - t0, verdicts, m_analysisResult.detail ? m_analysisResult.detail.get() : nullptr);
             SwingDocWriteResult out;
-            out.wrote             = doc.wrote;
-            out.error             = doc.error;
-            out.manifest          = doc.manifest;
-            out.dataWarningDetail = doc.dataWarningDetail;
-            out.analysisDetail    = doc.analysisDetail;
-            out.club              = doc.club;
-            out.documentPath      = doc.documentPath;
+            out.manifest          = card.manifest;
+            out.dataWarningDetail = card.dataWarningDetail;
+            out.analysisDetail    = card.analysisDetail;
+            out.club              = m_capture ? m_capture->athlete.sessionClub : QString();
             return out;
         }));
+        return;
+    }
+
+    // THE SHOT WRITES ITS FIRST DOCUMENT (#379 step 15; R-REC-1): the sensor streams, the ball tracks and the video's
+    // entries, each from its own writer, then the header with its rig block, the integrity blocks and the analysis —
+    // on the global pool (the document is ~28 MB on a wrist swing: never on the GUI thread). Nothing is announced until
+    // it lands: EVT-01 from the Shot, then this processor's own join (onSwingDocWritten).
+    pinpoint::FirstDocument doc;
+    doc.capture.window        = m_swingWindow ? &*m_swingWindow : nullptr;
+    doc.capture.job           = std::make_shared<const pinpoint::SwingExportJob>(m_exportJob);
+    doc.capture.windowStartUs = m_swingWindow ? m_swingWindow->startTimestampUs() : 0;
+    doc.capture.windowEndUs   = m_swingWindow ? m_swingWindow->endTimestampUs() : 0;
+    doc.media                 = m_media;
+    doc.analysis              = m_analysisResult.detail;
+    // The Recording's integrity verdicts — the IMU re-fusion parity and the frame-timestamp holes / coverage of each
+    // camera lane — by the ONE rule (integrityFor, the analysis service): reached with the analysis, or on the worker,
+    // alone, for a capture that ran none. It borrows the Recording, alive while the processor is Processing.
+    if (m_integrity) {
+        const pinpoint::analysis::IntegrityVerdicts v = *m_integrity;
+        doc.verdicts = [v]() { return v; };
+    } else if (m_capture) {
+        const pinpoint::analysis::AnalysisService *service = &m_analysisService;
+        const pinpoint::recording::Recording *recording = &m_capture->recording;
+        doc.verdicts = [service, recording]() { return service->integrity(*recording); };
+    }
+    pinpoint::PersistOptions opts;
+    const QString club = m_capture ? m_capture->athlete.sessionClub : QString();
+
+    pinpoint::WriteLater<pinpoint::DocumentWritten> later;
+    later.pool = QThreadPool::globalInstance();
+    const QPointer<ShotProcessor> self(this);
+    const pinpoint::ShotRef ref = m_shot;
+    // ⏱ [PostShot] (refactor 3.7-S): the trace begins as the document lands, before EVT-01, so its listeners are timed.
+    later.beforeLanding = [ref]() {
+        pinpoint::PostShotTrace::begin(QStringLiteral("[PostShot] ") + ref.toString(),
+                                       [](const QString &line, const pinpoint::PostShotTrace::Window &) {
+                                           ppInfo() << qPrintable(line);
+                                       });
+    };
+    later.done = [self, ref, club](const pinpoint::DocumentWritten &written) {
+        if (!self || self->m_shot != ref || !self->m_docWriteInFlight)
+            return;   // a teardown waited for it and let it go (finishNowBlocking)
+        SwingDocWriteResult res;
+        res.wrote             = written.result.ok();
+        res.error             = written.result.ok() ? QString() : written.result.error;
+        res.manifest          = written.manifest;
+        res.dataWarningDetail = written.dataWarningDetail;
+        res.analysisDetail    = written.analysisDetail;
+        res.club              = club;
+        res.documentPath      = self->m_swingDir;
+        self->m_docWriteInFlight = false;
+        self->onSwingDocWritten(res);
+    };
+    m_docWriteInFlight = true;
+    shot->recordFirstDocument(doc, opts, later);
+    m_captureWait = shot->captureWait();
+}
+
+void ShotProcessor::onProjectionFinished()
+{
+    if (!m_projectionInFlight)
+        return;   // a queued delivery after finishNowBlocking() — no-op
+    m_projectionInFlight = false;
+    onSwingDocWritten(m_projectionWatcher.result());
 }
 
 // The document is written (or it is not). Everything the shot is ANNOUNCED as happens here — see
 // SwingDocWriteResult. Runs on the GUI thread, strictly after the worker lambda returned.
-void ShotProcessor::onSwingDocWritten()
+void ShotProcessor::onSwingDocWritten(const SwingDocWriteResult &res)
 {
-    if (!m_docWriteInFlight)
-        return;                     // a queued delivery after finishNowBlocking() — no-op
-    m_docWriteInFlight = false;
     if (m_state != State::Processing)
         return;                     // aborted underneath us
 
-    // ⏱ [PostShot] (refactor 3.7-S): from here every timed step the GUI thread runs for this shot — this handler, the
-    // launch monitor's writes, each row refresh, the diagnostics model's settles — goes on ONE log line, written when
-    // the next shot lands or after 4 s with no timed step (post_shot_trace.h). It times, it changes nothing.
-    pinpoint::PostShotTrace::begin(QStringLiteral("[PostShot] ") + m_shot.toString(),
-                                   [](const QString &line, const pinpoint::PostShotTrace::Window &) {
-                                       ppInfo() << qPrintable(line);
-                                   });
+    // ⏱ [PostShot] (refactor 3.7-S): every timed step the GUI thread runs for this shot — EVT-01's listeners (the trace
+    // begun as the document landed, before them), this handler, the launch monitor's writes, each row refresh, the
+    // diagnostics model's settles — goes on ONE log line, written when the next shot lands or after 4 s with no timed
+    // step (post_shot_trace.h). A shot with no document begins it here. It times, it changes nothing.
+    if (!res.wrote)
+        pinpoint::PostShotTrace::begin(QStringLiteral("[PostShot] ") + m_shot.toString(),
+                                       [](const QString &line, const pinpoint::PostShotTrace::Window &) {
+                                           ppInfo() << qPrintable(line);
+                                       });
     pinpoint::PostShotTrace::Scope traceJoin("join");
 
-    const SwingDocWriteResult res = m_docWriteWatcher.result();
     // The manifest now carries the integrity blocks the checks added; later readers (the degraded
     // persist path, re-analysis write-back) must see them.
     m_exportManifest = res.manifest;
@@ -1854,20 +1939,8 @@ void ShotProcessor::onSwingDocWritten()
         savedSwingDir = m_swingDir;
         ppInfo() << "[SwingDoc] wrote" << res.documentPath
                  << (analysisOk ? "(with analysis)" : "(raw only)");
-        // EVT-01's moment (D19: DEC-168): the shot's first document has landed — with or without its
-        // analysis (an analysis-skipped corpus shot fires too, from what it has: BRIEF-NOTES U12). Its
-        // Session announces it, once; a session no Athlete holds has no Session to (the interim).
-        if (m_shotSession) {
-            bool announced = false;
-            {
-                pinpoint::PostShotTrace::Scope t("evt01");
-                announced = m_shotSession->shotDocumentWritten(m_shot);
-            }
-            if (announced) {   // [GpuMem] at EVT-01 (3.7-I; main.cpp logs it): timed, so the line shows what it costs
-                pinpoint::PostShotTrace::Scope t("gpumem");
-                emit shotDocumentAnnounced(m_shot);
-            }
-        }
+        // EVT-01's moment (D19: DEC-168) has passed: the Shot's first document landed, and its Session announced it
+        // before this ran (Shot::recordFirstDocument), which onShotAnnounced heard. Nothing is announced twice.
     } else if (!res.error.isEmpty()) {
         ppError() << "[SwingDoc]" << res.error;
     }
@@ -2199,6 +2272,49 @@ void ShotProcessor::abortToIdle()
     setState(State::Idle);
 }
 
+void ShotProcessor::finishSaveForTeardown()
+{
+    pinpoint::Shot *shot = shotInFlight();
+    if (!shot) {
+        // ⚠ THE SHOT GONE WITH ITS SESSION (trashed or moved under the shot), ITS WORKER STILL RUNNING: it borrows the
+        // window the caller is about to free, so it is waited for on the write's own record, which outlives the Shot.
+        // Nothing more is written: the session is gone, and its queued `done` finds nothing to do.
+        if (m_swingSaveInFlight || m_docWriteInFlight) {
+            m_captureWait.wait();
+            m_swingSaveInFlight = false;
+            m_docWriteInFlight  = false;
+            ppWarn() << "[ShotProcessor] the shot's session went while its save ran: waited for it, nothing more saved:"
+                     << m_shot.toString();
+        }
+        m_captureWait.reset();
+        return;
+    }
+    if (m_swingSaveInFlight) {
+        pinpoint::MediaWritten media;
+        m_captureWait.wait(&media);
+        m_swingSaveInFlight = false;   // its queued delivery is let go
+        m_media = media;
+        m_exportOutcome = media.ok ? Outcome::Succeeded : Outcome::Failed;
+        // On to the document, as the join would (the analysis is done: the media half starts only after it).
+        pinpoint::ShotJoinInputs join;
+        join.analysis          = m_analysisOutcome == Outcome::Pending ? Outcome::Skipped : m_analysisOutcome;
+        join.mediaExport       = m_exportOutcome;
+        join.hasAnalysisDetail = static_cast<bool>(m_analysisResult.detail);
+        join.swingDirAllocated = !m_swingDir.isEmpty();
+        join.streamsToKeep     = !m_media.videoStreams.isEmpty() || windowHasSensorData() || !m_exportJob.ballStreams.empty();
+        startFirstDocument(pinpoint::persistPathFor(join));
+    }
+    if (m_docWriteInFlight) {
+        pinpoint::DocumentWritten written;
+        m_captureWait.wait(nullptr, &written);
+        m_docWriteInFlight = false;   // its queued `done` is let go; the Shot's own EVT-01 is not
+        if (written.result.ok()) {
+            m_shotDocumentLanded = true;   // saved: never withdrawn, never told as dropped
+            ppInfo() << "[ShotProcessor] the shot's save was finished before the teardown:" << m_shot.toString();
+        }
+    }
+}
+
 void ShotProcessor::finishNowBlocking()
 {
     // A shot dropped here (in its post-roll, gather or processing, before its document) gives its allocation back
@@ -2218,19 +2334,21 @@ void ShotProcessor::finishNowBlocking()
         m_segmentationWatcher.waitForFinished();
     if (m_analysisInFlight)
         m_analysisWatcher.waitForFinished();
-    if (m_swingSaveInFlight)
-        m_swingSaveWatcher.waitForFinished();
-    // ⚠ AND THE DOCUMENT WRITER. It borrows the window (integrity checks) and the analysis detail
-    // (the write itself), both of which the caller is about to invalidate — and a shot whose write was
-    // abandoned here would vanish at the next restart having been recorded, encoded and analysed.
-    if (m_docWriteInFlight)
-        m_docWriteWatcher.waitForFinished();
-    // The queued finished() handlers will still be delivered later; flag-off
-    // makes them no-ops.
+    // ⚠ AND THE SHOT'S FIRST WRITE (#379 step 15). Its halves borrow the window and the analysis detail, which the
+    // caller is about to invalidate, so they are waited for. And THE SAVE IS FINISHED, never left half-done: media with
+    // no document would be a shot recorded, encoded and analysed that nothing announces. A media half that lands here
+    // goes on to its document at once; the document is waited for, and counts as saved. Nothing is delivered from a
+    // teardown: the Shot's own delivery (EVT-01) runs if the event loop does, and otherwise the session lists the shot
+    // from its document at its next load. A shot whose analysis had not finished started no write at all (a drop).
+    finishSaveForTeardown();
+    if (m_projectionInFlight)
+        m_projectionWatcher.waitForFinished();
+    // The queued deliveries will still arrive later; flag-off makes them no-ops.
     m_segmentationInFlight = false;
-    m_analysisInFlight  = false;
-    m_swingSaveInFlight = false;
-    m_docWriteInFlight  = false;
+    m_analysisInFlight   = false;
+    m_swingSaveInFlight  = false;
+    m_docWriteInFlight   = false;
+    m_projectionInFlight = false;
 
     m_capture.reset();
     m_swingWindow.reset();
@@ -2301,13 +2419,18 @@ void ShotProcessor::settleSavingShot()
         m_analysisWatcher.waitForFinished();
         onAnalysisFinished();            // → startSwingSave(), maybeJoin()
     }
-    if (m_swingSaveInFlight) {
-        m_swingSaveWatcher.waitForFinished();
-        onSwingSaveFinished();           // → maybeJoin(): the document write starts
-    }
-    if (m_docWriteInFlight) {
-        m_docWriteWatcher.waitForFinished();
-        onSwingDocWritten();             // → announced (EVT-01), the card, finishShot()
+    // The Shot's two halves, each delivered now (Shot::settleCapture: it waits, then delivers, once; the queued delivery
+    // that follows finds nothing to do): the media → maybeJoin() → the document starts; the document → EVT-01, the
+    // card, finishShot().
+    if (m_swingSaveInFlight)
+        if (pinpoint::Shot *shot = shotInFlight())
+            shot->settleCapture();
+    if (m_docWriteInFlight)
+        if (pinpoint::Shot *shot = shotInFlight())
+            shot->settleCapture();
+    if (m_projectionInFlight) {
+        m_projectionWatcher.waitForFinished();
+        onProjectionFinished();          // → the card, finishShot()
     }
     m_settling = false;
     // Anything the stages did not settle (a join that never became ready) is dropped as before.

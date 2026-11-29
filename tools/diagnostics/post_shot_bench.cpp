@@ -28,7 +28,7 @@
 // the shot-command door, the carousel's ShotListModel, and the diagnostics panel's thin adapter over the session's
 // owner (SessionDiagnostics). Each shot, in the cabin's order (D22-STALL-NOTES §1):
 //
-//   join      ShotProcessor::onSwingDocWritten's work: EVT-01 (Session::shotDocumentWritten), the replay detail
+//   join      ShotProcessor::onSwingDocWritten's work: EVT-01 (the Shot's first write, Shot::recordFirstDocument), the replay detail
 //             converted to JavaScript once (notify.js: what the first QML read pays; the bindings themselves are not
 //             here), the carousel row (addShot), then shotProcessed's synchronous slots — the launch monitor's ball
 //             reading into this shot (lm.ball: the Shot's command, its lock and document, the row refresh) and the
@@ -371,19 +371,21 @@ int main(int argc, char **argv)
         if (!shot) { std::fprintf(stderr, "post_shot_bench: shot %d not allocated\n", i); return 1; }
         const Fixture &fx = fixtures.at((i - 1) % fixtures.size());
         const QString dir = shot->folder();
-        QFile::copy(fx.ppsw, dir + QStringLiteral("/swing.ppsw"));
-        QFile(dir + QStringLiteral("/swing.ppsw")).setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        const PersistedShot built = SwingDocReader::readSwingJson(dir);   // stands for the worker's liveAnalysisDetail
         shots << shot;
 
-        // ── the GUI thread's part ──
+        // ── the GUI thread's part ── THE SHOT WRITES ITS FIRST DOCUMENT (#379 step 15; N9): the fixture handed whole, made
+        // now (no pool), and announced by its Session as it lands (EVT-01, timed as "evt01" inside the trace).
         PostShotTrace::begin(QStringLiteral("[PostShot] ") + shot->ref().toString(), sink, 60000);
+        FirstDocument first;
+        first.wholeDocument = SwingStore::load(QFileInfo(fx.ppsw).absolutePath());
+        bool landed = false;
+        WriteLater<DocumentWritten> now;
+        now.done = [&landed](const DocumentWritten &w) { landed = w.result.ok(); };
+        shot->recordFirstDocument(first, PersistOptions{}, now);
+        if (!landed) { std::fprintf(stderr, "post_shot_bench: shot %d's first document not written\n", i); return 1; }
+        const PersistedShot built = SwingDocReader::readSwingJson(dir);   // stands for the worker's liveAnalysisDetail
         {
             PostShotTrace::Scope join("join");
-            {
-                PostShotTrace::Scope t("evt01");
-                session->shotDocumentWritten(shot->ref());
-            }
             QmlPayload detail;
             detail.set(built.analysisDetail);
             {

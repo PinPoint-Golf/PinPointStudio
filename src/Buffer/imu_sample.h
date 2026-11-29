@@ -39,7 +39,7 @@ static_assert(sizeof(ImuSample) == 40, "ImuSample layout changed");
 
 // SINGLE SOURCE OF TRUTH for the stored frame: build an ImuSample from raw
 // sensor-frame inertial data + the fused orientation quaternion. The exporter writes
-// these fields verbatim into swing.json data[] in struct order (swing_exporter.cpp),
+// these fields verbatim into swing.json data[] in struct order (sensor_stream_writer.cpp),
 // so this function defines the on-disk frame.
 //
 // v2: accel and gyro are stored RAW (sensor body frame), matching the quaternion's

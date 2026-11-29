@@ -45,6 +45,7 @@
 //   ctest --test-dir build/tests -R '^outcome_summary_test$' --output-on-failure
 
 #include "../app_state.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../outcome_summary.h"
 #include "../../Diagnostics/derived/shot_factor_words.h"
 #include "../../DomainModel/athlete.h"
@@ -153,7 +154,7 @@ struct Rig {
         Shot *shot = session ? session->addShot() : nullptr;
         if (!shot) return nullptr;
         QFile::copy(fixture(doc), QDir(shot->folder()).filePath(QStringLiteral("swing.json")));
-        session->shotDocumentWritten(shot->ref());
+        pinpoint::SessionTestAccess::announce(*session, shot->ref());
         return shot;
     }
     void pick(Shot *shot) { state.enterReplay(shot->ref().toString(), shot->folder()); }   // the carousel's click path

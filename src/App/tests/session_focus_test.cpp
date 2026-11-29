@@ -43,6 +43,7 @@
 //   ctest --test-dir build/tests -R '^session_focus_test$' --output-on-failure
 
 #include "../app_state.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../session_focus.h"
 #include "../../DomainModel/athlete.h"
 #include "../../DomainModel/session.h"
@@ -217,7 +218,7 @@ struct Rig {
         Shot *shot = session ? session->addShot() : nullptr;
         if (!shot) return nullptr;
         QFile::copy(fixture(doc), QDir(shot->folder()).filePath(QStringLiteral("swing.json")));
-        session->shotDocumentWritten(shot->ref());
+        pinpoint::SessionTestAccess::announce(*session, shot->ref());
         return shot;
     }
     QString diagnosedFocus() const

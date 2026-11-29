@@ -669,45 +669,7 @@ SettingsPanelBase {
 
         }
 
-    PpDivider { orientation: Qt.Horizontal; Layout.fillWidth: true }
+    // (Group 3, Sensor data, held the two "Save …" switches removed in #379 step 15: every sensor stream and pose track
+    //  is always kept.)
 
-    // ── Group 3 — Sensor data ─────────────────────────────────────────────────
-
-    PpMicro { kind: "body"; text: qsTr("Sensor data") }
-
-    // Save pose keypoints
-    SettingsRow {
-        objectName: "setting_savePose"
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.gap(16)
-            SettingsRowTitle {
-                title:    qsTr("Save pose keypoints")
-                subtitle: qsTr("The skeleton tracked in every frame, kept in each swing's analysis. Needed for skeleton overlays in replay and for a fast re-analysis; off saves about half of each swing's analysis file")
-            }
-            PpSwitch {
-                checked:   appSettings.savePoseKeypoints
-                onToggled: (v) => appSettings.savePoseKeypoints = v
-                Layout.alignment: Qt.AlignVCenter
-            }
-        }
-    }
-
-    // Save IMU streams
-    SettingsRow {
-        objectName: "setting_saveImu"
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.gap(16)
-            SettingsRowTitle {
-                title:    qsTr("Save motion sensor streams")
-                subtitle: qsTr("Full quaternion and accelerometer data for all enabled motion sensors")
-            }
-            PpSwitch {
-                checked:   appSettings.saveImuStreams
-                onToggled: (v) => appSettings.saveImuStreams = v
-                Layout.alignment: Qt.AlignVCenter
-            }
-        }
-    }
 }

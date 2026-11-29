@@ -21,7 +21,7 @@
 // built two ways and proven observationally identical:
 //
 //   W_ram  : registered in a real EventBuffer, frames+IMU written, captured.
-//   W_disk : that window exported (SwingExporter, saveRaw) to a temp dir, then
+//   W_disk : that window exported (SwingVideoWriter + the first document's header, saveRaw) to a temp dir, then
 //            reloaded via SwingDiskLoader (raw-sidecar backing — bit-faithful).
 //
 //   Test 1  byte-exact backing parity — counts, formats, every frame/IMU payload
@@ -67,6 +67,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <new>
+#include <stdexcept>
 #include <cstring>
 #include <optional>
 #include <vector>
@@ -79,8 +81,11 @@
 
 #include "../../Vocabulary/Recording/frame_decode.h"
 #include "../../Stores/swing_doc.h"
+#include "../../Stores/video_encoder.h"   // IVideoEncoder: Test 15's throwing encoder
 #include "../../Stores/tests/swing_doc_test_writes.h"   // the writes, through RecordingRepository (step 1.4)
-#include "../../Stores/swing_exporter.h"
+#include "../../Stores/swing_video_writer.h"
+#include "../../Stores/capture_writers.h"
+#include "../../Stores/recording_header.h"   // readRigReference   // captureManifest: the first document's header, every writer's part
 
 #include "../../IMU/imu_vision_fuser.h"
 #include "swing_reanalyzer.h"
@@ -267,7 +272,6 @@ SwingExportJob baseExportJob(const RamSwing& ram, const QString& dir, bool saveR
     job.sessionType          = 1;
     job.codec                = "h264";
     job.crf                  = 23;
-    job.saveImu              = true;
     job.saveRaw              = saveRaw;
     job.resolutionMode       = "native";
     job.athleteName          = "Test";
@@ -281,13 +285,13 @@ SwingExportJob baseExportJob(const RamSwing& ram, const QString& dir, bool saveR
 // Export W_ram to <dir> and write the swing.json (no analysis) the loader reads.
 bool exportSwing(const SwingWindow& w, const SwingExportJob& job)
 {
-    const SwingExportResult res = SwingExporter::run(w, job);
+    const SwingExportResult res = SwingVideoWriter::run(w, job);
     if (!res.ok) {
         std::fprintf(stderr, "  export failed: %s\n", res.error.toUtf8().constData());
         return false;
     }
     QString werr;
-    if (!pinpoint::testdoc::writeSwingJson(job.swingDir, res.manifest, nullptr, &werr)) {
+    if (!pinpoint::testdoc::writeSwingJson(job.swingDir, captureManifest(w, job, res), nullptr, &werr)) {
         std::fprintf(stderr, "  writeSwingJson failed: %s\n", werr.toUtf8().constData());
         return false;
     }
@@ -629,10 +633,11 @@ void testToneCurve(const RamSwing &ram, const QString &mp4Dir, const QString &ra
 
     // A stream whose source is not raw Bayer (a phone's or webcam's clip) is left uncurved.
     QTemporaryDir nb;
-    const SwingExportResult res = SwingExporter::run(*ram.window, baseExportJob(ram, nb.path(), /*saveRaw=*/false));
+    const SwingExportJob nbJob = baseExportJob(ram, nb.path(), /*saveRaw=*/false);
+    const SwingExportResult res = SwingVideoWriter::run(*ram.window, nbJob);
     CHECK(res.ok);
     if (res.ok) {
-        QJsonObject m = res.manifest;
+        QJsonObject m = captureManifest(*ram.window, nbJob, res);
         QJsonArray streams = m[QStringLiteral("streams")].toArray();
         for (int i = 0; i < streams.size(); ++i) {
             QJsonObject st = streams[i].toObject();
@@ -851,10 +856,10 @@ void testReanalysisKeepsAssessment(const RamSwing &ram)
     CHECK(dir.isValid());
     SwingExportJob ej = baseExportJob(ram, dir.path(), /*saveRaw=*/true);
     ej.sessionType = 0;
-    const SwingExportResult res = SwingExporter::run(*ram.window, ej);
+    const SwingExportResult res = SwingVideoWriter::run(*ram.window, ej);
     CHECK(res.ok);
     QString err;
-    CHECK(pinpoint::testdoc::writeSwingJson(dir.path(), res.manifest, live.detail.get(), &err));
+    CHECK(pinpoint::testdoc::writeSwingJson(dir.path(), captureManifest(*ram.window, ej, res), live.detail.get(), &err));
     const QJsonObject before =
         SwingStore::load(dir.path(), &err).value(QStringLiteral("analysis")).toObject();
     CHECK(before.contains(QStringLiteral("assessment")));
@@ -1071,6 +1076,425 @@ void testExportHoldsFrozenInputs(const RamSwing &ram)
     CHECK(v.capture.has_value() && v.capture->camerasChecked == 1);
 }
 
+
+// ── Test 10: every kind of data reaches the shot's first document, whatever the video does (#379 step 15) ──
+//
+// The owner's rule: each kind of data in the frozen window is written by its own writer, and none is ever discarded.
+// Every sensor lane with samples is written, camera or not, and whether or not a video encode worked; a ball track is
+// kept whatever the encode did; one camera that fails never takes another camera's video with it. `firstDocumentStreams` is the first document's `streams[]` as the stores write it.
+QJsonArray firstDocumentStreams(const SwingWindow &w, const SwingExportJob &job)
+{
+    // As the Shot's first write does it: the video by the video writer, then the document's header with every writer's
+    // entries (the sensors' and the ball tracks' written there, each by its own writer).
+    return captureManifest(w, job, SwingVideoWriter::run(w, job)).value(QStringLiteral("streams")).toArray();
+}
+
+int countKind(const QJsonArray &streams, const QString &kind)
+{
+    int n = 0;
+    for (const QJsonValue &v : streams)
+        if (v.toObject().value(QStringLiteral("kind")).toString() == kind) ++n;
+    return n;
+}
+
+void testEveryKindReachesTheDocument(const RamSwing &ram)
+{
+    std::fprintf(stderr, "[Test 10] every kind of data reaches the first document, whatever the video does\n");
+    SwingBallStream ball;
+    ball.alias  = QStringLiteral("FaceCam");
+    ball.serial = QString::fromStdString(ram.camSerial);
+    ball.tUs    = { 0, 10000 };
+    ball.data   = { 1.f, .5f, .5f, .01f, .9f, 1.f, .5f, .5f, .01f, .9f };
+    {   // (a) a shot with no camera: its sensors are still saved
+        QTemporaryDir d;
+        SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+        job.cameras.clear();
+        const QJsonArray streams = firstDocumentStreams(*ram.window, job);
+        std::fprintf(stderr, "  (a) no camera: %d imu stream(s)\n", countKind(streams, QStringLiteral("imu")));
+        CHECK(countKind(streams, QStringLiteral("imu")) == 1);
+    }
+    {   // (c) the only camera's encode fails: the sensors and the ball track are still saved
+        QTemporaryDir d;
+        SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+        job.cameras.front().fileName = QStringLiteral("no-such-folder/FaceCam.mp4");
+        job.ballStreams.push_back(ball);
+        const QJsonArray streams = firstDocumentStreams(*ram.window, job);
+        std::fprintf(stderr, "  (c) the video failed: %d imu, %d ball\n", countKind(streams, QStringLiteral("imu")),
+                     countKind(streams, QStringLiteral("ball")));
+        CHECK(countKind(streams, QStringLiteral("imu")) == 1);
+        CHECK(countKind(streams, QStringLiteral("ball")) == 1);
+        CHECK(countKind(streams, QStringLiteral("video")) == 0);
+    }
+    {   // (e) the rig block lists the sensor whose stream was written, through the real writers (#379 step 15)
+        QTemporaryDir d;
+        SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+        job.cameras.clear();
+        rig::RigState state;
+        rig::SensorSetup lane;
+        lane.key  = rig::PlacementKey(rig::DeviceKey::sensor(QStringLiteral("WT901"), QStringLiteral("IMUSER1")));
+        lane.role = SegmentRole::LeadHand;
+        rig::SensorSetup other;   // in the rig, but with no data in this shot: no entry
+        other.key = rig::PlacementKey(rig::DeviceKey::sensor(QStringLiteral("WT901"), QStringLiteral("OTHER9")));
+        state.sensors = { lane, other };
+        job.rig = rig::RigReference::known(RigRef(RigId::create(), rig::rigStateIdOf(state)), state);
+        job.imuPlacementBySerial.insert(QString::fromStdString(ram.imuSerial), lane.key.persisted());
+        const QJsonObject header = captureManifest(*ram.window, job, SwingVideoWriter::run(*ram.window, job));
+        const rig::RigReference block = readRigReference(header).reference;
+        std::fprintf(stderr, "  (e) rig block sensors: %d\n", int(block.rigState().sensors.size()));
+        CHECK(block.state() == rig::RigReference::State::Known);
+        CHECK(block.rigState().sensors.size() == 1
+              && block.rigState().sensors.front().key.persisted() == lane.key.persisted());
+    }
+    {   // (d) one camera fails to open its file: the other camera's video and the sensors are still saved
+        QTemporaryDir d;
+        SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+        SwingExportCamera bad = job.cameras.front();
+        bad.alias    = QStringLiteral("Broken");
+        bad.fileName = QStringLiteral("no-such-folder/Broken.mp4");
+        job.cameras.insert(job.cameras.begin(), bad);
+        const QJsonArray streams = firstDocumentStreams(*ram.window, job);
+        std::fprintf(stderr, "  (d) one camera failed: %d video, %d imu\n", countKind(streams, QStringLiteral("video")),
+                     countKind(streams, QStringLiteral("imu")));
+        CHECK(countKind(streams, QStringLiteral("video")) == 1);
+        CHECK(countKind(streams, QStringLiteral("imu")) == 1);
+    }
+}
+
+
+// ── Test 11: the video writer never writes over a file that is there (#379 step 15; R-REC-1) ──
+void testVideoWriterRefusesExistingFiles(const RamSwing &ram)
+{
+    std::fprintf(stderr, "[Test 11] the video writer refuses a media file that is already in the swing folder\n");
+    QTemporaryDir d;
+    SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/true);
+    const SwingExportResult first = SwingVideoWriter::run(*ram.window, job);
+    CHECK(first.ok);
+    const auto bytes = [&](const QString &name) {
+        QFile f(d.path() + QLatin1Char('/') + name);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const QByteArray mp4 = bytes(QStringLiteral("FaceCam.mp4")), raw = bytes(QStringLiteral("FaceCam.raw")),
+                     thumb = bytes(QStringLiteral("thumb.jpg"));
+    CHECK(!mp4.isEmpty() && !raw.isEmpty() && !thumb.isEmpty());
+    SwingExportJob again = job;
+    again.crf = 40;   // a different encode, so an overwrite would change the bytes
+    const SwingExportResult second = SwingVideoWriter::run(*ram.window, again);
+    std::fprintf(stderr, "  the second run: ok=%d error=\"%s\"\n", second.ok, second.error.toUtf8().constData());
+    CHECK(!second.ok && second.error.contains(QStringLiteral("already")));
+    CHECK(second.videoStreams.isEmpty());
+    CHECK(bytes(QStringLiteral("FaceCam.mp4")) == mp4);
+    CHECK(bytes(QStringLiteral("FaceCam.raw")) == raw);
+    CHECK(bytes(QStringLiteral("thumb.jpg")) == thumb);
+}
+
+
+// ── Test 12: a camera whose video fails keeps its data, with a warning (#379 step 15; the owner, 29 Nov 2026) ──
+// The swing file records the camera with an entry saying its video failed and why; its frames are kept as a raw
+// sidecar (the setting is for good video, not for a camera with none), any partial video is referenced, the rig block
+// lists the camera, and the shot carries a data warning. Additive: the entry's kind ("videoFailed") is one no older
+// reader knows, so it skips it, as readers skip kinds they do not know.
+void testFailedCameraKeepsItsData(const RamSwing &ram)
+{
+    std::fprintf(stderr, "[Test 12] a camera whose video fails keeps its data, with a warning\n");
+    QTemporaryDir d;
+    SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+    job.cameras.front().fileName = QStringLiteral("no-such-folder/FaceCam.mp4");   // its encoder cannot open
+    const rig::DeviceKey camKey = rig::DeviceKey::camera(QStringLiteral("FaceCam"), QString::fromStdString(ram.camSerial), QString::fromStdString(ram.camSerial));
+    job.cameras.front().rigKey = camKey;
+    rig::RigState state;
+    state.cameras = { rig::CameraSetup(camKey) };
+    job.rig = rig::RigReference::known(RigRef(RigId::create(), rig::rigStateIdOf(state)), state);
+    const SwingExportResult video = SwingVideoWriter::run(*ram.window, job);
+    const QJsonObject header = captureManifest(*ram.window, job, video);
+    QJsonObject failed;
+    for (const QJsonValue &v : header.value(QStringLiteral("streams")).toArray())
+        if (v.toObject().value(QStringLiteral("kind")).toString() == QStringLiteral("videoFailed")) failed = v.toObject();
+    const QJsonObject raw = failed.value(QStringLiteral("raw")).toObject();
+    std::fprintf(stderr, "  the failed camera's entry: reason \"%s\", raw \"%s\" x%d\n",
+                 failed.value(QStringLiteral("failed")).toObject().value(QStringLiteral("reason")).toString().toUtf8().constData(),
+                 raw.value(QStringLiteral("file")).toString().toUtf8().constData(), raw.value(QStringLiteral("count")).toInt());
+    CHECK(!video.ok);
+    CHECK(failed.value(QStringLiteral("alias")).toString() == QStringLiteral("FaceCam"));
+    CHECK(!failed.value(QStringLiteral("failed")).toObject().value(QStringLiteral("reason")).toString().isEmpty());
+    CHECK(raw.value(QStringLiteral("count")).toInt() > 0
+          && QFileInfo(d.path() + QLatin1Char('/') + raw.value(QStringLiteral("file")).toString()).size()
+                 == qint64(raw.value(QStringLiteral("count")).toInt()) * raw.value(QStringLiteral("frameBytes")).toInteger());
+    CHECK(failed.value(QStringLiteral("frames")).toObject().value(QStringLiteral("t_us")).toArray().size()
+          == raw.value(QStringLiteral("count")).toInt());
+    const rig::RigReference block = readRigReference(header).reference;
+    CHECK(block.rigState().cameras.size() == 1);
+    CHECK(dataWarningDetailFrom(header).contains(QStringLiteral("videoFailed")));
+}
+
+
+// ── Test 13: a sensor lane's missing device facts and missing binding are said, never dropped silently (#379 step 15) ──
+// A lane whose device was not listed at the freeze keeps its samples, and its entry says its device facts are unknown,
+// and why (`deviceUnknown`); a lane recorded but bound to no segment says why (`unbound`). Both are keys on the stream
+// entry only (never `analysis.bindings`, an analysis input), so an older reader ignores them: the document still loads.
+void testSensorLaneSaysWhatIsUnknown(const RamSwing &ram)
+{
+    std::fprintf(stderr, "[Test 13] a sensor lane's unknown device and missing binding are said\n");
+    QTemporaryDir d;
+    SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+    const QString serial = QString::fromStdString(ram.imuSerial);
+    job.imuDeviceBySerial.clear();   // the lane's device was not listed at the freeze
+    job.imuUnboundBySerial.insert(serial, QStringLiteral("a HackMotion lane with no frame candidate selected"));
+    const SwingExportResult video = SwingVideoWriter::run(*ram.window, job);
+    const QJsonObject header = captureManifest(*ram.window, job, video);
+    QJsonObject imu;
+    for (const QJsonValue &v : header.value(QStringLiteral("streams")).toArray())
+        if (v.toObject().value(QStringLiteral("kind")).toString() == QStringLiteral("imu")) imu = v.toObject();
+    std::fprintf(stderr, "  deviceUnknown \"%s\", unbound \"%s\"\n",
+                 imu.value(QStringLiteral("deviceUnknown")).toString().toUtf8().constData(),
+                 imu.value(QStringLiteral("unbound")).toString().toUtf8().constData());
+    CHECK(imu.value(QStringLiteral("samples")).toObject().value(QStringLiteral("count")).toInt() > 0);
+    CHECK(!imu.contains(QStringLiteral("device")) && !imu.value(QStringLiteral("deviceUnknown")).toString().isEmpty());
+    CHECK(imu.value(QStringLiteral("unbound")).toString() == QStringLiteral("a HackMotion lane with no frame candidate selected"));
+    // The document still loads, its sensor lane with it.
+    QString err;
+    CHECK(pinpoint::testdoc::writeSwingJson(d.path(), header, nullptr, &err));
+    LoadedSwing back = loadSwingFolder(d.path());
+    if (!back.ok) std::fprintf(stderr, "  the load: %s\n", back.error.toUtf8().constData());
+    CHECK(back.ok && back.window && !back.window->entriesFor(matchBySerial(*back.window, ram.imuSerial)).empty());
+
+    // A document carrying every key #379 step 15 added: the two above, a failed camera (`videoFailed`) and a `rig` block.
+    // The library's reader reads it (the reanalysis loader above needs a camera's video, as for any camera-less shot).
+    QTemporaryDir all;
+    SwingExportJob allJob = baseExportJob(ram, all.path(), /*saveRaw=*/false);
+    allJob.imuDeviceBySerial.clear();
+    allJob.imuUnboundBySerial = job.imuUnboundBySerial;
+    allJob.cameras.front().fileName = QStringLiteral("no-such-folder/FaceCam.mp4");   // its encoder cannot open
+    const rig::DeviceKey camKey = rig::DeviceKey::camera(QStringLiteral("FaceCam"), QString::fromStdString(ram.camSerial),
+                                                         QString::fromStdString(ram.camSerial));
+    allJob.cameras.front().rigKey = camKey;
+    rig::RigState state;
+    state.cameras = { rig::CameraSetup(camKey) };
+    allJob.rig = rig::RigReference::known(RigRef(RigId::create(), rig::rigStateIdOf(state)), state);
+    const QJsonObject allHeader = captureManifest(*ram.window, allJob, SwingVideoWriter::run(*ram.window, allJob));
+    CHECK(pinpoint::testdoc::writeSwingJson(all.path(), allHeader, nullptr, &err));
+    QStringList kinds;
+    for (const QJsonValue &v : allHeader.value(QStringLiteral("streams")).toArray()) kinds << v.toObject().value(QStringLiteral("kind")).toString();
+    CHECK(allHeader.contains(QStringLiteral("rig")) && kinds.contains(QStringLiteral("videoFailed")) && kinds.contains(QStringLiteral("imu")));
+    const PersistedShot read = SwingDocReader::readSwingJson(all.path());
+    CHECK(read.ok);
+    // PP_PARITY_KEEP_DOC=<folder>: that document is copied there, for a load by the Python reader (tools/pp_swingdoc.py).
+    if (const QString keep = qEnvironmentVariable("PP_PARITY_KEEP_DOC"); !keep.isEmpty()) {
+        QDir().mkpath(keep);
+        for (const QString &name : QDir(all.path()).entryList(QDir::Files))
+            QFile::copy(all.path() + QLatin1Char('/') + name, keep + QLatin1Char('/') + name);
+        std::fprintf(stderr, "  kept the document in %s\n", keep.toUtf8().constData());
+    }
+}
+
+
+// ── Test 14: a failed camera's frame times match the frames kept (#379 step 15; the review's finding 2) ──────────────
+// A camera that encoded its frames and then failed to finalise (a full disk), with no raw sidecar of its own (raw frames
+// off, or the sidecar's commit failed), has its frames kept from the window. Its entry lists one time per frame KEPT —
+// never the encoded frames' times as well, which would index past the end of the sidecar.
+void testFailedCameraTimesMatchItsFrames(const RamSwing &ram)
+{
+    std::fprintf(stderr, "[Test 14] a failed camera's frame times match the frames kept\n");
+    QTemporaryDir d;
+    SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+    const SwingExportCamera &cam = job.cameras.front();
+    // What the finalise failure hands over with no sidecar: no raw file, and the encoded frames' times.
+    std::vector<int64_t> encodedTimes;
+    for (const IndexEntry &e : ram.window->entriesFor(cam.sourceId))
+        encodedTimes.push_back(e.timestamp_us - ram.window->startTimestampUs());
+    const QJsonObject failed = SwingVideoWriter::keptFailedCamera(*ram.window, job, cam,
+                                                                  QStringLiteral("failed to finalise FaceCam.mp4"),
+                                                                  QString(), encodedTimes);
+    const QJsonObject raw = failed.value(QStringLiteral("raw")).toObject();
+    const qint64 count = raw.value(QStringLiteral("count")).toInteger();
+    const qint64 fileFrames = raw.value(QStringLiteral("frameBytes")).toInteger() > 0
+        ? QFileInfo(d.path() + QLatin1Char('/') + raw.value(QStringLiteral("file")).toString()).size()
+              / raw.value(QStringLiteral("frameBytes")).toInteger()
+        : -1;
+    const qint64 times = failed.value(QStringLiteral("frames")).toObject().value(QStringLiteral("t_us")).toArray().size();
+    std::fprintf(stderr, "  %zu encoded, kept %lld frame(s) in the sidecar; raw.count %lld, %lld time(s)\n",
+                 encodedTimes.size(), static_cast<long long>(fileFrames), static_cast<long long>(count),
+                 static_cast<long long>(times));
+    CHECK(fileFrames > 0);
+    CHECK(count == fileFrames);
+    CHECK(times == fileFrames);
+    CHECK(failed.value(QStringLiteral("frames")).toObject().value(QStringLiteral("count")).toInteger() == fileFrames);
+}
+
+
+// ── Test 15: a camera whose encode throws is kept, and the next camera is still written (#379 step 15) ──────────────
+// An encode that throws part-way through a camera (an allocation failure, an OpenCV error) is that camera's failure,
+// caught where the camera is written: it is kept as a `videoFailed` entry with the reason, its frames as a raw sidecar
+// and its partial video referenced, and the camera after it is written as ever. Before the catch, the throw left the
+// writer: no camera after it was written, and the partial video was left with nothing pointing to it.
+namespace {
+// Writes a few bytes at open (a partial video, as an encoder leaves one), then throws on its third frame.
+struct ThrowingEncoder : IVideoEncoder {
+    int frames = 0;
+    bool open(const VideoEncoderConfig &cfg) override
+    {
+        QFile f(QString::fromStdString(cfg.path));
+        return f.open(QIODevice::WriteOnly) && f.write("partial") == 7;
+    }
+    bool writeBgr(const cv::Mat &) override
+    {
+        if (++frames == 3) throw std::runtime_error("out of memory in the encode (a stand-in throw)");
+        return true;
+    }
+    bool finish() override { return true; }
+};
+} // namespace
+void testThrowingCameraIsKept(const RamSwing &ram)
+{
+    std::fprintf(stderr, "[Test 15] a camera whose encode throws is kept, and the next camera is still written\n");
+    QTemporaryDir d;
+    SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+    SwingExportCamera second = job.cameras.front();   // a second camera, from the same frames
+    second.alias    = QStringLiteral("SecondCam");
+    second.fileName = QStringLiteral("SecondCam.mp4");
+    job.cameras.push_back(second);
+    int made = 0;
+    const SwingVideoWriter::EncoderFactory factory = [&made](const std::string &codec) -> std::unique_ptr<IVideoEncoder> {
+        if (made++ == 0) return std::make_unique<ThrowingEncoder>();   // the first camera's encoder throws
+        return makeVideoEncoder(codec);
+    };
+    SwingExportResult video;
+    bool threw = false;
+    try {
+        SwingVideoWriter::Hooks hooks;
+        hooks.makeEncoder = factory;
+        video = SwingVideoWriter::run(*ram.window, job, hooks);
+    } catch (const std::exception &e) {
+        threw = true;
+        std::fprintf(stderr, "  the writer threw: %s\n", e.what());
+    }
+    CHECK(!threw);
+    QJsonObject failed;
+    bool secondWritten = false;
+    for (const QJsonValue &v : video.videoStreams) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QStringLiteral("kind")).toString() == QStringLiteral("videoFailed")) failed = o;
+        if (o.value(QStringLiteral("kind")).toString() == QStringLiteral("video")
+            && o.value(QStringLiteral("alias")).toString() == QStringLiteral("SecondCam")) secondWritten = true;
+    }
+    const QJsonObject raw = failed.value(QStringLiteral("raw")).toObject();
+    const QString reason = failed.value(QStringLiteral("failed")).toObject().value(QStringLiteral("reason")).toString();
+    std::fprintf(stderr, "  failed \"%s\": \"%s\", partial \"%s\", raw x%lld; the second camera written: %d\n",
+                 failed.value(QStringLiteral("alias")).toString().toUtf8().constData(), reason.toUtf8().constData(),
+                 failed.value(QStringLiteral("partialFile")).toString().toUtf8().constData(),
+                 static_cast<long long>(raw.value(QStringLiteral("count")).toInteger()), secondWritten);
+    CHECK(!video.ok);
+    CHECK(failed.value(QStringLiteral("alias")).toString() == job.cameras.front().alias);
+    CHECK(reason.contains(QStringLiteral("out of memory in the encode")));
+    CHECK(failed.value(QStringLiteral("partialFile")).toString() == job.cameras.front().fileName
+          && QFileInfo::exists(d.path() + QLatin1Char('/') + job.cameras.front().fileName));
+    CHECK(raw.value(QStringLiteral("count")).toInteger() > 0
+          && QFileInfo(d.path() + QLatin1Char('/') + raw.value(QStringLiteral("file")).toString()).size()
+                 == raw.value(QStringLiteral("count")).toInteger() * raw.value(QStringLiteral("frameBytes")).toInteger()
+          && failed.value(QStringLiteral("frames")).toObject().value(QStringLiteral("t_us")).toArray().size()
+                 == raw.value(QStringLiteral("count")).toInteger());
+    CHECK(secondWritten && QFileInfo(d.path() + QStringLiteral("/SecondCam.mp4")).size() > 0);
+}
+
+
+// ── Test 16: a shot with no camera video is re-analysed from what it holds (#379 step 15) ────────────────────────────
+// The loader refused any document with no `video` stream, so two kinds of shot this step saves could never be
+// re-analysed: (a) a camera-less shot that kept its sensor lanes, and (b) a shot whose only camera's video failed, kept
+// as a `videoFailed` entry with its frames as a raw sidecar. Each is re-analysed from what it holds — (a) its sensors,
+// (b) its sensors and the failed camera's raw frames, read as a camera's raw sidecar is — and comes to the same
+// assessment as the live analysis of the same data.
+void testReanalysisWithoutVideo(const RamSwing &ram)
+{
+    std::fprintf(stderr, "[Test 16] a shot with no camera video is re-analysed from what it holds\n");
+    ImuSegmentBinding fore, hand;
+    fore.source = ram.imuId; fore.role = SegmentRole::LeadForearm; fore.calibrated = true;
+    hand.source = ram.imuId; hand.role = SegmentRole::LeadHand;    hand.calibrated = true;
+    const auto liveOf = [&](bool withCamera) {
+        ShotAnalysisJob job;
+        job.sessionType = 0;
+        job.impactUs    = kImpact;
+        job.handedness  = 1;
+        job.imuBindings = { fore, hand };
+        if (withCamera) {
+            job.cameraSources     = { ram.camId };
+            job.faceOnCameraCount = 1;
+        }
+        return makeShotAnalyzer()->analyze(*ram.window, job);
+    };
+    for (const bool failedCamera : { false, true }) {
+        const char *what = failedCamera ? "(b) the only camera's video failed" : "(a) no camera, its sensors kept";
+        const ShotAnalysisResult live = liveOf(failedCamera);
+        CHECK(live.detail != nullptr);
+        if (!live.detail) continue;
+        QTemporaryDir dir;
+        SwingExportJob ej = baseExportJob(ram, dir.path(), /*saveRaw=*/false);
+        ej.sessionType = 0;
+        if (failedCamera)
+            ej.cameras.front().fileName = QStringLiteral("no-such-folder/FaceCam.mp4");   // its encoder cannot open
+        else
+            ej.cameras.clear();
+        const SwingExportResult res = SwingVideoWriter::run(*ram.window, ej);
+        QString err;
+        CHECK(pinpoint::testdoc::writeSwingJson(dir.path(), captureManifest(*ram.window, ej, res), live.detail.get(), &err));
+        const ReanalyzeResult re = reanalyzeSwingDir(dir.path());
+        std::fprintf(stderr, "  %s: re-analysed %s%s%s; raw frames used %d\n", what, re.ok ? "ok" : "NOT",
+                     re.ok ? "" : ": ", re.error.toUtf8().constData(), re.usedRaw);
+        CHECK(re.ok && re.analysis.detail);
+        if (!re.ok || !re.analysis.detail) continue;
+        CHECK(re.usedRaw == failedCamera);
+        CHECK(re.analysis.detail->assessmentScore == live.detail->assessmentScore);
+        CHECK(re.analysis.detail->score.overall == live.detail->score.overall);
+        CHECK(re.analysis.detail->findings.size() == live.detail->findings.size());
+    }
+}
+
+
+// ── Test 17: a throw between cameras keeps the cameras already written (#379 step 15) ───────────────────────────────
+// A throw outside any camera's own catch (here: after the first camera is done, before the second) used to leave the
+// writer with every entry still unbuilt: the first camera's finished video sat in the folder with nothing pointing to
+// it. Each camera's entry is now kept the moment that camera is done; the writer's own catch hands back what it has, and
+// a camera it never reached is kept from the window as a failed camera, so nothing is left unreferenced.
+void testThrowBetweenCamerasKeepsWhatIsDone(const RamSwing &ram)
+{
+    std::fprintf(stderr, "[Test 17] a throw between cameras keeps the cameras already written\n");
+    QTemporaryDir d;
+    SwingExportJob job = baseExportJob(ram, d.path(), /*saveRaw=*/false);
+    SwingExportCamera second = job.cameras.front();
+    second.alias    = QStringLiteral("SecondCam");
+    second.fileName = QStringLiteral("SecondCam.mp4");
+    job.cameras.push_back(second);
+    SwingVideoWriter::Hooks hooks;
+    hooks.afterCamera = [first = job.cameras.front().alias](const QString &alias) {
+        if (alias == first) throw std::bad_alloc();   // after the first camera is done, outside its catch
+    };
+    SwingExportResult video;
+    bool threw = false;
+    try {
+        video = SwingVideoWriter::run(*ram.window, job, hooks);
+    } catch (const std::exception &e) {
+        threw = true;
+        std::fprintf(stderr, "  the writer threw: %s\n", e.what());
+    }
+    QJsonObject firstEntry, secondEntry;
+    for (const QJsonValue &v : video.videoStreams) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QStringLiteral("alias")).toString() == job.cameras.front().alias) firstEntry = o;
+        if (o.value(QStringLiteral("alias")).toString() == QStringLiteral("SecondCam")) secondEntry = o;
+    }
+    std::fprintf(stderr, "  first camera: %s (%s); second: %s; error \"%s\"\n",
+                 firstEntry.value(QStringLiteral("kind")).toString().toUtf8().constData(),
+                 firstEntry.value(QStringLiteral("file")).toString().toUtf8().constData(),
+                 secondEntry.value(QStringLiteral("kind")).toString().toUtf8().constData(),
+                 video.error.toUtf8().constData());
+    CHECK(!threw);
+    CHECK(firstEntry.value(QStringLiteral("kind")).toString() == QStringLiteral("video")
+          && QFileInfo(d.path() + QLatin1Char('/') + firstEntry.value(QStringLiteral("file")).toString()).size() > 0);
+    CHECK(video.camerasWritten.size() == 2);
+    // The camera never reached is kept from the window, with why.
+    CHECK(secondEntry.value(QStringLiteral("kind")).toString() == QStringLiteral("videoFailed")
+          && secondEntry.value(QStringLiteral("raw")).toObject().value(QStringLiteral("count")).toInteger() > 0);
+    CHECK(!video.ok && !video.error.isEmpty());
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -1130,6 +1554,30 @@ int main(int argc, char** argv)
 
     // ── the export holds the inputs frozen at capture; a LoadedSwing survives a move (Test 8) ──
     testExportHoldsFrozenInputs(ram);
+
+    // ── every kind of data reaches the first document, whatever the video does (Test 10) ──
+    testEveryKindReachesTheDocument(ram);
+
+    // ── the video writer refuses a file that is there (Test 11) ──
+    testVideoWriterRefusesExistingFiles(ram);
+
+    // ── a camera whose video fails keeps its data, with a warning (Test 12) ──
+    testFailedCameraKeepsItsData(ram);
+
+    // ── a sensor lane's unknown device and missing binding are said (Test 13) ──
+    testSensorLaneSaysWhatIsUnknown(ram);
+
+    // ── a failed camera's frame times match the frames kept (Test 14) ──
+    testFailedCameraTimesMatchItsFrames(ram);
+
+    // ── a camera whose encode throws is kept, the next still written (Test 15) ──
+    testThrowingCameraIsKept(ram);
+
+    // ── a shot with no camera video is re-analysed from what it holds (Test 16) ──
+    testReanalysisWithoutVideo(ram);
+
+    // ── a throw between cameras keeps the cameras already written (Test 17) ──
+    testThrowBetweenCamerasKeepsWhatIsDone(ram);
 
     std::fprintf(stderr, "\n%s — %d check failure(s)\n",
                  g_failures == 0 ? "PASS" : "FAIL", g_failures);

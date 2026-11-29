@@ -44,7 +44,7 @@
 #include <QString>
 #include <vector>
 
-#include "swing_exporter.h"                 // SwingExportJob, SwingExportCamera, SwingImuDeviceInfo
+#include "swing_video_writer.h"                 // SwingExportJob, SwingExportCamera, SwingImuDeviceInfo
 #include "../Vocabulary/Analysis/swing_analysis.h"     // ImuSegmentBinding, segmentRoleName
 
 namespace pinpoint {

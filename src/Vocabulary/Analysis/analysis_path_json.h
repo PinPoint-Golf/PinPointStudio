@@ -20,11 +20,12 @@
 
 // THE ONE SERIALISER of `analysis.path` (AnalysisPath, swing_analysis.h) — the writer and its typed
 // reader side by side (refactor step 1.3a). Telemetry for people: nothing reads it back to choose a
-// path. It lives here rather than beside its producer (bindAnalysisPath, analysis_pipeline.cpp)
-// because the block spells the `origin` key, and no analysis code may (swing_doc_test's provenance
-// guard, the sibling of CT-I37): the document's adapter writes and reads it.
+// path. It lives here, with the recorded products' other JSON forms (R10), rather than beside its producer
+// (bindAnalysisPath, analysis_pipeline.cpp), because the block spells the `origin` key, and no analysis code
+// may (swing_doc_test's provenance guard, the sibling of CT-I37). Moved from src/Stores with the analysis
+// block's composition (#379 step 15), word for word.
 
-#include "../Vocabulary/Analysis/swing_analysis.h"
+#include "swing_analysis.h"
 
 #include <QJsonArray>
 #include <QJsonObject>

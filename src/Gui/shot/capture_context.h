@@ -34,9 +34,9 @@
 //                                          search box and empty-mat baseline, the pose-quality tier,
 //                                          the host IMU filter, each lane's rate and calibration) —
 //                                          FROM THAT SNAPSHOT, so the file holds what the analysis used
-//   writeLiveDocument(…)                   the live join's first write: the integrity verdicts into
-//                                          the header, RecordingRepository::create, the shot's data
-//                                          warning and its detail (the one projection)
+//   cardDetailWithoutDocument(…)           a shot with no Shot to write it: its card's data warning and
+//                                          detail (the one projection). The shot's first write is its
+//                                          Shot's (Shot::recordMedia, recordFirstDocument: #379 step 15)
 //
 // WHY AT THE FREEZE. Before step 1.5 the live analysis job read the athlete, the session and the
 // settings when the window froze, and the export job read them AGAIN 12–37 s later (audit E-01): a
@@ -69,7 +69,7 @@
 
 class AppSettings;
 namespace pinpoint::rig { struct RigOtherFacts; }
-namespace pinpoint { struct ShotTriggerFacts; }   // recording_repository.h: what a shot carries from its trigger   // rig_state.h: the Rig's other facts, the learned prior among them
+#include "../../DomainModel/shot_write_values.h"   // ShotTriggerFacts: what a shot carries from its trigger
 class AthleteController;
 class CameraInstance;
 class ImuManager;
@@ -78,7 +78,6 @@ class SessionController;
 namespace pinpoint {
 class Athlete;
 class SwingWindow;
-class RecordingRepository;
 struct SwingExportJob;
 }
 
@@ -99,7 +98,9 @@ CaptureAthlete readCaptureAthlete(const AthleteController *athlete, const Sessio
 // What a shot carries from its trigger (#396 step 92): the session's declared club now, and the session type it is
 // hit in (`sessionType` the trigger's; -1 asks the session controller, for a shot the launch monitor's reading is the
 // trigger of). Kept by the Shot (ShotTriggerFacts) until its document records them.
-pinpoint::ShotTriggerFacts triggerFactsOf(const SessionController *session, int sessionType);
+// `rig`: the rig as it stands at the trigger (#379 step 15), kept by the Shot for a first document with no freeze of its own.
+pinpoint::ShotTriggerFacts triggerFactsOf(const SessionController *session, int sessionType,
+                                          const pinpoint::rig::RigReference &rig = {});
 
 // Who the athlete is, for the session folder (refactor step 3 moves this into the Session). `name` is
 // the token SessionStore composes the athlete folder (and the session folder's name) from:
@@ -135,6 +136,9 @@ struct CaptureSnapshot {
     std::vector<pinpoint::CaptureCameraFacts> cameraFacts;
     QString                                   imuOrientationFilter;
     QHash<pinpoint::SourceId, int>            imuOutputRateHz;
+    // Each sensor lane in the window recorded but bound to no segment, by its stream's serial, and why (#379 step 15):
+    // its stream entry says so (`unbound`).
+    QHash<QString, QString>                   imuUnboundBySerial;
 };
 
 // The Recording of the shot, at the freeze. `impactUs` is the trigger's instant on the ring clock.
@@ -151,31 +155,18 @@ CaptureSnapshot snapshotAtFreeze(const pinpoint::SwingWindow &window, const std:
 // (applyCaptureCameraFacts / applyCaptureImuFacts) with the frozen ones.
 void fillExportFromSnapshot(pinpoint::SwingExportJob &job, const CaptureSnapshot &snapshot);
 
-// ── The live join's document ──────────────────────────────────────────────────────────────────
-struct LiveDocumentInput {
-    pinpoint::RecordingRepository *repository = nullptr;
-    pinpoint::ShotRef     shot;       // the key the allocation issued (step 2.4): what the write is keyed by
-    QString               swingDir;   // its folder: a property (the document path reported back)
-    pinpoint::PersistPath persist = pinpoint::PersistPath::None;
-    // The header written: the exporter's manifest (FullDocument) or the analysis-only header from
-    // the one header writer (AnalysisOnlyDocument). The verdicts are put into it here.
-    QJsonObject           header;
-    const pinpoint::analysis::IntegrityVerdicts *integrity = nullptr;   // null = none reached
-    const pinpoint::analysis::SwingAnalysis     *analysis  = nullptr;   // null = no analysis
-    int64_t               windowT0Us = 0;     // the window's start on the ring clock
-    QString               capturedClub;       // the session's club at the shot, for the row ("" = undeclared); no review.club is seeded
-    bool                  savePose = true;    // Storage → Save pose keypoints
+// ── A shot with no document: its card (#379 step 15) ─────────────────────────────────────────────────────────────
+// The shot's first document is its Shot's (Shot::recordFirstDocument), which hands back its card's projection. A shot
+// with no Shot to write it (its allocation failed, or its session went) writes nothing, and still shows its card: the
+// analysis-only header with its integrity blocks, its data warning and the replay's analysis detail. Off the GUI
+// thread (the projection of a wrist swing's analysis is large).
+struct CardDetail {
+    QJsonObject manifest;           // the analysis-only header, with the integrity blocks
+    QVariantMap dataWarningDetail;  // empty when nothing warns
+    QVariantMap analysisDetail;     // window time; empty with no analysis
 };
-struct LiveDocument {
-    bool        wrote = false;      // a swing document was committed
-    QString     error;              // why not, when a write was asked for and failed
-    QJsonObject manifest;           // the header as written, with the integrity blocks
-    QVariantMap dataWarningDetail;  // the shot's data warning; empty when nothing warns
-    QVariantMap analysisDetail;     // the one projection of the analysis block the document got
-    QString     club;               // the club the document records (review.club)
-    QString     documentPath;       // where it was written (for the log)
-};
-// Runs off the GUI thread (the document is ~28 MB on a wrist swing).
-LiveDocument writeLiveDocument(const LiveDocumentInput &in);
+CardDetail cardDetailWithoutDocument(const pinpoint::SwingExportJob &job, int64_t t0Us, int64_t durationUs,
+                                     const pinpoint::analysis::IntegrityVerdicts &verdicts,
+                                     const pinpoint::analysis::SwingAnalysis *analysis);
 
 } // namespace pinpoint::capture

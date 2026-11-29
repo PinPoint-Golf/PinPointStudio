@@ -31,11 +31,9 @@
 #include "../../Vocabulary/Club/club_vocabulary.h"
 #include "../../Core/pp_debug.h"
 #include "../../DomainModel/athlete.h"   // isUnassigned: a capture into Unassigned records no golfer (J-67)
-#include "../../DomainModel/recording_repository.h"
 #include "../../Stores/recording_header.h"   // captureAnalysisContext — the one builder of the context
-#include "../../Stores/swing_doc.h"          // the integrity blocks, the data warning, the one projection
-#include "../../Stores/swing_exporter.h"     // SwingExportJob
-#include "../../Stores/swing_store.h"        // the document's path, for the log
+#include "../../Analysis/swing_analysis_detail.h"   // the integrity blocks, the data warning, the one projection
+#include "../../Stores/swing_video_writer.h"     // SwingExportJob
 #include "../../IMU/hm_frame.h"              // isSelected() — no frame, no binding
 
 #include <QDate>
@@ -76,9 +74,11 @@ CaptureAthlete readCaptureAthlete(const AthleteController *athlete, const Sessio
     return a;
 }
 
-pinpoint::ShotTriggerFacts triggerFactsOf(const SessionController *session, int sessionType)
+pinpoint::ShotTriggerFacts triggerFactsOf(const SessionController *session, int sessionType,
+                                          const pinpoint::rig::RigReference &rig)
 {
     pinpoint::ShotTriggerFacts f;
+    f.rig         = rig;
     f.club        = session ? session->activeClub() : QString();
     f.sessionType = sessionType >= 0 ? sessionType : (session ? session->activeSessionType() : -1);
     return f;
@@ -103,7 +103,8 @@ namespace {
 // role resolver (no sessionType gate: a pelvis sensor is a pelvis sensor in every session type), then
 // the HackMotion units, which the first pass cannot see.
 std::vector<ImuSegmentBinding> liveBindings(const ImuManager *imuManager,
-                                            const std::vector<pinpoint::SourceId> &lanes)
+                                            const std::vector<pinpoint::SourceId> &lanes,
+                                            QHash<pinpoint::SourceId, QString> *unbound = nullptr)
 {
     std::vector<ImuSegmentBinding> out;
     if (!imuManager)
@@ -148,6 +149,12 @@ std::vector<ImuSegmentBinding> liveBindings(const ImuManager *imuManager,
         // hm_frame::toAnatomical() returns identity by design: a lane with no anatomical frame must
         // drive nothing rather than drive a plausible guess.
         if (!pinpoint::hm_frame::isSelected()) {
+            if (unbound)
+                for (HmUnit *const unit : { hm->unitLowerArm(), hm->unitPalm() })
+                    if (unit && unit->sourceId() != pinpoint::kInvalidSourceId && inWindow(unit->sourceId()))
+                        unbound->insert(unit->sourceId(),
+                                        QStringLiteral("a HackMotion lane with no frame candidate selected: recorded, bound "
+                                                       "to no segment"));
             ppWarn() << "[ShotProcessor]" << hm->deviceDescription()
                      << "— no HackMotion frame candidate selected, so this device's"
                         " lanes are recorded but not bound; no wrist metric will be"
@@ -169,8 +176,11 @@ std::vector<ImuSegmentBinding> liveBindings(const ImuManager *imuManager,
                     break;
                 }
             }
-            if (role.isEmpty())
-                continue;   // unassigned unit — recorded, but bound to no segment
+            if (role.isEmpty()) {   // unassigned unit — recorded, but bound to no segment
+                if (unbound)
+                    unbound->insert(sid, QStringLiteral("a HackMotion lane that holds no role: recorded, bound to no segment"));
+                continue;
+            }
             ImuSegmentBinding b;
             b.source     = sid;
             b.role       = pinpoint::analysis::segmentRoleForPlacementRole(role);
@@ -325,7 +335,13 @@ CaptureSnapshot snapshotAtFreeze(const pinpoint::SwingWindow &window, const std:
     }
 
     // ── IMU bindings, and each host-fused lane's output rate as it stood ──
-    r.imuBindings = liveBindings(imuManager, r.sources.imuLanes);
+    {
+        QHash<pinpoint::SourceId, QString> unbound;
+        r.imuBindings = liveBindings(imuManager, r.sources.imuLanes, &unbound);
+        // By the serial each lane's stream is written under (its source's), so its entry says why it is unbound.
+        for (auto u = unbound.cbegin(); u != unbound.cend(); ++u)
+            snap.imuUnboundBySerial.insert(QString::fromStdString(window.formatOf(u.key()).device_serial), u.value());
+    }
     if (imuManager)
         for (const QVariant &v : imuManager->instances())
             if (auto *imu = qobject_cast<ImuInstance *>(v.value<QObject *>()))
@@ -400,75 +416,28 @@ void fillExportFromSnapshot(pinpoint::SwingExportJob &job, const CaptureSnapshot
         if (const pinpoint::CaptureCameraFacts *f = pinpoint::captureCameraFactsFor(snap.cameraFacts, cam.sourceId))
             pinpoint::applyCaptureCameraFacts(cam, *f);
     pinpoint::applyCaptureSettings(job, snap.recording.capture.motionCaptureQuality, snap.imuOrientationFilter);
+    job.imuUnboundBySerial = snap.imuUnboundBySerial;   // the lanes recorded but bound to no segment, and why
 }
 
-// ── The live join's document ──────────────────────────────────────────────────────────────────
+// ── A shot with no document: its card (#379 step 15) ─────────────────────────────────────────────────────────────
 
-LiveDocument writeLiveDocument(const LiveDocumentInput &in)
+CardDetail cardDetailWithoutDocument(const pinpoint::SwingExportJob &job, int64_t t0Us, int64_t durationUs,
+                                     const pinpoint::analysis::IntegrityVerdicts &verdicts,
+                                     const pinpoint::analysis::SwingAnalysis *analysis)
 {
-    LiveDocument out;
-    out.manifest = in.header;
-    out.club     = in.capturedClub;
-
-    // The integrity verdicts the analysis service reached for this Recording, into the header: a
-    // verdict that checked nothing (or none reached) writes no block.
-    if (in.integrity) {
-        const auto &imu = in.integrity->imu;
-        const auto &cap = in.integrity->capture;
-        pinpoint::applyImuIntegrity(out.manifest, imu ? &*imu : nullptr);
-        pinpoint::applyCaptureIntegrity(out.manifest, cap ? &*cap : nullptr);
-        if (imu && imu->warns())
-            ppInfo() << "[ShotProcessor] IMU re-fusion parity FAILED — worst" << imu->worstMaxDeg << "deg over"
-                     << imu->sourcesChecked << "source(s); shot flagged not re-analysable";
-        if (cap && cap->camerasChecked > 0) {
-            if (cap->holes > 0)
-                ppWarn() << "[ShotProcessor] capture lost" << cap->framesLost << "frame(s) in" << cap->holes
-                         << "hole(s), worst" << cap->worstHoleMs << "ms,"
-                         << (cap->preImpact ? "before impact" : "after impact")
-                         << "— shot flagged and excluded from the session assessment";
-            if (cap->clipped())
-                ppWarn() << "[ShotProcessor] capture cut short —" << cap->missingStartMs
-                         << "ms missing at the start," << cap->missingEndMs << "ms at the end,"
-                         << cap->framesBeforeImpact << "frame(s) before impact on the worst camera"
-                         << (cap->startsAfterImpact ? "— no swing on it: shot flagged and excluded from the session assessment"
-                                                    : "— shot flagged, still assessed");
-        }
-    }
-
+    CardDetail out;
+    out.manifest = pinpoint::captureHeaderJson(job, t0Us, durationUs, pinpoint::CaptureStreams{});
+    pinpoint::applyImuIntegrity(out.manifest, verdicts.imu ? &*verdicts.imu : nullptr);
+    pinpoint::applyCaptureIntegrity(out.manifest, verdicts.capture ? &*verdicts.capture : nullptr);
     out.dataWarningDetail = pinpoint::dataWarningDetailFrom(out.manifest);
-    // The refused-club fact and the down-the-line top-out-of-view fact are read from analysis.* on
-    // disk; the header carries no analysis, so they are added from the analysis in hand — same keys.
-    if (in.analysis && in.analysis->shaft.refusedReason)
+    if (analysis && analysis->shaft.refusedReason)
         out.dataWarningDetail.insert(QStringLiteral("clubRefused"),
-            QString::fromLatin1(pinpoint::analysis::shaftRefusedReasonName(in.analysis->shaft.refusedReason)));
-    if (in.analysis && in.analysis->shaftDtl.topOutOfView)
-        pinpoint::insertDtlTopOutOfView(out.dataWarningDetail, in.analysis->shaftDtl.handsFromTopPx,
-                                        in.analysis->shaftDtl.topClubPx);
-
-    // THE FIRST WRITE, through the one door. No parallel-write race: the export worker wrote only
-    // media and returned, and the analyzer returned a value.
-    if (in.persist == pinpoint::PersistPath::FullDocument
-        || in.persist == pinpoint::PersistPath::AnalysisOnlyDocument) {
-        if (!in.repository) {
-            out.error = QStringLiteral("no recording repository — the swing document was not written");
-        } else {
-            pinpoint::NewRecording doc;
-            doc.header     = out.manifest;
-            doc.analysis   = in.analysis;
-            pinpoint::PersistOptions opts;
-            opts.savePose = in.savePose;
-            const pinpoint::WriteResult w = in.repository->create(in.shot, doc, opts);
-            out.wrote = w.ok();
-            if (!out.wrote)
-                out.error = w.error;
-            out.documentPath = pinpoint::SwingStore::ppswPath(in.swingDir);
-        }
-    }
-
-    // The shot's detail (the carousel row, the in-window replay): the one projection of the analysis
-    // block this document gets, from the header it is written with. Window time.
-    if (in.analysis)
-        out.analysisDetail = pinpoint::liveAnalysisDetail(*in.analysis, in.windowT0Us, out.manifest);
+            QString::fromLatin1(pinpoint::analysis::shaftRefusedReasonName(analysis->shaft.refusedReason)));
+    if (analysis && analysis->shaftDtl.topOutOfView)
+        pinpoint::insertDtlTopOutOfView(out.dataWarningDetail, analysis->shaftDtl.handsFromTopPx,
+                                        analysis->shaftDtl.topClubPx);
+    if (analysis)
+        out.analysisDetail = pinpoint::liveAnalysisDetail(*analysis, t0Us, out.manifest);
     return out;
 }
 

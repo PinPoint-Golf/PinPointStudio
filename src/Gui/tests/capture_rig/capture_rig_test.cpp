@@ -38,6 +38,8 @@
 //       the resume guard during the gather;
 //   T3  reserve at detection, collect at the gather; T4 the gather's own deadline, and its order against the library's;
 //   T5  a GUI stall in the post-roll longer than the post-roll: the window stays anchored to the planned pause;
+//   T6  a teardown with the shot's session gone (its Shot with it) while its media are written: the teardown waits;
+//   X1  a video writer that throws: a failed media write, the app goes on, the shot still saved with its sensors;
 //   W1  the first write (R-REC-1), W2 the staged writes (allocated at the trigger); W3 the Recording read once at the
 //       freeze; W4 a session folder that cannot be written (blocked, a card with no document);
 //   READY1 the trigger arms only once every device's buffer is active again; ONE1 one shot at a time (#281, by design);
@@ -81,6 +83,7 @@
 #include "device_enumerator.h"
 #include "video_input_standin.h"
 #include "../../../Stores/swing_doc.h"
+#include "../../../Stores/recording_header.h"   // readRigReference: the rig block read back (#379 step 15)
 #include "../../../App/app.h"                      // AthleteCallables, and the door to the Shots (App)
 #include "../../../App/session_shot_source.h"       // the carousel's port onto a Session, as main.cpp makes it
 #include "../../../LaunchMonitor/launch_monitor_standin.h"
@@ -93,6 +96,9 @@
 #include "../../../Stores/rule_data_install.h"
 #include "../../../Stores/session_store.h"
 #include "../../../Stores/swing_store_repository.h"
+#include "../../../Stores/capture_writers.h"   // the writers the repository is handed (#379 step 15)
+#include "../../../Gui/shot/ppcp_clip_filer.h"
+#include "../../../Ppcp/ppcp_import_ledger.h"
 #include "../../../Vocabulary/Metrics/metric_catalogue.h"
 
 #include <QDateTime>
@@ -105,16 +111,20 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
+#include <QSemaphore>
 #include <QStringList>
 #include <QThread>
 #include <QTimer>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 
 namespace {
@@ -164,6 +174,10 @@ public:
         m_thread = std::thread([this] {
             uint64_t n = 0;
             while (m_running.load(std::memory_order_relaxed)) {
+                if (m_silent.load(std::memory_order_relaxed)) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(5000));
+                    continue;
+                }
                 auto slot = m_buffer.acquireWriteSlot(m_id);
                 if (slot.valid && slot.capacity >= sizeof(pinpoint::ImuSample)) {
                     pinpoint::ImuSample s{};
@@ -186,11 +200,14 @@ public:
         if (m_thread.joinable()) m_thread.join();
     }
     pinpoint::SourceId id() const { return m_id; }
+    // The lane stops sending (it stays registered): a shot after it holds no sensor sample (#379 step 15).
+    void silence() { m_silent.store(true); }
 
 private:
     pinpoint::EventBuffer &m_buffer;
     pinpoint::SourceId     m_id = pinpoint::kInvalidSourceId;
     std::atomic_bool       m_running{true};
+    std::atomic_bool       m_silent{false};
     std::thread            m_thread;
 };
 
@@ -275,6 +292,11 @@ struct Rig {
         imuManager    = std::make_unique<ImuManager>(&eventBuffer, &appSettings);
         imuManager->attachRig(&rig, &rig, rig.parts());
         cameraManager = std::make_unique<CameraManager>(&eventBuffer, &appSettings);
+        // Told of every change to the Rig, as main.cpp tells them (#379 step 15: a camera's set-up changed through the
+        // Rig reaches the live camera, so its stream's set-up and the rig block agree).
+        QObject::connect(&rig, &pinpoint::Rig::rigChanged, imuManager.get(), [this] { imuManager->rigStateChanged(rig.parts()); });
+        QObject::connect(&rig, &pinpoint::Rig::rigChanged, cameraManager.get(),
+                         [this] { cameraManager->rigStateChanged(rig.parts()); });
         cameraManager->attachRig(&rig, rig.parts());
         sessionController = std::make_unique<SessionController>(&athleteController);
         // The shot marker's source, as main.cpp registers it; then the capture intent, as main.cpp applies it.
@@ -285,10 +307,12 @@ struct Rig {
         lane           = std::make_unique<SyntheticImuLane>(eventBuffer);
         cameraManager->applyCaptureIntent();
 
+        // The writers that read the frozen window (#379 step 15), as main.cpp hands them to the repository: the Shot's
+        // first write calls them; capture holds no repository.
+        recordingRepository.setCaptureWriters(writersForTest.video ? writersForTest : pinpoint::liveCaptureWriters());
         processor = std::make_unique<ShotProcessor>(&eventBuffer, cameraManager.get(), imuManager.get(), &appSettings,
                                                     &athleteController, sessionController.get(), &shotModel);
-        processor->setRecordingRepository(&recordingRepository);
-        processor->attachRig(&rig, &rig.parts());
+        processor->attachRig(&rig, &rig.parts(), rig.id());
         processor->setUnassignedAthlete(callables.unassigned);
         // As main.cpp hands the sensor manager's, with the test's stand-ins after them.
         processor->setDeferredSources([this] {
@@ -350,6 +374,18 @@ struct Rig {
                          [this] { lm->setPipelineBusy(processor->busy()); });
         QObject::connect(lm.get(), &LaunchMonitorController::readingApplied, [this] { ++readingsApplied; });
         QObject::connect(lm.get(), &LaunchMonitorController::deviceOnlyShotSaved, [this] { ++deviceOnlySaved; });
+        // THE PHONE FILER (#379 step 15), as main.cpp wires it: its ledger in the run's own folder, the Shots' door, and the
+        // processor's terminal statements. It writes nothing itself: the clip's bytes and its arrival are its Shot's.
+        ledger.setPath(QDir(rigStore.folder()).filePath(QStringLiteral("ppcp-ledger.json")).toStdString());
+        filer.setLedger(&ledger);
+        filer.setShotCommands(&app);
+        QObject::connect(processor.get(), &ShotProcessor::shotProcessed, &filer,
+                         [this](int, const QString &dir) { filer.onSwingReady(dir); });
+        QObject::connect(processor.get(), &ShotProcessor::shotFailed, &filer, [this](const QString &) {
+            const QString dir = processor->lastSwingDir();
+            if (dir.isEmpty()) filer.onSwingFailed();
+            else               filer.onSwingReady(dir);
+        });
         // The carousel shows the session the app names live, through its port (main.cpp's shotSourceFor).
         shotModel.setSourceFactory([this](const QString &folder) { return pinpoint::shotSourceOf(app.sessionAt(folder)); });
     }
@@ -363,6 +399,15 @@ struct Rig {
 
     // The golfer's Start, as app.state's doors make it (main.cpp): the capture session's folder, then the cameras'
     // capture intent on, which resumes the buffer; the carousel then shows that session, as app.state's live session.
+    // A shot with NOTHING CAPTURED (#379 step 15): the synthetic sensor lane falls silent, and the window it ages out of
+    // is waited out, so the next shot's window holds no camera frame and no sensor sample. (A camera-less shot that the
+    // lane still sends into keeps its sensor streams: R1.)
+    void nothingCaptured()
+    {
+        if (lane) lane->silence();
+        waitFor([] { return false; }, 4600);
+    }
+
     void start(bool extend = false)
     {
         processor->beginSessionFolder(/*sessionType=*/0, extend);
@@ -454,6 +499,10 @@ struct Rig {
     std::unique_ptr<ShotProcessor>           processor;
     NotificationCenter                       notices;   // the launch monitor's missed-swing notice goes here
     std::unique_ptr<LaunchMonitorController> lm;
+    Ppcp::PpcpImportLedger                   ledger;   // the phone filer's, in the run's folder
+    PpcpClipFiler                            filer;    // the phone filer (#379 step 15)
+    // A case's own capture writers (a wrapper round the live ones), handed to the repository before the processor.
+    static inline pinpoint::CaptureWriters   writersForTest;
     QVector<StandInDeferredSource *>         standInSources;   // the test's, handed to the processor (not owned)
     qint64                                   lastImpactUs = -1, lastTriggerUs = -1;   // the last swing()'s
     qint64                                   lastTriggerWallMs = -1;                  // …and its trigger on the wall clock
@@ -508,6 +557,7 @@ struct SwingRun {
     // The saved swing, as the swing door reads it back: what it records, less its time and paths.
     bool        docOk = false, docHasVideo = false;
     QStringList docDevices, swingFiles;  // the devices it names; the swing folder's file names
+    int         imuStreams = 0;          // its sensor streams (#379 step 15)
 
     bool operator==(const SwingRun &o) const
     {
@@ -574,13 +624,15 @@ SwingRun oneSwing(const pinpoint::test::IsolatedStores &iso, const QString &runN
         out.docHasVideo = shot.hasVideo;
         out.docDevices  = shot.devices;
         out.swingFiles  = QDir(dir).entryList(QDir::Files, QDir::Name);
+        for (const QJsonValue &v : pinpoint::SwingStore::load(dir).value(QStringLiteral("streams")).toArray())
+            if (v.toObject().value(QStringLiteral("kind")).toString() == QStringLiteral("imu")) ++out.imuStreams;
     }
     r.processor->endSessionFolder();
     return out;
 }
 
 // R1 (DUTIES-shot_processor.md rows 7, 11, 21, 22, 27, 34, 36, 37, 40). With no camera and no bound sensor the
-// analysis has nothing to read, so today's code writes no document: what it does instead is pinned here. The swing
+// analysis has nothing to read; its sensor lane's samples are still kept, in a document of their own (#379 step 15). The swing
 // that is saved needs the stand-in camera (step 81).
 void caseOneSwing(const pinpoint::test::IsolatedStores &iso)
 {
@@ -600,8 +652,13 @@ void caseOneSwing(const pinpoint::test::IsolatedStores &iso)
     check(!run.analysisOk && run.exportOk, "the outcome (shotOutcome's not-faulted flags): the analysis faulted, the export not (skipped: no camera)");
     check(run.swingDir == run.sessionDir + QStringLiteral("/swing_0001"),
           "the swing is allocated in the session begun, as its first: " + run.swingDir);
-    check(run.documents.isEmpty() && run.announced == 0, "no document is written, and no EVT-01 announced");
-    check(run.cards == 1, "the card lands all the same (a card with no document)");
+    // #379 step 15: the sensor lane's samples are written by their own writer, camera or not. Before it, this shot saved
+    // nothing at all and its sensor data was thrown away (the video code wrote the sensor streams, and with no camera it
+    // never ran).
+    check(run.documents.size() == 1 && run.announced == 1,
+          "one document is written, with the sensor streams, and announced once (EVT-01): " + run.documents.join(QStringLiteral(", ")));
+    check(run.imuStreams == 1, QStringLiteral("…holding the synthetic lane's sensor stream (%1)").arg(run.imuStreams));
+    check(run.cards == 1, "the card lands");
 }
 
 // R2: two runs of the same swing come to the same thing. (With the stand-in camera, step 81, it compares the documents.)
@@ -1572,6 +1629,7 @@ void caseRescuedByItsReading(const pinpoint::test::IsolatedStores &iso, bool bef
     r.appSettings.setAutoReplayAfterCapture(false);
     const QString golfer = leftHandedGolfer(r);
     r.start();
+    r.nothingCaptured();   // a shot with no camera and no sensor: nothing of it is saved before its reading
     const QString session = r.processor->activeSessionDir();
     check(r.trigger(), QStringLiteral("%1 the shot is taken").arg(tag));
     if (beforeJoin)
@@ -1599,6 +1657,12 @@ void caseRescuedByItsReading(const pinpoint::test::IsolatedStores &iso, bool bef
           QStringLiteral("%1 it records the golfer's handedness, read back: \"%2\"").arg(tag, d.readHandedness));
     check(r.deviceOnlySaved == 1 && r.announcedShots.size() == 1,
           QStringLiteral("%1 saved device-only once, and announced once (EVT-01): %2").arg(tag).arg(r.announcedShots.size()));
+    {
+        const pinpoint::rig::RigReference block = pinpoint::readRigReference(pinpoint::SwingStore::load(dir)).reference;
+        check(block.state() == pinpoint::rig::RigReference::State::Known && block.rigState().cameras.isEmpty()
+                  && block.rigState().sensors.isEmpty(),
+              QStringLiteral("%1 its rig block: Known, no rig camera or sensor (#379 step 15)").arg(tag));
+    }
     const RowSeen row = rowSeen(r);
     check(row.rows == 1 && row.shotRow && row.lmDevice == gcquadDevice(),
           QStringLiteral("%1 its card is its Shot's row, naming the device: \"%2\"").arg(tag, row.lmDevice));
@@ -1632,6 +1696,7 @@ void caseGolferIsTheShots(const pinpoint::test::IsolatedStores &iso)
     r.appSettings.setAutoReplayAfterCapture(false);
     const QString lefty = leftHandedGolfer(r);
     r.start();
+    r.nothingCaptured();   // a shot with no camera and no sensor: nothing of it is saved before its reading
     const QString session = r.processor->activeSessionDir();
     check(r.trigger() && r.idle() && r.failed == 1, "LM6 the left-handed golfer's camera-less shot saves nothing");
     const QString righty = r.athleteController.createAthlete(QStringLiteral("Righty Rig"), QStringLiteral("Right"));
@@ -1656,6 +1721,7 @@ void caseClubIsTheShots(const pinpoint::test::IsolatedStores &iso)
     Rig r(iso, QStringLiteral("lm7"));
     r.appSettings.setAutoReplayAfterCapture(false);
     r.start();
+    r.nothingCaptured();   // a shot with no camera and no sensor: nothing of it is saved before its reading
     const QString session = r.processor->activeSessionDir();
     r.sessionController->setActiveClub(QStringLiteral("7 IRON"));
     const int grf = static_cast<int>(SessionController::Type::Grf);
@@ -1682,6 +1748,7 @@ void caseDroppedShotsReading(const pinpoint::test::IsolatedStores &iso)
     Rig r(iso, QStringLiteral("lm5"));
     r.appSettings.setAutoReplayAfterCapture(false);
     r.start();
+    r.nothingCaptured();   // a shot with no camera and no sensor: nothing of it is saved before its reading
     const QString session = r.processor->activeSessionDir();
     const auto armed = [&] { return waitFor([&] { return r.shotController->armed(); }, 10000); };
 
@@ -1755,6 +1822,305 @@ const KnownBug kKnownBugs[] = {
 
 } // namespace
 
+
+// ── #379 step 15: the shot's first write is its Shot's ─────────────────────────────────────────────────────────────
+
+namespace {
+QJsonObject docAt(const QString &dir) { return pinpoint::SwingStore::load(dir); }
+pinpoint::rig::RigReference rigOf(const QJsonObject &root) { return pinpoint::readRigReference(root).reference; }
+
+// A phone clip of `bytes`, answering the shot `shotId`, as the phone's receiver hands it to the filer.
+PpcpClip phoneClip(const QString &shotId, const QByteArray &bytes)
+{
+    PpcpClip c;
+    c.captureId    = QStringLiteral("cap:%1").arg(shotId);
+    c.streamId     = QStringLiteral("st:rig:video");
+    c.peerId       = QStringLiteral("peer:rig-phone");
+    c.sourceId     = QStringLiteral("src:rig-wide");
+    c.sessionId    = QStringLiteral("ses:rig");
+    c.shotId       = shotId;
+    c.completeness = PPCP_COMPLETE;
+    c.container    = QStringLiteral("video/quicktime");
+    c.payload      = bytes;
+    c.canonicalNs  = { 0, 16'666'667, 33'333'333 };
+    return c;
+}
+const QString kPhoneAlias = QStringLiteral("rig-phone-wide");
+
+void askForClip(Rig &r, const QString &shotId)
+{
+    r.filer.onCaptureAsked(shotId, QStringLiteral("peer:rig-phone"), QStringLiteral("src:rig-wide"),
+                           QStringLiteral("st:rig:video"), kPhoneAlias);
+}
+
+QJsonObject phoneStream(const QJsonObject &root)
+{
+    for (const QJsonValue &v : root.value(QStringLiteral("streams")).toArray())
+        if (v.toObject().value(QStringLiteral("alias")).toString() == kPhoneAlias) return v.toObject();
+    return {};
+}
+} // namespace
+
+// RB1: a camera shot's first document carries the rig it was captured with: the stand-in camera's entry, its set-up the
+// same as its stream's, and the whole state's id and stateId; Known.
+void caseCameraShotsRig(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("RB1 a camera shot's rig block\n");
+    auto r = cameraRig(iso, QStringLiteral("rb1"));
+    if (!r) return;
+    const std::vector<CameraInstance *> live = r->cameraManager->liveCameraInstances();
+    const pinpoint::rig::DeviceKey camKey = live.empty() ? pinpoint::rig::DeviceKey() : live.front()->deviceKey();
+    // The camera made face-on, as the golfer's Setup page does it (the camera manager's command, through the Rig).
+    r->cameraManager->assignPerspective(camKey.persistedCameraKey(), int(pinpoint::recording::Perspective::FaceOn));
+    check(r->connectStandInCamera(/*warmUpMs=*/4500), "RB1 the stand-in camera, face-on now, records again");
+    const pinpoint::RigRef before = r->rig.ref();
+    const bool idle = r->swing();
+    const QJsonObject root = docAt(r->processor->lastSwingDir());
+    const pinpoint::rig::RigReference block = rigOf(root);
+    check(idle && block.state() == pinpoint::rig::RigReference::State::Known, "RB1 the document's rig block is Known");
+    check(block.ref().rig() == before.rig() && block.ref().state() == before.state(),
+          "RB1 …with the Rig's id and its state's digest at the freeze");
+    QJsonObject setup;
+    for (const QJsonValue &v : root.value(QStringLiteral("streams")).toArray())
+        if (v.toObject().value(QStringLiteral("kind")).toString() == QStringLiteral("video"))
+            setup = v.toObject().value(QStringLiteral("setup")).toObject();
+    const bool one = block.rigState().cameras.size() == 1;
+    const pinpoint::rig::CameraSetup cam = one ? block.rigState().cameras.front() : pinpoint::rig::CameraSetup();
+    check(one && cam.key().persistedCameraKey() == camKey.persistedCameraKey(),
+          QStringLiteral("RB1 …listing the stand-in camera, which recorded the shot (%1 camera entries)")
+              .arg(block.rigState().cameras.size()));
+    check(one && cam.perspectiveCode() == setup.value(QStringLiteral("perspective")).toInt(-1)
+              && cam.mirrored == setup.value(QStringLiteral("mirrored")).toBool()
+              && cam.fixedInPlace == setup.value(QStringLiteral("fixedInPlace")).toBool(),
+          QStringLiteral("RB1 …its set-up the same as its stream's: block %1/%2/%3, stream %4/%5/%6")
+              .arg(cam.perspectiveCode()).arg(cam.mirrored).arg(cam.fixedInPlace)
+              .arg(setup.value(QStringLiteral("perspective")).toInt(-1)).arg(setup.value(QStringLiteral("mirrored")).toBool())
+              .arg(setup.value(QStringLiteral("fixedInPlace")).toBool()));
+    check(r->announced == 1, "RB1 announced once (EVT-01)");
+    r->processor->endSessionFolder();
+}
+
+// PH1 / PH2: a phone-only shot (no camera, no sensor; the phone saw it). Its first document is its Shot's, with the
+// clip on it and its own facts — the golfer and handedness, the club and session type, the rig (Known, no rig device);
+// announced once. PH1: the clip, then a late launch-monitor reading, which keeps those facts. PH2: the reading first
+// (the device-only rescue), then the clip: one document, the same facts, the clip recorded on it.
+void casePhoneOnlyShot(const pinpoint::test::IsolatedStores &iso, bool clipFirst)
+{
+    const char *tag = clipFirst ? "PH1" : "PH2";
+    std::printf("%s a phone-only shot, the %s first\n", tag, clipFirst ? "clip" : "reading");
+    Rig r(iso, QString::fromLatin1(tag).toLower());
+    r.appSettings.setAutoReplayAfterCapture(false);
+    const QString golfer = leftHandedGolfer(r);
+    r.start();
+    r.sessionController->setActiveClub(QStringLiteral("7 IRON"));
+    r.nothingCaptured();
+    const QString session = r.processor->activeSessionDir();
+    const QString dir = session + QStringLiteral("/swing_0001");
+    const QString shotId = QStringLiteral("shot:%1").arg(QLatin1String(tag));
+    check(r.trigger(300, 2), QStringLiteral("%1 the shot is taken, in a session of type 2").arg(tag));
+    askForClip(r, shotId);
+    check(r.idle() && r.failed == 1 && documentsIn(session).isEmpty(),
+          QStringLiteral("%1 nothing captured: the shot saves nothing yet").arg(tag));
+    r.sessionController->setActiveClub(QStringLiteral("DRIVER"));   // the app's club now: never the shot's
+    const QByteArray bytes(4096, 'P');
+    if (clipFirst) {
+        r.filer.onClipReady(phoneClip(shotId, bytes));
+        Rig::deliver(rigReading(QStringLiteral("ph1")));
+    } else {
+        Rig::deliver(rigReading(QStringLiteral("ph2")));
+        r.filer.onClipReady(phoneClip(shotId, bytes));
+    }
+    QCoreApplication::processEvents();
+    const QJsonObject root = docAt(dir);
+    const QJsonObject who  = root.value(QStringLiteral("athlete")).toObject();
+    const QString club = root.value(QStringLiteral("review")).toObject().value(QStringLiteral("club")).toString();
+    const int type = root.value(QStringLiteral("capture")).toObject().value(QStringLiteral("sessionType")).toInt(-99);
+    check(documentsIn(session).size() == 1, QStringLiteral("%1 one document, in the shot's folder").arg(tag));
+    check(who.value(QStringLiteral("uuid")).toString() == golfer && who.value(QStringLiteral("handedness")).toString() == QStringLiteral("Left"),
+          QStringLiteral("%1 it names the golfer who hit it, left-handed: \"%2\"").arg(tag, who.value(QStringLiteral("handedness")).toString()));
+    check(club == QStringLiteral("7 IRON") && type == 2,
+          QStringLiteral("%1 the club and the session type it was hit with: \"%2\", %3").arg(tag, club).arg(type));
+    check(root.contains(QStringLiteral("launchMonitor")), QStringLiteral("%1 the reading is in it").arg(tag));
+    const QJsonObject phone = phoneStream(root);
+    check(phone.value(QStringLiteral("file")).toString() == kPhoneAlias + QStringLiteral(".mov")
+              && QFile(dir + QLatin1Char('/') + kPhoneAlias + QStringLiteral(".mov")).size() == bytes.size(),
+          QStringLiteral("%1 the clip is recorded on it, and its bytes are in the shot's folder").arg(tag));
+    const pinpoint::rig::RigReference block = rigOf(root);
+    check(block.state() == pinpoint::rig::RigReference::State::Known && block.rigState().cameras.isEmpty()
+              && block.rigState().sensors.isEmpty(),
+          QStringLiteral("%1 its rig block: Known, no rig camera or sensor (the phone is not a rig device)").arg(tag));
+    check(r.announcedShots.size() == 1, QStringLiteral("%1 announced once (EVT-01): %2").arg(tag).arg(r.announcedShots.size()));
+    check(r.filer.stats().filed == 1, QStringLiteral("%1 the filer filed the clip, writing nothing itself").arg(tag));
+    r.processor->endSessionFolder();
+}
+
+// Q1: a quit between the media and the document. The video writer has written the media, and its delivery is still
+// queued when the quit's teardown (finishNowBlocking: a quit that skips the prompt) runs. The teardown finishes the save:
+// the document is written and counts as saved — its folder is never withdrawn, the shot is never told as dropped — and
+// it is announced when the event loop runs. Never media on disk with no document.
+namespace { ShotProcessor *g_quitTarget = nullptr; }
+void caseQuitBetweenMediaAndDocument(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("Q1 a quit between the media and the document\n");
+    const pinpoint::CaptureWriters live = pinpoint::liveCaptureWriters();
+    Rig::writersForTest = live;
+    Rig::writersForTest.video = [live](const pinpoint::SwingWindow &w, const pinpoint::SwingExportJob &job) {
+        pinpoint::SwingExportResult r = live.video(w, job);
+        // Posted BEFORE the Shot's own delivery (it posts once this returns): the teardown runs with the media landed and
+        // undelivered.
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [] {
+            if (g_quitTarget) g_quitTarget->finishNowBlocking();
+        }, Qt::QueuedConnection);
+        return r;
+    };
+    auto r = cameraRig(iso, QStringLiteral("q1"));
+    Rig::writersForTest = {};
+    if (!r) return;
+    g_quitTarget = r->processor.get();
+    int dropped = 0;
+    QObject::connect(r->processor.get(), &ShotProcessor::shotDropped, r->processor.get(), [&] { ++dropped; });
+    const QString session = r->processor->activeSessionDir();
+    const QString dir = session + QStringLiteral("/swing_0001");
+    r->swing();
+    g_quitTarget = nullptr;
+    QCoreApplication::processEvents();
+    const QStringList files = QDir(dir).entryList(QDir::Files);
+    check(files.contains(QStringLiteral("Stand-in-camera.mp4")) && pinpoint::SwingStore::hasDocument(dir),
+          "Q1 the media and the document are both in the shot's folder: " + files.join(QStringLiteral(", ")));
+    check(dropped == 0, "Q1 the shot is never told as dropped");
+    check(r->announcedShots.size() == 1, QStringLiteral("Q1 it is announced once, when the event loop runs (%1)")
+                                             .arg(r->announcedShots.size()));
+    r->processor->endSessionFolder();
+}
+
+// E7: "don't save" only before a write starts. End anyway (settleSavingShot) while the shot's media are being written —
+// posted from inside the video writer, so a write is certainly running — finishes the save: the shot is saved and
+// announced. (Before the analysis is done no write has started: E3 shows a shot dropped in its post-roll or its analysis
+// leaves its folder empty, and so withdrawn.)
+void caseEndAnywayDuringTheWrite(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("E7 End anyway while the shot's media are being written\n");
+    const pinpoint::CaptureWriters live = pinpoint::liveCaptureWriters();
+    Rig::writersForTest = live;
+    Rig::writersForTest.video = [live](const pinpoint::SwingWindow &w, const pinpoint::SwingExportJob &job) {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [] {
+            if (g_quitTarget) g_quitTarget->settleSavingShot();
+        }, Qt::QueuedConnection);
+        return live.video(w, job);
+    };
+    auto r = cameraRig(iso, QStringLiteral("e7"));
+    Rig::writersForTest = {};
+    if (!r) return;
+    g_quitTarget = r->processor.get();
+    const QString session = r->processor->activeSessionDir();
+    r->swing();
+    g_quitTarget = nullptr;
+    QCoreApplication::processEvents();
+    check(documentsIn(session).size() == 1 && r->announced == 1,
+          "E7 End anyway during the write saves the shot: its document written and announced once");
+    r->processor->endSessionFolder();
+}
+
+
+// X1: a video writer that throws (an allocation failure or an OpenCV error in the encode; the review's finding 1). The
+// Shot's barrier makes it a failed media write: the app goes on, and the shot is still saved — its document written at
+// the join, with its sensor stream and no video, and announced once. Without the barrier the throw leaves the pool thread
+// and ends the process (this case then never prints its checks), and the shot, analysed in memory, is lost.
+void caseVideoWriterThrows(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("X1 a video writer that throws\n");
+    const pinpoint::CaptureWriters live = pinpoint::liveCaptureWriters();
+    Rig::writersForTest = live;
+    Rig::writersForTest.video = [](const pinpoint::SwingWindow &, const pinpoint::SwingExportJob &) -> pinpoint::SwingExportResult {
+        throw std::runtime_error("cv::Exception in the demosaic (a stand-in throw)");
+    };
+    auto r = cameraRig(iso, QStringLiteral("x1"));
+    Rig::writersForTest = {};
+    if (!r) return;
+    const QString session = r->processor->activeSessionDir();
+    const QString dir = session + QStringLiteral("/swing_0001");
+    const bool idle = r->swing();
+    int imu = 0, video = 0;
+    for (const QJsonValue &v : pinpoint::SwingStore::load(dir).value(QStringLiteral("streams")).toArray()) {
+        const QString kind = v.toObject().value(QStringLiteral("kind")).toString();
+        imu   += kind == QStringLiteral("imu");
+        video += kind == QStringLiteral("video");
+    }
+    check(idle && !r->lastExportOk, "X1 the app goes on: the shot runs to its end, its media export failed");
+    check(documentsIn(session).size() == 1 && imu >= 1 && video == 0,
+          QStringLiteral("X1 its document is still written at the join, with its sensor stream (%1) and no video (%2)")
+              .arg(imu).arg(video));
+    check(r->announcedShots.size() == 1, QStringLiteral("X1 announced once (%1)").arg(r->announcedShots.size()));
+    r->processor->endSessionFolder();
+}
+
+// T6: the teardown with the shot's Session gone, while its media are being written (the review's question 1). The
+// session is ended and trashed under the shot (a library re-pointed mid-shot ends it; the golfer then trashes it), so the
+// Shot is gone with it; then a quit's teardown runs while the worker is still in the write. The teardown waits for the
+// worker on the write's own record, whether or not the Shot is still there, so the window it borrows outlives it.
+namespace {
+struct GoneSessionCase {
+    Rig                              *rig = nullptr;
+    std::shared_ptr<QSemaphore>       gate;
+    std::shared_ptr<std::atomic<bool>> writerDone;
+    bool                              sessionGone = false, waited = false;
+};
+GoneSessionCase *g_gone = nullptr;
+void goneSessionThenTeardown()
+{
+    GoneSessionCase &c = *g_gone;
+    ShotProcessor *proc = c.rig->processor.get();
+    pinpoint::Session *s = proc->openSession();
+    // The session's own Athlete (its parent): the rig's shots go to the unassigned golfer, not a current one.
+    pinpoint::Athlete *athlete = s ? qobject_cast<pinpoint::Athlete *>(s->parent()) : nullptr;
+    if (s && athlete) {
+        const pinpoint::SessionId id = s->id();
+        QPointer<pinpoint::Session> watch(s);
+        const pinpoint::WriteResult ended = s->end();
+        const pinpoint::WriteResult trashed = athlete->trashSession(id);
+        std::printf("    ended: %s; trashed: %s\n", ended.ok() ? "ok" : qPrintable(ended.error),
+                    trashed.ok() ? "ok" : qPrintable(trashed.error));
+        if (watch) delete watch.data();   // taken out of its Athlete by the trash: gone now, not at the next event loop
+        c.sessionGone = watch.isNull();
+    }
+    // The worker is let go only a while after the teardown has begun to wait (or has returned without waiting).
+    std::thread releaser([gate = c.gate] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        gate->release();
+    });
+    proc->finishNowBlocking();
+    c.waited = c.writerDone->load();
+    releaser.join();
+}
+} // namespace
+void caseTeardownWithTheSessionGone(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("T6 a teardown with the shot's session gone, while its media are being written\n");
+    GoneSessionCase c;
+    c.gate       = std::make_shared<QSemaphore>(0);
+    c.writerDone = std::make_shared<std::atomic<bool>>(false);
+    Rig::writersForTest = pinpoint::liveCaptureWriters();
+    Rig::writersForTest.video = [gate = c.gate, done = c.writerDone](const pinpoint::SwingWindow &,
+                                                                     const pinpoint::SwingExportJob &) {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [] { if (g_gone) goneSessionThenTeardown(); },
+                                  Qt::QueuedConnection);
+        gate->acquire();   // mid-write: held until the teardown has begun
+        done->store(true);
+        pinpoint::SwingExportResult r;   // reads nothing of the window: a teardown that does not wait cannot crash here
+        return r;
+    };
+    auto r = cameraRig(iso, QStringLiteral("t6"));
+    Rig::writersForTest = {};
+    if (!r) return;
+    c.rig = r.get();
+    g_gone = &c;
+    r->swing();
+    g_gone = nullptr;
+    QCoreApplication::processEvents();
+    check(c.sessionGone, "T6 the shot's session is gone (ended, trashed), and its Shot with it, while the media are written");
+    check(c.waited, "T6 the teardown waits for the write's worker though its Shot is gone: the window outlives it");
+}
+
 int main(int argc, char **argv)
 {
     pinpoint::test::IsolatedStores iso;   // first, before any store (isolated_stores.h)
@@ -1808,6 +2174,29 @@ int main(int argc, char **argv)
         return g_fail ? 1 : 0;
     }
 
+    if (args.contains(QStringLiteral("--step15"))) {   // a quick run of #379 step 15's cases alone
+        registerStandInCamera();
+        caseOneSwing(iso);
+        caseRescuedByItsReading(iso, /*beforeJoin=*/true);
+        caseCameraShotsRig(iso);
+        casePhoneOnlyShot(iso, /*clipFirst=*/true);
+        casePhoneOnlyShot(iso, /*clipFirst=*/false);
+        caseQuitBetweenMediaAndDocument(iso);
+        caseEndAnywayDuringTheWrite(iso);
+        caseTeardownWithTheSessionGone(iso);
+        caseVideoWriterThrows(iso);
+        std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "PASSED", g_fail);
+        return g_fail ? 1 : 0;
+    }
+
+    if (args.contains(QStringLiteral("--review15"))) {   // the step 15 review's two cases alone
+        registerStandInCamera();
+        caseTeardownWithTheSessionGone(iso);
+        caseVideoWriterThrows(iso);
+        std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "PASSED", g_fail);
+        return g_fail ? 1 : 0;
+    }
+
     if (args.contains(QStringLiteral("--step91"))) {   // a quick run of #396 step 91's cases alone
         registerStandInCamera();
         caseDeviceChangeMidShot(iso);
@@ -1850,6 +2239,13 @@ int main(int argc, char **argv)
     caseDroppedShotsReading(iso);
     caseGolferIsTheShots(iso);
     caseClubIsTheShots(iso);
+    caseCameraShotsRig(iso);
+    casePhoneOnlyShot(iso, /*clipFirst=*/true);
+    casePhoneOnlyShot(iso, /*clipFirst=*/false);
+    caseQuitBetweenMediaAndDocument(iso);
+    caseEndAnywayDuringTheWrite(iso);
+    caseTeardownWithTheSessionGone(iso);
+    caseVideoWriterThrows(iso);
 
     std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;

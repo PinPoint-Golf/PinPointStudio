@@ -497,7 +497,6 @@ Non-persisted: `CameraManager::livePoseEnabled` (true); `CameraInstance::kPoseEn
 | `storage/videoQuality` | "low" = **CRF 28** | 53977035: 2.5 vs 7.1 MB per swing per camera for ~0.5 px pose error. `SwingExportJob`'s own default is still 23, but the app always overrides it. |
 | `storage/videoCodec` / `videoResolutionMode` | h264 / native | "4k"/"1080p" retired 2026-09-23 |
 | `storage/saveRawFrames` / `skipAnalysisForRawCapture` | false | corpus capture (f82766e4) |
-| `storage/savePoseKeypoints` / `saveImuStreams` | true | |
 | `archiveAfterDays` / `archiveFloorGb` / `trashRetentionDays` | 0 = **all auto behaviour OFF** | "Moving a golfer's sessions off the library is never something an upgrade starts doing" (edcc9934). |
 
 ### 4.7 Metric presentation

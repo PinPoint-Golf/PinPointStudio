@@ -20,7 +20,7 @@
 // src/Stores/swing_store_repository.h): every RecordingRepository method on a temporary folder.
 //
 //   Test 1  create: the header, the analysis and the seeded review club; no club → no review
-//   Test 2  savePose honoured for newly inferred keypoints: create and writeAnalysis drop the pose
+//   Test 2  the pose tracks always written (the setting is removed: #379 step 15); was: savePose honoured: create and writeAnalysis drop the pose
 //           tracks and their stamps when it is off, and keep them when it is on
 //   Test 3  writeAnalysis: the analysis replaced, capture / streams / review / the launch monitor
 //           rows carried, both verdicts set from this pass (nullptr withdraws one)
@@ -35,9 +35,8 @@
 //   Test 9  EVERY WRITE REFUSES A READ-ONLY DOCUMENT (HANDOFF from 1.2's review): a newer document
 //           schema, or a newer analysisContext block, is never rewritten — the bytes are unchanged
 //   Test 10 reanalyseAndPersist / persistReanalysis: the one write-back (the analyzer stubbed below)
-//   Test 11 Save pose keypoints governs newly inferred keypoints only: a reused pose (face-on or DTL)
-//           is written back byte-equal with it off; a re-inferred one is written with it on, and
-//           with it off neither it nor the superseded one stays (Mark, 14 Nov 2026)
+//   Test 11 a reused pose (face-on or DTL) is written back byte-equal; a re-inferred one is written (the
+//           "Save pose keypoints" setting is removed: #379 step 15)
 //   Test 12 the launch monitor's low point (lowPointFromAttack) takes the EFFECTIVE club and the
 //           RECORDED club set (step 1.6): a board correction moves it; a recorded women's set uses the
 //           women's length; with neither, the declared club, as before.
@@ -63,7 +62,7 @@
 #include "swing_doc_test_writes.h"               // testdoc::ref — the test's folder → ShotRef
 #include "../../DomainModel/session_identity.h"
 #include "../recording_header.h"                  // analysisContextJson (Test 12), the header (Test 14)
-#include "../swing_exporter.h"                    // SwingExportJob (Test 14)
+#include "../swing_video_writer.h"                    // SwingExportJob (Test 14)
 #include "../../Vocabulary/Club/club_standards.h"            // standardClub (Test 12)
 #include "../../Vocabulary/Club/club_vocabulary.h"           // the one club rule (Test 6, refactor 6.2)
 #include "../../LaunchMonitor/inferred/lm_inferred_reads.h" // lmLowPointFromAttack (Test 12)
@@ -85,6 +84,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <functional>
 
 #include <cmath>
 #include <cstdio>
@@ -246,7 +246,7 @@ void testCreate(RecordingRepository &repo)
 // ── Test 2 ────────────────────────────────────────────────────────────────────────────────────
 void testSavePose(RecordingRepository &repo)
 {
-    std::printf("[Test 2] savePose honoured\n");
+    std::printf("[Test 2] the pose tracks are always written (#379 step 15: no setting drops them)\n");
     const analysis::SwingAnalysis a = poseAnalysis(60);
     const auto hasPose = [](const QString &dir) {
         const QJsonObject an = doc(dir).value(QStringLiteral("analysis")).toObject();
@@ -261,18 +261,13 @@ void testSavePose(RecordingRepository &repo)
     NewRecording rec;
     rec.header   = cameraHeader();
     rec.analysis = &a;
-    PersistOptions off;
-    off.savePose = false;
-    check(repo.create(testdoc::ref(t.path()), rec, off).ok(), "create with savePose off");
-    check(!hasPose(t.path()) && !hasPoseStamp(t.path()), "...no pose track and no pose stamp");
+    check(repo.create(testdoc::ref(t.path()), rec).ok(), "create");
+    check(hasPose(t.path()) && hasPoseStamp(t.path()), "...the pose track and its stamp written");
 
     AnalysisOutcome outcome;
     outcome.analysis = &a;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, PersistOptions{}).ok(), "write-back with savePose on");
-    check(hasPose(t.path()) && hasPoseStamp(t.path()), "...the pose track and its stamp written");
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, off).ok(), "write-back with savePose off");
-    check(!hasPose(t.path()) && !hasPoseStamp(t.path()),
-          "...the pose track and its stamp dropped (re-analysis honours Save pose keypoints)");
+    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, PersistOptions{}).ok(), "the write-back");
+    check(hasPose(t.path()) && hasPoseStamp(t.path()), "...the pose track and its stamp written back");
 }
 
 // ── Test 3 ────────────────────────────────────────────────────────────────────────────────────
@@ -572,6 +567,69 @@ void testConvertAndSidecar(RecordingRepository &repo)
           "a swing.ppsw has no sidecar: Unchanged");
 }
 
+// ── Test 9b (#379 step 15; R-REC-1) ─────────────────────────────────────────────────────────────
+// A FIRST WRITE NEVER REPLACES A DOCUMENT: every create overload refuses a shot that already has one, whoever wrote it
+// and whatever this build makes of it, and leaves its bytes as they were. A later part is a late part (completeCapture),
+// never a second first document.
+void testCreateRefusesAnExistingDocument(RecordingRepository &repo)
+{
+    std::printf("[Test 9b] create never replaces an existing document\n");
+    const analysis::SwingAnalysis a = poseAnalysis(78);
+    const auto refusesOver = [&](const QString &label, const std::function<WriteResult(const ShotRef &)> &first) {
+        QTemporaryDir t;
+        check(first(testdoc::ref(t.path())).ok(), qPrintable(label + QStringLiteral(": the first document written")));
+        const QByteArray before = bytesOf(SwingStore::ppswPath(t.path()));
+        const auto refused = [&](const WriteResult &w, const char *what) {
+            check(!w.ok() && !w.error.isEmpty() && bytesOf(SwingStore::ppswPath(t.path())) == before,
+                  qPrintable(label + QStringLiteral(": ") + QLatin1String(what) + QStringLiteral(" refused, bytes unchanged")));
+        };
+        NewRecording rec;
+        rec.header   = cameraHeader();
+        rec.analysis = &a;
+        refused(repo.create(testdoc::ref(t.path()), rec), "a camera create over it");
+        DeviceOnlyMeta meta;
+        meta.swingId = QStringLiteral("swing_0001");
+        refused(repo.create(testdoc::ref(t.path()), reading(80.0), meta), "a device-only create over it");
+        refused(repo.create(testdoc::ref(t.path()), meta), "a phone-only (header-only) create over it");
+    };
+    refusesOver(QStringLiteral("over a camera document"), [&](const ShotRef &ref) {
+        NewRecording rec;
+        rec.header   = cameraHeader();
+        rec.analysis = &a;
+        return repo.create(ref, rec);
+    });
+    refusesOver(QStringLiteral("over a device-only document"), [&](const ShotRef &ref) {
+        DeviceOnlyMeta meta;
+        meta.swingId = QStringLiteral("swing_0001");
+        return repo.create(ref, reading(70.0), meta);
+    });
+    refusesOver(QStringLiteral("over a phone-only document"), [&](const ShotRef &ref) {
+        DeviceOnlyMeta facts;
+        facts.club = QStringLiteral("7 IRON");
+        return repo.create(ref, facts);
+    });
+}
+
+
+// ── Test 9c (#379 step 15): a phone clip's bytes, written once, and a re-sent clip after a crash ───────────────────
+// writeClipFile never writes over a file. A clip re-sent after a crash between its write and the ledger's save is the
+// SAME bytes: it is already stored, so the write is Unchanged (ok) and the filer goes on to record it and commit it — a
+// clip left on disk that nothing references would be lost. Different bytes under the same name are refused.
+void testClipFileWrittenOnce(RecordingRepository &repo)
+{
+    std::printf("[Test 9c] a phone clip's bytes: written once; the same clip again is already stored\n");
+    QTemporaryDir t;
+    const ShotRef ref = testdoc::ref(t.path());
+    const QByteArray clip(4096, 'C');
+    const WriteResult first = repo.writeClipFile(ref, QStringLiteral("phone.mov"), clip);
+    check(first.changed(), "the clip written");
+    const WriteResult again = repo.writeClipFile(ref, QStringLiteral("phone.mov"), clip);
+    check(again.ok() && !again.changed(), "the same bytes again (a re-sent clip after a crash): already stored, Unchanged");
+    const WriteResult other = repo.writeClipFile(ref, QStringLiteral("phone.mov"), QByteArray(4096, 'D'));
+    check(!other.ok() && bytesOf(t.path() + QStringLiteral("/phone.mov")) == clip,
+          "different bytes under the same name: refused, the stored clip untouched");
+}
+
 // ── Test 9 ────────────────────────────────────────────────────────────────────────────────────
 void testReadOnlyRefused(RecordingRepository &repo)
 {
@@ -668,15 +726,13 @@ void testReanalyseAndPersist(RecordingRepository &repo)
     CaptureIntegrityVerdict cv;
     cv.camerasChecked = 1;
     g_reanalysis.captureIntegrity = cv;   // imuIntegrity nullopt: this pass could not check one
-    PersistOptions off;
-    off.savePose = false;
     g_reanalysisCalls = 0;
-    const PersistedReanalysis p = reanalyseThrough(repo, testdoc::ref(t.path()), off);
+    const PersistedReanalysis p = reanalyseThrough(repo, testdoc::ref(t.path()), PersistOptions{});
     check(g_reanalysisCalls == 1 && p.ok() && p.analysed && !p.deviceOnly && p.score == 91, "re-analysed and persisted");
     const QJsonObject root = doc(t.path());
     check(overallScoreFromAnalysis(root.value(QStringLiteral("analysis")).toObject()) == 91, "the new analysis on disk");
-    check(!root.value(QStringLiteral("analysis")).toObject().contains(QStringLiteral("pose2d")),
-          "Save pose keypoints off, the pose newly inferred: not written back");
+    check(root.value(QStringLiteral("analysis")).toObject().contains(QStringLiteral("pose2d")),
+          "the pose newly inferred: written back (always, #379 step 15)");
     check(root.contains(QStringLiteral("captureIntegrity")) && !root.contains(QStringLiteral("imuIntegrity")),
           "this pass's verdicts: the capture one set, the unreachable IMU one withdrawn");
     check(review(t.path()).value(QStringLiteral("club")).toString() == QLatin1String("DRIVER"), "the review kept");
@@ -709,8 +765,8 @@ void testReanalyseAndPersist(RecordingRepository &repo)
 }
 
 // ── Test 11 ───────────────────────────────────────────────────────────────────────────────────
-// Save pose keypoints governs NEWLY INFERRED keypoints only (Mark, 14 Nov 2026): a pose this pass
-// reused from the document is written back unchanged whatever the setting says.
+// A pose this pass reused from the document is written back unchanged; a re-inferred one is written (#379 step 15:
+// the "Save pose keypoints" setting is removed, so every pose track is kept).
 analysis::SwingAnalysis withDtl(int score, double x)
 {
     analysis::SwingAnalysis a = poseAnalysis(score);
@@ -727,7 +783,7 @@ analysis::SwingAnalysis withDtl(int score, double x)
 
 void testPoseReuseKeepsKeypoints(RecordingRepository &repo)
 {
-    std::printf("[Test 11] savePose governs newly inferred keypoints only\n");
+    std::printf("[Test 11] a reused pose is written back byte-equal; a newly inferred one is written\n");
     using namespace pinpoint::analysis;
     const auto block = [](const QString &dir, const char *k) {
         return doc(dir).value(QStringLiteral("analysis")).toObject().value(QLatin1String(k)).toObject();
@@ -747,8 +803,7 @@ void testPoseReuseKeepsKeypoints(RecordingRepository &repo)
     check(!pose0.isEmpty() && !dtl0.isEmpty() && !poseStamp0.isEmpty() && !dtlStamp0.isEmpty(),
           "...both tracks and their stamps on disk");
 
-    PersistOptions off;
-    off.savePose = false;
+    const PersistOptions off;   // (the "Save pose keypoints" setting is removed: #379 step 15)
     AnalysisOutcome outcome;
 
     // Both reused (inference not re-run): kept byte-equal with the setting off.
@@ -756,7 +811,7 @@ void testPoseReuseKeepsKeypoints(RecordingRepository &repo)
     reused.path.reuse.insert(QStringLiteral("pose"), QStringLiteral("reused"));
     reused.path.reuse.insert(QStringLiteral("poseDtl"), QStringLiteral("reused"));
     outcome.analysis = &reused;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, off).ok(), "a re-analysis that reused both poses, setting off");
+    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, off).ok(), "a re-analysis that reused both poses");
     check(block(t.path(), "pose2d") == pose0 && block(t.path(), "poseDtl") == dtl0,
           "...both tracks written back byte-equal: never deleted");
     check(stamp(t.path(), "pose") == poseStamp0 && stamp(t.path(), "poseDtl") == dtlStamp0,
@@ -764,33 +819,27 @@ void testPoseReuseKeepsKeypoints(RecordingRepository &repo)
     check(overallScoreFromAnalysis(doc(t.path()).value(QStringLiteral("analysis")).toObject()) == 91,
           "...while the analysis itself is the new one");
 
-    // The face-on pose reused, the DTL pose re-inferred (its stage version moved): setting off.
+    // The face-on pose reused, the DTL pose re-inferred (its stage version moved).
     SwingAnalysis mixed = withDtl(92, 0.40);
     mixed.poseDtl.frames.front().kp[10] = QPointF(0.77, 0.6);
     mixed.path.reuse.insert(QStringLiteral("pose"), QStringLiteral("reused"));
     mixed.path.reuse.insert(QStringLiteral("poseDtl"), QStringLiteral("version 1, want 2"));
     outcome.analysis = &mixed;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, off).ok(), "a re-analysis that re-inferred the DTL pose, setting off");
+    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, off).ok(), "a re-analysis that re-inferred the DTL pose");
     check(block(t.path(), "pose2d") == pose0, "...the reused face-on track kept byte-equal");
-    check(block(t.path(), "poseDtl").isEmpty() && stamp(t.path(), "poseDtl").isEmpty(),
-          "...the newly inferred DTL track not written, and the superseded one gone with its stamp");
+    check(!block(t.path(), "poseDtl").isEmpty() && block(t.path(), "poseDtl") != dtl0 && !stamp(t.path(), "poseDtl").isEmpty(),
+          "...the newly inferred DTL track written, with its stamp");
 
-    // Re-inferred (the pose stage version moved), setting ON: the new pose is written.
+    // Re-inferred (the pose stage version moved): the new pose is written.
     SwingAnalysis fresh = withDtl(93, 0.55);
     fresh.path.reuse.insert(QStringLiteral("pose"), QStringLiteral("version 1, want 2"));
     fresh.path.reuse.insert(QStringLiteral("poseDtl"), QStringLiteral("no record"));
     outcome.analysis = &fresh;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, PersistOptions{}).ok(), "a re-analysis that re-inferred both, setting on");
+    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, PersistOptions{}).ok(), "a re-analysis that re-inferred both");
     const QJsonObject pose1 = block(t.path(), "pose2d");
     check(!pose1.isEmpty() && pose1 != pose0 && !block(t.path(), "poseDtl").isEmpty(),
           "...the newly inferred tracks written");
 
-    // Re-inferred, setting OFF: the new keypoints are not kept, and the superseded ones go.
-    outcome.analysis = &fresh;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, off).ok(), "the same re-inference, setting off");
-    check(block(t.path(), "pose2d").isEmpty() && block(t.path(), "poseDtl").isEmpty()
-              && stamp(t.path(), "pose").isEmpty() && stamp(t.path(), "poseDtl").isEmpty(),
-          "...no pose and no pose stamps (as a live shot with the setting off)");
 }
 
 // ── Test 12 ───────────────────────────────────────────────────────────────────────────────────
@@ -1284,12 +1333,14 @@ int main()
     testAnalysisOnlyShotGetsAReading(repo);
     testConvertAndSidecar(repo);
     testReadOnlyRefused(repo);
+    testCreateRefusesAnExistingDocument(repo);
     testReanalyseAndPersist(repo);
     testPoseReuseKeepsKeypoints(repo);
     testLowPointTakesTheEffectiveClub(repo);
     testBackfillAnalysisContext(repo);
     testLegacyShotRefResolves();
     testTruthRoundTrip(repo);
+    testClipFileWrittenOnce(repo);
     testArchiveStub(repo);
     testReviewGolferInput(repo);
     testUnresolvedShot();

@@ -112,6 +112,7 @@
 #include "../Stores/swing_paths.h"
 #include "../Stores/swing_zip_exporter.h"
 #include "../Stores/swing_store_repository.h"
+#include "../Stores/capture_writers.h"   // liveCaptureWriters: the video and sensor-stream writers (#379 step 15)
 #include "../Stores/session_store.h"        // SessionRepository's adapter (step 2.2)
 #include "../Stores/session_index_summary.h"   // the index entry's summary's file work, set on the store (5.7a-P1)
 #include "../Stores/recording_loader.h"     // SwingStorePhaseGridReader (by ShotRef, step 2.4; P-3)
@@ -351,6 +352,8 @@ int main(int argc, char *argv[])
     // folder through sessionStore's published folders), so safe from them; static so the static
     // phone-clip filer further down never outlives it.
     static pinpoint::SwingStoreRecordingRepository recordingRepository(sessionStore);
+    // The writers that read the frozen window (#379 step 15): the Shot's first write calls them through the repository.
+    recordingRepository.setCaptureWriters(pinpoint::liveCaptureWriters());
     // THE READING DOOR (RecordingReader, step 1.5; by ShotRef since 2.4): what re-analysis reads a
     // stored shot through, and the shot's phase grid (RecordingReader::phaseGrid; platform refactor P-3).
     static pinpoint::SwingStorePhaseGridReader recordingReader(sessionStore);
@@ -1055,10 +1058,9 @@ int main(int argc, char *argv[])
     ShotProcessor             shotProcessor(&eventBuffer, &cameraManager, &imuManager,
                                             &appSettings, &athleteController,
                                             &sessionController, &shotModel);
-    shotProcessor.setRecordingRepository(&recordingRepository);   // the live join's first write (step 1.5)
     // The learned club-length prior (SET-05, C-7): a live shot asks the Rig to learn it after its analysis, and each
     // freeze reads it from the Rig's parts as they stand (no event: the parts are the Rig's own, never a copy).
-    shotProcessor.attachRig(&rig, &rig.parts());
+    shotProcessor.attachRig(&rig, &rig.parts(), rig.id());   // and its id: the rig a shot is captured on (#379 step 15)
     // The sensors whose best data arrives after the swing (a HackMotion): the gather reserves, polls and collects them
     // through the sensor manager's list, asked afresh at each step of a shot (#394 step 81).
     shotProcessor.setDeferredSources([&imuManager] { return imuManager.deferredSources(); });
@@ -1275,13 +1277,6 @@ int main(int argc, char *argv[])
     // The shot is found, read through its Shot's RecordingSource and written back by Shot::applyAnalysis (EVT-02;
     // refactor step 3.4b-ii), through the Session that holds it; one no Session holds is refused (step 5.1: N1 gone).
     reanalysisController.setShotCommands(&appObject);
-    // Storage → Save pose keypoints, honoured by the write-back as by the live save (asked at each
-    // write, on the GUI thread).
-    reanalysisController.setPersistOptions([&appSettings] {
-        pinpoint::PersistOptions o;
-        o.savePose = appSettings.savePoseKeypoints();
-        return o;
-    });
     // QUITTING DURING A RE-ANALYSIS STOPS IT, AND NOTHING IS WRITTEN (#294): on aboutToQuit, while the application
     // object is still alive, so the job never runs on into ~QCoreApplication's pool wait without it. The swing keeps
     // its previous analysis (ReanalysisController::stopForQuit).
@@ -1995,7 +1990,6 @@ int main(int argc, char *argv[])
     // both.
     static PpcpClipFiler ppcpClipFiler;
     ppcpClipFiler.setLedger(&ppcpHost.ledger());
-    ppcpClipFiler.setRecordingRepository(&recordingRepository);
     ppcpClipFiler.setShotCommands(&appObject);   // a clip's late part is its Shot's completeCapture (3.4b-i)
     // MSG 8.4a — the owed `capture_committed` goes out on the next tick, but a
     // clip that has just been flushed to disk should not wait 20 ms to be

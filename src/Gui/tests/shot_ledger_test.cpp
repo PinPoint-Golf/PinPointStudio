@@ -399,15 +399,18 @@ static void testReviewWriteThrough()
               ShotListModel::clubOptions().contains(after));
     }
 
-    // A shot that never reached disk has nowhere to write through to, and the
-    // contract is that this is harmless rather than an error.
+    // A CARD WITH NO DOCUMENT TAKES NO EDIT (#235 (1); the owner, 28 Nov 2026, #396 step 91): its shot was not saved,
+    // so an edit held on the card would be lost at the next launch without a word. Refused, and said why. (Step 91,
+    // 8cd040b5, made the card refuse and left this check expecting the old in-memory edit: corrected in #379 step 15.)
     {
         ShotListModel mem;
         const int memId = card(mem, QStringLiteral("13:00"), QStringLiteral("7-iron"));
+        QSignalSpy refused(&mem, &ShotListModel::saveFailed);
         mem.setRating(memId, 3);
         mem.setNote(memId, QStringLiteral("in memory only"));
-        checkInt(QStringLiteral("W7 an in-memory shot still holds its rating"),
-                 mem.data(mem.index(0), ShotListModel::RatingRole).toInt(), 3);
+        checkInt(QStringLiteral("W7 a card with no document refuses a rating (it keeps none)"),
+                 mem.data(mem.index(0), ShotListModel::RatingRole).toInt(), 0);
+        checkInt(QStringLiteral("W7b …and says so, for the rating and the note"), int(refused.count()), 2);
     }
 }
 
@@ -518,13 +521,14 @@ static void testLmAnnotationsWriteThrough()
               !reloaded.data(reloaded.index(0), ShotListModel::LmExcludedRole).toBool());
     }
 
-    // In memory only: no folder, nothing to write, nothing goes wrong.
+    // A card with no document takes no edit (step 91, as W7): the board's left-out flag is refused, and said so.
     {
         ShotListModel mem;
         const int memId = card(mem, QStringLiteral("13:00"), QStringLiteral("DRIVER"));
+        QSignalSpy refused(&mem, &ShotListModel::saveFailed);
         mem.setLmExcluded(memId, true);
-        check(QStringLiteral("M19 an in-memory shot still holds its left-out flag"),
-              mem.data(mem.index(0), ShotListModel::LmExcludedRole).toBool());
+        check(QStringLiteral("M19 a card with no document refuses the left-out flag, and says so"),
+              !mem.data(mem.index(0), ShotListModel::LmExcludedRole).toBool() && refused.count() == 1);
     }
 }
 

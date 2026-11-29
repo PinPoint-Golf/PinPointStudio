@@ -328,13 +328,6 @@ QtObject {
           label: qsTr("Save raw camera frames"),           subtitle: qsTr("Stores unprocessed Bayer data alongside encoded clips"),
           itemId: "setting_saveRaw" },
 
-        { panelIndex: 8, panelLabel: qsTr("Storage"),     groupLabel: qsTr("Sensor data"),
-          label: qsTr("Save pose keypoints"),              subtitle: qsTr("The skeleton tracked in every frame — replay overlays and fast re-analysis"),
-          itemId: "setting_savePose" },
-
-        { panelIndex: 8, panelLabel: qsTr("Storage"),     groupLabel: qsTr("Sensor data"),
-          label: qsTr("Save motion sensor streams"),       subtitle: qsTr("Full quaternion and accelerometer data for all enabled motion sensors"),
-          itemId: "setting_saveImu" },
 
         // ── Swing model (panelIndex: 10) ───────────────────────────────────────
         //

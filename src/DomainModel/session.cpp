@@ -186,6 +186,10 @@ WriteResult Session::trashShot(const ShotRef &ref, QString *where)
     Shot *s = shot(ref);
     if (!s)
         return failedWith(QStringLiteral("That shot is not in this session."));
+    // Its first write still running (#379 step 15): its worker reads what capture lent it until it is delivered, so the
+    // Shot is not taken away under it. Wait for the save, then trash it.
+    if (s->captureInFlight())
+        return failedWith(QStringLiteral("That shot is still being saved."));
     const WriteResult r = m_sessions->trashShot(ref, where);
     if (!r.ok())
         return r;   // nothing changed: no event
@@ -204,6 +208,8 @@ WriteResult Session::withdrawShot(const ShotRef &ref)
         return failedWith(QStringLiteral("That shot is not in this session."));
     if (m_announced.contains(ref.swingNumber()))
         return failedWith(QStringLiteral("That shot was saved; it can be trashed, not withdrawn."));
+    if (s->captureInFlight())   // #379 step 15: never under a first write still running
+        return failedWith(QStringLiteral("That shot is still being saved; it is not withdrawn under its save."));
     const WriteResult r = m_sessions->withdrawSwing(ref);
     if (!r.ok())
         return r;   // kept (it holds files, or the lock is held): still in the collection, as on disk

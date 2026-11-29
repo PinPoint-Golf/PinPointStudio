@@ -23,7 +23,7 @@
 // write makes (refusesWrite), the one
 // write every writer ends in (saveDocument), the launch monitor blocks and their derived rows,
 // and the two integrity blocks (imuIntegrityJson / applyImuIntegrity, captureIntegrityJson /
-// applyCaptureIntegrity). The `analysis` block itself is built in swing_doc_analysis.cpp and the
+// applyCaptureIntegrity). The `analysis` block itself is built in Analysis/swing_analysis_detail.cpp and the
 // `summary` block by swing_doc_reader.cpp's summary builders (swing_doc_internal.h); the public
 // API is swing_doc.h. Split out of swing_doc.cpp verbatim (refactor step 1.0, 14 Nov 2026).
 
@@ -66,89 +66,6 @@ using swingdoc_detail::serializeAnalysis;
 using swingdoc_detail::summaryFromRoot;
 using swingdoc_detail::summaryJson;
 
-QJsonObject imuIntegrityJson(const ImuRefusionVerdict &v)
-{
-    return QJsonObject{
-        { QStringLiteral("refusionOk"),     v.ok },
-        { QStringLiteral("worstMaxDeg"),    v.worstMaxDeg },
-        { QStringLiteral("sourcesChecked"), v.sourcesChecked },
-        { QStringLiteral("thresholdDeg"),   v.thresholdDeg },
-        // ⚠ "madgwick" describes the sources that WERE checked, not every IMU lane
-        // in the window. checkImuRefusion skips HackMotion lanes per-source (they
-        // stream their own orientation and cannot be re-fused), so a mixed window
-        // reports on the checkable half only. `sourcesChecked` is the field that
-        // says how many that was, and the block is omitted when it is zero.
-        { QStringLiteral("filter"),         QStringLiteral("madgwick") } };
-}
-
-void applyImuIntegrity(QJsonObject &manifest, const ImuRefusionVerdict *v)
-{
-    // sourcesChecked == 0 is "nothing checkable was present" — a wG3-only window,
-    // say — which is a no-claim outcome exactly as nullptr is, not a pass.
-    if (v && v->sourcesChecked > 0)
-        manifest[QStringLiteral("imuIntegrity")] = imuIntegrityJson(*v);
-    else
-        manifest.remove(QStringLiteral("imuIntegrity"));
-}
-
-QJsonObject captureIntegrityJson(const CaptureIntegrityVerdict &v)
-{
-    QJsonObject o{
-        { QStringLiteral("ok"),             v.ok },
-        { QStringLiteral("camerasChecked"), v.camerasChecked },
-        { QStringLiteral("holes"),          v.holes },
-        { QStringLiteral("framesLost"),     v.framesLost },
-        { QStringLiteral("worstHoleMs"),    v.worstHoleMs },
-        { QStringLiteral("firstHoleUs"),    v.firstHoleUs },
-        { QStringLiteral("preImpact"),      v.preImpact },
-        { QStringLiteral("postImpact"),     v.postImpact },
-        { QStringLiteral("holePeriods"),    v.holePeriods } };
-    // The first hole in ms from impact (+ after): only when there is a hole and impact was known.
-    // Additive (trust stage 6) — the shot.captureHoles record quotes it (manifest_gates.h).
-    if (std::isfinite(v.firstHoleMs))
-        o.insert(QStringLiteral("firstHoleMs"), v.firstHoleMs);
-    // Coverage (issue #53): how far each camera's video falls short of the capture window, and how
-    // many of its frames came before impact. Additive — a block written before it has none of these
-    // keys, and every reader takes their absence as "not judged". Unknowns are left out, never 0.
-    if (v.coverageJudged) {
-        const auto putIfKnown = [](QJsonObject &obj, const char *key, double ms) {
-            if (std::isfinite(ms)) obj.insert(QLatin1String(key), ms);
-        };
-        o.insert(QStringLiteral("edgeToleranceMs"),   v.edgeToleranceMs);
-        o.insert(QStringLiteral("lateStart"),         v.lateStart);
-        o.insert(QStringLiteral("earlyEnd"),          v.earlyEnd);
-        o.insert(QStringLiteral("startsAfterImpact"), v.startsAfterImpact);
-        putIfKnown(o, "windowMs",       v.windowMs);
-        putIfKnown(o, "missingStartMs", v.missingStartMs);
-        putIfKnown(o, "missingEndMs",   v.missingEndMs);
-        if (v.framesBeforeImpact >= 0)
-            o.insert(QStringLiteral("framesBeforeImpact"), v.framesBeforeImpact);
-        QJsonArray cams;
-        for (const CaptureLaneCoverage &c : v.cameras) {
-            QJsonObject co;
-            if (!c.serial.empty()) co.insert(QStringLiteral("serial"), QString::fromStdString(c.serial));
-            putIfKnown(co, "firstFrameMs",   c.firstFrameMs);
-            putIfKnown(co, "lastFrameMs",    c.lastFrameMs);
-            putIfKnown(co, "missingStartMs", c.missingStartMs);
-            putIfKnown(co, "missingEndMs",   c.missingEndMs);
-            if (c.framesBeforeImpact >= 0)
-                co.insert(QStringLiteral("framesBeforeImpact"), c.framesBeforeImpact);
-            cams.append(co);
-        }
-        o.insert(QStringLiteral("cameras"), cams);
-    }
-    return o;
-}
-
-void applyCaptureIntegrity(QJsonObject &manifest, const CaptureIntegrityVerdict *v)
-{
-    // camerasChecked == 0 (no camera lane, or none with enough frames to judge) is a
-    // no-claim outcome exactly as nullptr is — never persisted as "checked and passed".
-    if (v && v->camerasChecked > 0)
-        manifest[QStringLiteral("captureIntegrity")] = captureIntegrityJson(*v);
-    else
-        manifest.remove(QStringLiteral("captureIntegrity"));
-}
 
 namespace {
 
@@ -417,7 +334,7 @@ bool SwingDocWriter::refusesWrite(const QJsonObject &root, WriteResult *out)
 
 WriteResult SwingDocWriter::writeDocument(const QString &swingDir, const QJsonObject &rawManifest,
                                           const analysis::SwingAnalysis *analysis,
-                                          const QString &club, bool savePose)
+                                          const QString &club)
 {
     // A write-back hands in the document on disk: never rewrite one a newer build saved.
     WriteResult refused;
@@ -452,7 +369,7 @@ WriteResult SwingDocWriter::writeDocument(const QString &swingDir, const QJsonOb
         // emit analysis t_us window-relative regardless of the source domain.
         const qint64 t0 = qint64(rawManifest.value(QStringLiteral("clock")).toObject()
                                             .value(QStringLiteral("t0_us")).toDouble());
-        // THE BLOCK, COMPOSED ONCE (swingdoc_detail::analysisBlockFor, swing_doc_analysis.cpp): the DTL
+        // THE BLOCK, COMPOSED ONCE (swingdoc_detail::analysisBlockFor, Analysis/swing_analysis_detail.cpp): the DTL
         // club block's stream named from this manifest's streams[], serializeAnalysis, and the
         // whole-shot gate records re-derived from this manifest's captureIntegrity / imuIntegrity
         // blocks, which both write paths (the live join, the re-analysis write-back) set fresh before
@@ -460,30 +377,6 @@ WriteResult SwingDocWriter::writeDocument(const QString &swingDir, const QJsonOb
         // so the live map and this document cannot be composed two ways. What follows is what only a
         // write has an input for.
         QJsonObject an = swingdoc_detail::analysisBlockFor(*analysis, t0, rawManifest);
-        if (!savePose) {
-            // The user chose not to keep pose keypoints (Storage → Save pose keypoints). The
-            // setting governs NEWLY INFERRED keypoints only (Mark, 14 Nov 2026): a track that this
-            // pass REUSED from the document (analysis.path.reuse "reused" — the version-gated reuse
-            // in reuse_gate.h, which re-runs inference only when the pose stage version changed —
-            // Mark's pose rule) is written back as it came, so re-analysis never deletes keypoints it did
-            // not re-infer. A newly inferred track is dropped, and with it the superseded one the
-            // document held (the analysis block is replaced whole). The stamps go with the tracks:
-            // a stamp promising a pose that is not there would send a version-gated re-analysis
-            // looking for it.
-            const QString reused = QStringLiteral("reused");
-            const bool keepPose    = analysis->path.reuse.value(QStringLiteral("pose")) == reused;
-            const bool keepPoseDtl = analysis->path.reuse.value(QStringLiteral("poseDtl")) == reused;
-            QJsonObject ver = an.value(QStringLiteral("versions")).toObject();
-            if (!keepPose) {
-                an.remove(QStringLiteral("pose2d"));
-                ver.remove(QStringLiteral("pose"));
-            }
-            if (!keepPoseDtl) {
-                an.remove(QStringLiteral("poseDtl"));
-                ver.remove(QStringLiteral("poseDtl"));
-            }
-            if (an.contains(QStringLiteral("versions"))) an.insert(QStringLiteral("versions"), ver);
-        }
 
         // CARRIES THE LAUNCH MONITOR ROWS ACROSS, for the same reason the review block above
         // seeds rather than overwrites: re-analysis owns what it computed and must not evict
@@ -993,6 +886,8 @@ WriteResult SwingDocWriter::writeDeviceOnlySwing(const QString &swingDir,
     // was nothing to capture, and a fabricated span would put a scrubber on a shot with
     // no frames behind it.
     header.window = RecordingHeader::Window{ 0, 0 };
+    // The rig it was made on (#379 step 15): Known, with no rig camera or sensor (none of their data is in it).
+    header.rig = rigReferenceOf(meta.rig, {}, {});
     header.capture = QJsonObject{
         { QStringLiteral("sessionType"), meta.sessionType },
         // Names the launch monitor as what saw this shot, so a reader never has to infer
@@ -1057,6 +952,30 @@ WriteResult SwingDocWriter::writeDeviceOnlySwing(const QString &swingDir,
     // This document just changed underneath any copy writeDocument() kept (takeJustWritten). Drop it:
     // a cached root older than its file would replay the wrong analysis, which is far worse than the
     // parse the cache saves.
+    if (w.ok())
+        clearJustWritten(swingDir);
+    return w;
+}
+
+WriteResult SwingDocWriter::writeHeaderOnlySwing(const QString &swingDir, const DeviceOnlyMeta &meta)
+{
+    RecordingHeader header;
+    header.swing      = RecordingHeader::Identity{ meta.swingId, meta.swingIndex };
+    header.athlete    = RecordingHeader::Athlete{ meta.athleteName, meta.athleteUuid, meta.handedness, 0.0 };
+    header.sessionDir = meta.sessionId;
+    header.rig        = rigReferenceOf(meta.rig, {}, {});
+    header.capture    = QJsonObject{ { QStringLiteral("sessionType"), meta.sessionType } };
+    QJsonObject root = recordingHeaderJson(header, QJsonArray{});
+    if (!meta.club.isEmpty())
+        root[QStringLiteral("review")] = QJsonObject{
+            { QStringLiteral("rating"), 0 },
+            { QStringLiteral("note"),   QString() },
+            { QStringLiteral("club"),   meta.club },
+        };
+    // Into the shot's folder, which its allocation made (a trashed folder is not made again).
+    if (!QFileInfo(swingDir).isDir())
+        return result(WriteResult::Status::Failed, QStringLiteral("no swing folder %1").arg(swingDir));
+    const WriteResult w = saveAs(swingDir, root);
     if (w.ok())
         clearJustWritten(swingDir);
     return w;

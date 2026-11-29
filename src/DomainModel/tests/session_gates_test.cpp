@@ -36,6 +36,7 @@
 //   ctest --test-dir build/tests -R '^session_gates_test$' --output-on-failure
 
 #include "../athlete.h"
+#include "session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../session.h"
 #include "../session_diagnostics.h"
 #include "../shot.h"
@@ -192,7 +193,7 @@ struct Lib {
         for (const Gates &g : swings) {
             Shot *shot = s->addShot();
             if (!shot || !writeDocument(shot->folder(), g)) return {};
-            s->shotDocumentWritten(shot->ref());   // EVT-01
+            pinpoint::SessionTestAccess::announce(*s, shot->ref());   // EVT-01
         }
         SessionDiagnostics *d = s->diagnostics();
         if (!d || !pump([d] { return d->outstanding() == 0; })) return {};

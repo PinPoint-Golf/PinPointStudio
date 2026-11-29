@@ -46,7 +46,7 @@
 #include "../recording_loader.h"
 #include "../swing_doc.h"
 #include "swing_doc_test_writes.h"   // the writes, through RecordingRepository (step 1.4)
-#include "../swing_exporter.h"
+#include "../swing_video_writer.h"
 #include "../swing_store.h"
 #include "../../Analysis/analysis_job_builder.h"
 #include "../../Analysis/effective_context.h"
@@ -532,7 +532,7 @@ void testShotKind()
     RecordingRepository &repo = testdoc::repo();
 
     // A new capture: the exporter's header (with streams, the exporter sets the kind captured:
-    // swing_exporter.cpp), created through the repository as the live join does.
+    // swing_video_writer.cpp), created through the repository as the live join does.
     const SwingExportJob j = exportJob();
     const QJsonArray streams{ QJsonObject{ { QStringLiteral("kind"), QStringLiteral("video") },
                                            { QStringLiteral("alias"), QStringLiteral("FaceOn") } } };

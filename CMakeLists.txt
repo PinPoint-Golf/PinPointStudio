@@ -2884,15 +2884,21 @@ target_sources(PinPointStudio PRIVATE
     src/Stores/athlete_files.h
     src/Vocabulary/Recording/frame_decode.h
     src/Vocabulary/Recording/frame_decode.cpp
-    src/Stores/swing_exporter.h
-    src/Stores/swing_exporter.cpp
+    src/Stores/swing_video_writer.h
+    src/Stores/swing_video_writer.cpp
+    # The shot's sensor streams, their own writer (#379 step 15): the Buffer's window in, `streams[]` entries out.
+    src/Stores/sensor_stream_writer.h
+    src/Stores/sensor_stream_writer.cpp
+    src/Stores/capture_writers.h
+    src/Stores/capture_writers.cpp
     src/Stores/swing_zip_exporter.h
     src/Stores/swing_zip_exporter.cpp
     src/Stores/export_tone.h
     src/Stores/export_tone.cpp
     src/Stores/swing_doc.h
     src/Stores/swing_doc_internal.h
-    src/Stores/dtl_overlay_payload.h
+    src/Analysis/dtl_overlay_payload.h
+    src/Analysis/swing_analysis_detail.h
     src/Stores/session_archiver.h
     src/Stores/session_list_reads.h   # the one session list's kept read (5.7a; cut in 5.7a-P1)
     src/Stores/session_index_summary.h   # the index entry's summary reads (5.7a-P1)
@@ -3573,7 +3579,9 @@ if(PINPOINT_BUILD_TOOLS)
     add_executable(swing_window_parity_test
         src/Analysis/tests/swing_window_parity_test.cpp
         ${_pinpoint_offline_sources}
-        src/Stores/swing_exporter.cpp
+        src/Stores/swing_video_writer.cpp
+        src/Stores/sensor_stream_writer.cpp
+        src/Stores/capture_writers.cpp
         src/Stores/video_encoder.cpp
     )
     pinpoint_configure_offline_target(swing_window_parity_test)
@@ -3593,7 +3601,9 @@ if(PINPOINT_BUILD_TOOLS)
         add_executable(raw_reencode
             tools/swinglab/src/raw_reencode.cpp
             ${_pinpoint_offline_sources}
-            src/Stores/swing_exporter.cpp
+            src/Stores/swing_video_writer.cpp
+            src/Stores/sensor_stream_writer.cpp
+            src/Stores/capture_writers.cpp
             src/Stores/video_encoder.cpp
             src/Stores/ffmpeg_video_encoder.cpp
         )

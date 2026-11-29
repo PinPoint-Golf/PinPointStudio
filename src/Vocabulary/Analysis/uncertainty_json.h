@@ -19,7 +19,7 @@
 #pragma once
 
 // The uncertainty fields' JSON / QVariant spelling, in ONE place so the document writer
-// (swing_doc_analysis.cpp and the per-block writers), the reuse readers (recorded_products.h), the live detail bridge
+// (Analysis/swing_analysis_detail.cpp and the per-block writers), the reuse readers (recorded_products.h), the live detail bridge
 // (shot_processor.cpp) and the reload (disk_replay_source.cpp) cannot drift. Every key is
 // written ONLY when the field was assessed (shaft_uncertainty_propagation_design.md §7), so
 // an uncertainty-off run serialises byte-identically.

@@ -133,7 +133,7 @@ Exceptions, each described in its own section:
   "athlete": { … },         // who
   "capture": { … },         // shot setup + provenance (+ club geometry)
   "analysisContext": { … }, // OPTIONAL — the analysis context recorded (pinpoint.analysisContext/1)
-  "rig":     { … },         // OPTIONAL — the rig it was captured with (pinpoint.rigState/1); read, not yet written
+  "rig":     { … },         // OPTIONAL — the rig it was captured with (pinpoint.rigState/1); in every new first document
   "streams": [ … ],         // video, IMU, ball (and phone clips)
   "thumbnail": { … },       // impact still
   "imuIntegrity":     { … },  // OPTIONAL — IMU re-fusion check
@@ -172,10 +172,10 @@ The document kinds, by writer:
 
 | Kind | Writer | What it has |
 |---|---|---|
-| Capture | exporter + `writeSwingJson` | Everything above that applies. |
-| Analysis-only | `buildSynthManifest` → `SwingExporter::analysisOnlyHeader` + `writeSwingJson` (export failed, analysis worked) | The same header (the one writer), `streams: []`, no `thumbnail`. |
-| Device-only | `writeDeviceOnlySwing` | See "Device-only swings". |
-| Phone-only | `ppcp_clip_filer.cpp` `ensureSwingDocument` | `schema`, `streams` (the phone clip), `summary` — nothing else (no `shotKind`: read by the content rule). Written when a phone clip lands for a shot whose pipeline wrote no document. |
+| Capture | the `Shot`'s first write (#379 step 15): `Shot::recordFirstDocument` → `RecordingRepository::createFromCapture` (`captureHeaderJson`: the video writer's, the sensor-stream writer's and the ball-track writer's entries) | Everything above that applies, the `rig` block included. |
+| Analysis-only | the same, with no stream to keep (no camera written and no sensor lane, the analysis worked) | The same header (the one writer), `streams: []`, no `thumbnail`. |
+| Device-only | `writeDeviceOnlySwing` (through `Shot::completeCapture`) | See "Device-only swings". |
+| Phone-only | `writeHeaderOnlySwing`, through `Shot::completeCapture` when the clip arrives (#379 step 15) | The `Shot`'s own facts — `swing`, `athlete` (name, uuid, handedness), `session.dir`, `capture.sessionType`, `review.club` (the club at its trigger) — the `rig` block (`known`, no entries), then the clip on `streams[]` as a late part. No `shotKind` (read by the content rule), no `clock` or `window`, no analysis. Written when a phone clip arrives for a shot whose pipeline wrote no document; announced (EVT-01). |
 
 **Schema id.** Every document on disk says `pinpoint.swing/2`, from ONE constant (`kSwingDocSchema`, `recording_header.h`): the header writer writes it and `writeSwingJson` stamps it. (Before step 1.2 the exporter's raw manifest and the phone path's placeholder said `/1` in memory and `writeSwingJson` overwrote it; no document on disk ever said `/1`.) `swingDocSchemaVersionOf()` reads the version back; a version above `kSwingDocSchemaVersion` makes the document read-only to this build.
 
@@ -305,7 +305,9 @@ The golfer's popover club (`review.club`) is not folded into the context: it rea
 
 ## `rig` — the rig it was captured with (`pinpoint.rigState/1`)
 
-**Read since 2026-11-28 (#379 step 14); not written yet.** The Recording's rig reference (`Recording::rig`, `src/Vocabulary/Recording/recording.h`; `docs/design/rig_design.md` §4.5): which cameras and sensors made the shot, with their set-up and calibration records, as an embedded copy. Read by `readRigReference()` and spelled by `rigReferenceJson()` (`src/Stores/recording_header.{h,cpp}`); the Recording loader puts it on the loaded Recording. From step 15 the one header writer writes it once, when the shot is created; no later write changes it.
+**Read since 2026-11-28 (#379 step 14); written since 2026-11-29 (#379 step 15).** The Recording's rig reference (`Recording::rig`, `src/Vocabulary/Recording/recording.h`; `docs/design/rig_design.md` §4.5): which cameras and sensors made the shot, with their set-up and calibration records, as an embedded copy. Read by `readRigReference()` and spelled by `rigReferenceJson()` (`src/Stores/recording_header.{h,cpp}`); the Recording loader puts it on the loaded Recording. The one header writer writes it once, in the shot's first document; no later write changes it.
+
+**Writing it (#379 step 15).** Every new first document carries it. A captured shot's (camera, sensors, or analysis alone) is the rig as it was at the shot's window freeze, read once with its devices' facts, narrowed to **every rig camera and sensor whose data went into the shot**: a camera by its video stream (or, when its video failed, its ball track), a sensor placement by its stream. A rig device with no data in the shot (switched off, or enabled but absent, or recording nothing in the window) has no entry, and no enablement flag is read. A device-only or phone-only shot's is the rig as it was at the shot's trigger, `known` with no entries (the phone is not a rig device). `stateId` is the digest of the **whole** rig state at that moment, so the block is a projection of it: **no reader may check a block against its `stateId`** (it cannot be recomputed from one block). A tool or a build with no Rig writes no block.
 
 ```json
 "rig": {
@@ -337,7 +339,7 @@ The golfer's popover club (`review.club`) is not folded into the context: it rea
 | a record | | `rig.json`'s record with no `subject` (the entry's key is the subject): `kind` (`intrinsics`, `extrinsics`, `focus`, `sensorAlignment`), `method` (`factory`, `per_frame`, `solved`, `user_measured`, `estimated_online`, `assumed`, `deviceHeld`), `parameters`, `uncertainty` (σ by name, or `null`: not known), `observedAtUtc` (or `null`), and `evidence` `{ sessionId, fileName }` only when set. A camera record's `parameters` are numbers by name. A `sensorAlignment`'s are `streams[].device`'s names: `role`; `alignA` and `mountM` (`[w, x, y, z]`) with `mountDeviationDeg` and `mountGravityErrorDeg`, all four or none (none: no A and M known); `calibrationSource` and `trunkSolve` when the trunk solve made A and M. A HackMotion's record is `deviceHeld`: A identity, M the unit's mount. |
 
 **Reading it.**
-- **No block** reads as **rig unknown**: the swing was written before the Rig existed, or by a writer that does not know the rig. That is every swing before step 15, the phone-only document until Stage F, and any older build's new document. It is never backfilled.
+- **No block** reads as **rig unknown**: the swing was written before the Rig existed, or by a writer that does not know the rig. That is every swing before step 15, and any older build's new document. It is never backfilled.
 - **A block this build cannot read also reads unknown, as a whole**: a newer tag, a `state` it does not know, an id that is not one, or any entry or record it cannot read (a key, role, kind or method it does not know, a value of the wrong type, A and M without the mount checks). It never reads as known with an entry left out. The loader logs why. A member this build does not know is ignored.
 - **The block is not an analysis input.** The job builder still reads `streams[].setup` and `streams[].device`. The block is not in the input stamp, and it never makes a document read-only: `refusesWrite` does not look at it. Every writer keeps it verbatim, a newer build's block included (`rig_reference_test`, `session_archiver_test`). The change that first makes analysis read the block also adds its tag to `refusesWrite`.
 
@@ -345,7 +347,29 @@ The golfer's popover club (`review.club`) is not folded into the context: it rea
 
 ## `streams`
 
-An array with one entry per camera, IMU lane, ball track or phone clip. `kind` discriminates (`video`, `imu`, `ball`, `pose`); readers skip kinds they do not know.
+An array with one entry per camera, IMU lane, ball track or phone clip. `kind` discriminates (`video`, `imu`, `ball`, `pose`, `videoFailed`); readers skip kinds they do not know.
+
+**Each kind has its own writer (#379 step 15)**: `video` and `videoFailed` the video writer (`swing_video_writer.cpp`), `imu` the sensor-stream writer (`sensor_stream_writer.cpp`: every lane with samples, always), `ball` and `pose` the ball-track writer (`ball_track_writer.cpp`: always), a phone clip the Shot's `completeCapture`. None depends on another having worked.
+
+### `videoFailed` — a camera whose video failed (since 2026-11-29, #379 step 15)
+
+A camera that recorded frames in the window but whose video could not be written (an encoder that would not open, an encode that failed or threw part-way, a finalise failure, an unsupported pixel format, degenerate dimensions, zero frames written) is **kept, with a warning**, never dropped. The other cameras are still written:
+
+| Key | | Meaning |
+|---|---|---|
+| `kind` | `"videoFailed"` | A kind no reader before 2026-11-29 knows, so an older build skips it and the file stays readable. |
+| `alias` | string | The camera's alias, as its `video` entry would have had. |
+| `failed.reason` | string | Why the video failed, in the writer's words. |
+| `source` | object | `serial`, and `pixelFormat`, `width`, `height` when the camera's format is known. |
+| `setup` | object | `perspective`, `mirrored`, `fixedInPlace`, as a `video` entry's; and `ballDetection.searchRoi` when the camera had a hitting-area search box. |
+| `capture` | object, optional | The camera's capture facts (`fps_num`, `fps_den`, exposure, `measuredFps`, tuning, `clockMap`), as a `video` entry's `capture`. |
+| `partialFile` | string, optional | A partial video the encoder left in the folder (it may not play). Referenced, never removed. |
+| `raw` | object, optional | The camera's frames as a raw sidecar, written whatever **Save raw camera frames** says (that setting is for a camera with good video): `file`, `pixelFormat`, `width`, `height`, `stride`, `frameBytes`, `count`, as a `video` entry's `raw`. |
+| `frames` | object, optional | `count` and `t_us` (window-relative), one per raw frame. |
+
+**Re-analysis** reads the failed camera's raw frames as it reads a `video` entry's raw sidecar (`recording_loader.cpp`), so the shot is re-analysed from them and its sensors. A document with no camera video at all (a camera-less shot that kept its sensor lanes) is re-analysed from its sensors; only a document with no frame and no sample is refused.
+
+The shot carries a data warning (`dataWarningDetailFrom`: `videoFailed`, a list of `{alias, reason}`), as a fact that does not take the shot out of the session assessment. The `rig` block lists the camera. Absent: no camera's video failed (and every document before 2026-11-29: such a camera was dropped then).
 
 ### Video stream (`kind: "video"`)
 
@@ -442,6 +466,13 @@ There is no `source`, `encoded`, `capture` or `setup` on this element, so the pi
 ### IMU stream (`kind: "imu"`)
 
 One element per IMU **lane**. A Witmotion is one lane. A HackMotion wG3 is one device with **two lanes** — lower arm and palm — each its own stream (`hm_instance.cpp`).
+
+Every lane with samples in the window is written (since 2026-11-29, #379 step 15: no setting turns it off). **What is not known is said** (since 2026-11-29), with two optional strings on the element:
+
+- `deviceUnknown` — the lane's device was not listed at the window freeze, so there is no `device` block; the samples are kept. The string says why.
+- `unbound` — the lane was recorded but bound to no segment (a HackMotion lane with no frame candidate selected, or one that holds no role). The string says why. It is on the stream only: `analysis.bindings`, an analysis input, is not touched.
+
+Both are absent when the facts are known (and in every document before 2026-11-29). A reader that does not know them ignores them: every reader picks a stream by `kind` and reads its own keys.
 
 ```json
 {
@@ -853,7 +884,7 @@ Added 2026-09-09 for `pose`, `ball` and `shaft`. The producer keys are written o
 | `shoulderTiltVsBend` | `{code}` | the `shoulderTiltVsBend` series (no block of its own) | 2 | Added 2026-11-13. 2 (2026-11-13, FB): the −20° backstop record `body.tiltBendOutOfRange`. Present only when the reading was written: the step after the trunk-sensor precedence in `runProfile` (`shoulder_tilt_vs_bend.h`) found a shoulder plane at the top and a forward bend at address. Not a stage. Never reused: it is the difference of two readings already in the document. |
 | `clubSlotTop` | `{code}` | the `clubSlotTop` series (no block of its own) | 1 | Added 2026-11-13 (plane stack D3). Present only when the reading was written: the step after the run in `runProfile` (`club_slot_top.h`) found the swing plane at address and at P3 and the shoulder plane at address, with a slot at least `club.slotMinWidthDeg` (4°) wide. Not a stage. Never reused: it is a ratio of three readings already in the document. |
 
-The current codes are the `k*StageVersion` constants in `src/Vocabulary/Analysis/analysis_versions.h`, and each bump has a comment there. When **Storage → Save pose keypoints** is off, `pose2d`, `poseDtl`, `versions.pose` and `versions.poseDtl` are all removed at write (since 2026-09-23). A version that promises a pose not in the file would send re-analysis looking for it.
+The current codes are the `k*StageVersion` constants in `src/Vocabulary/Analysis/analysis_versions.h`, and each bump has a comment there. From 2026-09-23 until #379 step 15 (29 Nov 2026), **Storage → Save pose keypoints** off removed `pose2d`, `poseDtl`, `versions.pose` and `versions.poseDtl` at write, so an older document may lack them; the setting is gone and every new write keeps them. A version that promises a pose not in the file would send re-analysis looking for it.
 
 ### `score` (ScoreBreakdown, /3)
 
@@ -1045,7 +1076,7 @@ Consumers truncate to these swing bounds: the replay span, metric grids and the 
 
 Offline pose keypoints, normalized 0..1. **Widened 2026-07-13 (WB0, additive):** `kp` grew `float[51]` → `float[399]` — 133 COCO-WholeBody keypoints. Indices 0–16 are the **unchanged** COCO body joints (identical values to a pre-WB0 file); the tail is purely additive: **17–22 feet** (L bigtoe/smalltoe/heel, R bigtoe/smalltoe/heel), **23–90 face** (68-pt contour), **91–111 left hand** / **112–132 right hand** (21 each: wrist root, then 4 per finger thumb→pinky). `smoothed[].kp`/`tier`/`sigma` widened identically; new `keypointCount` field. Readers use bounded loops, so old 51-float files and new 399-float files load interchangeably (old files leave the tail defaulted).
 
-The block is written by `poseTrackToJson` in `swing_doc_analysis.cpp`, the same serialiser `poseDtl` uses. When **Save pose keypoints** is off, `pose2d` is left out of the file, along with `versions.pose` (see `versions`).
+The block is written by `poseTrackToJson` in `swing_doc_analysis.cpp`, the same serialiser `poseDtl` uses. A document written with the old **Save pose keypoints** off (before #379 step 15) has no `pose2d` and no `versions.pose` (see `versions`); every new write has them.
 
 ```json
 "pose2d": {
@@ -1740,3 +1771,4 @@ Current ids: `pinpoint.swing/2` (the document), `pinpoint.analysis/3` (the `anal
 | 2026-11-14 | Refactor step 1.6. **`analysis.versions.inputs`**, the input stamp (see `versions`): written with every analysis the one job builder made, live and re-analysed, so an analysis with no face-on pose now has a `versions` block holding `inputs` alone. Re-analysis applies the LM board's club correction (`review.clubOverride`), and `path.reuse` gains `club changed` (the shaft and ladder re-run for a corrected club; pose and ball are reused). The Solution Architect's pose rule: `versions.pose.model` / `versions.poseDtl.model` are provenance, no longer compared, so `model changed` is no longer written and a reused pose keeps its recorded identity. `lowPointFromAttack` takes the effective club and `analysisContext.athlete.clubSet` (was the declared club and `athlete.sex`, which no writer sets). Follow-club now rewrites `analysisContext.club` (the followed club's geometry and standard length, no length prior) beside `capture.club`. Additive. |
 | 2026-11-14 | Refactor step 1.7. The step-1 backfill of `analysisContext` (see that section): a one-off migration that writes the block into a pre-step-1 document from its legacy fields and the athlete record's height and club set. Additive; written only by an approved run. |
 | 2026-11-14 | Refactor step 1.8. **`shotKind`** (`"captured"` \| `"deviceOnly"`), the shot kind (R-REC-8): written by the one header writer at creation only where it is true then and stays true: the exporter's manifest with streams writes `"captured"`, `writeDeviceOnlySwing` `"deviceOnly"` for a standalone shot only; the analysis-only shot, the phone-clip placeholder and the device-only rescue of a failed camera shot's folder (which a phone clip may still join) write none. Never changed by a later write. A document without it is classified by `readShotKind()` with the rule every reader used before (no streams and a `launchMonitor` block = device-only), and is not written back, so every document reads as it did before. Additive: no schema bump. |
+| 2026-11-29 | #379 step 15: the **Save pose keypoints** and **Save motion sensor streams** settings are removed (pose tracks and sensor streams always written); a camera whose video failed is recorded as a `videoFailed` stream with its kept data; the `rig` block is written in every new first document.; an `imu` element may say `deviceUnknown` and `unbound`. |

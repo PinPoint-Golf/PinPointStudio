@@ -630,7 +630,7 @@ void LaunchMonitorController::followDeviceClub(const LaunchMonitorReading &r)
 QJsonObject LaunchMonitorController::captureClubFor(const QString &club) const
 {
     // The same fields, from the same bag record, as the capture path (ShotProcessor's export job →
-    // swing_exporter.cpp). No length prior: that is the live fuse's state for the club the swing
+    // swing_video_writer.cpp). No length prior: that is the live fuse's state for the club the swing
     // was analysed with, and re-analysis without one is the supported "cold key" case. A club
     // missing from the bag writes its name alone, and re-analysis takes its standard length.
     QVariantMap rec;

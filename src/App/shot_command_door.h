@@ -116,7 +116,11 @@ public:
                                           const QJsonObject &followedClub, bool *clubReplaced,
                                           const DeviceOnlyMeta *ifNoDocument = nullptr) = 0;
     virtual ForwardResult completeCapture(const QString &sessionFolder, const ShotRef &shot,
-                                          const StreamArrival &arrival) = 0;
+                                          const StreamArrival &arrival, bool firstIfNone = false) = 0;
+    // A phone clip's bytes into its Shot's folder (Shot::storeClip, FILE-SHOT-06; #379 step 15): the filer writes
+    // nothing itself. `fileName` is the clip's name in the folder.
+    virtual ForwardResult storeClip(const QString &sessionFolder, const ShotRef &shot, const QString &fileName,
+                                    const QByteArray &bytes) = 0;
     virtual ForwardResult setMarkupTruth(const QString &sessionFolder, const ShotRef &shot, TruthView view,
                                          const QJsonObject &truth) = 0;
     // The markup truth as the Shot reads it now (Shot::markupTruth; refactor 5.7d). nullopt: not reached.

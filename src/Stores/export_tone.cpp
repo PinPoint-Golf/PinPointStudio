@@ -34,7 +34,7 @@ namespace {
 
 constexpr int kPerspectiveFaceOn = 2;   // recording::Perspective::FaceOn (perspective.h)
 constexpr int kPerspectiveImpact = 4;   // recording::Perspective::Impact
-constexpr int kThumbJpegQuality  = 85;  // as swing_exporter.cpp writeThumbnail writes it
+constexpr int kThumbJpegQuality  = 85;  // as swing_video_writer.cpp writeThumbnail writes it
 
 bool isRawBayerStream(const QJsonObject &s)
 {

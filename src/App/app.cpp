@@ -135,9 +135,16 @@ ForwardResult App::completeCapture(const ShotRef &shot, const lm::LaunchMonitorR
                    [&](Shot &s) { return s.completeCapture(reading, followedClub, clubReplaced, ifNoDocument); });
 }
 
-ForwardResult App::completeCapture(const QString &sessionFolder, const ShotRef &shot, const StreamArrival &arrival)
+ForwardResult App::completeCapture(const QString &sessionFolder, const ShotRef &shot, const StreamArrival &arrival,
+                                   bool firstIfNone)
 {
-    return forward(shotAt(sessionFolder, shot), [&](Shot &s) { return s.completeCapture(arrival); });
+    return forward(shotAt(sessionFolder, shot), [&](Shot &s) { return s.completeCapture(arrival, firstIfNone); });
+}
+
+ForwardResult App::storeClip(const QString &sessionFolder, const ShotRef &shot, const QString &fileName,
+                             const QByteArray &bytes)
+{
+    return forward(shotAt(sessionFolder, shot), [&](Shot &s) { return s.storeClip(fileName, bytes); });
 }
 
 ForwardResult App::setMarkupTruth(const QString &sessionFolder, const ShotRef &shot, TruthView view,

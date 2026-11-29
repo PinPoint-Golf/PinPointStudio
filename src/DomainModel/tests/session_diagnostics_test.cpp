@@ -56,6 +56,7 @@
 //   ctest --test-dir build/tests -R '^session_diagnostics_test$' --output-on-failure
 
 #include "../athlete.h"
+#include "session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../session.h"
 #include "../session_diagnostics.h"
 #include "../shot.h"
@@ -318,7 +319,7 @@ struct Rig {
         if (!shot) return nullptr;
         QFile::copy(fixture(doc), QDir(shot->folder()).filePath(QStringLiteral("swing.json")));
         fake->set(shot->swingNumber(), spec);
-        s->shotDocumentWritten(shot->ref());   // EVT-01
+        pinpoint::SessionTestAccess::announce(*s, shot->ref());   // EVT-01
         return shot;
     }
     QString folderOf(const SessionId &id) const { const auto e = store.open(id); return e ? e->folder : QString(); }
@@ -1652,7 +1653,7 @@ static void testRowCaptureInstant()
         f.open(QIODevice::ReadWrite);
         f.setFileTime(QDateTime(QDate(2020, 1, 1), QTime(0, 0), QTimeZone::UTC), QFileDevice::FileModificationTime);
     }
-    s->shotDocumentWritten(shot->ref());
+    pinpoint::SessionTestAccess::announce(*s, shot->ref());
     SessionDiagnostics *d = s->diagnostics();
     Rig::settled(d);
     const KeptShot *k = d ? d->kept(shot->swingNumber()) : nullptr;

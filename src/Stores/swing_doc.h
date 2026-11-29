@@ -24,7 +24,7 @@
 //                           applyCaptureIntegrity); the launch monitor blocks and derived rows
 //   swing_doc_reader.cpp    SwingDocReader; dataWarningDetailFrom, overallScoreFromAnalysis,
 //                           insertDtlTopOutOfView, swingDeviceTokens; the summary and its sidecar
-//   swing_doc_analysis.cpp  the `analysis` block, composed from the per-block serialisers beside
+//   Analysis/swing_analysis_detail.cpp  the `analysis` block, composed from the per-block serialisers beside
 //                           their producers (step 1.3a): serializeAnalysis (internal),
 //                           analysisFromDocument / analysisReadOriginUs, the forwarder
 //                           poseTrackToJson, and analysisBlockFor (internal)
@@ -36,6 +36,7 @@
 #include "swing_store.h"
 #include "../Vocabulary/Common/sidecar_policy.h"   // SidecarPolicy (refactor 3.7-0)
 #include "../DomainModel/recording_repository.h"   // WriteResult, ReviewEdit, StreamArrival, DeviceOnlyMeta
+#include "../Analysis/swing_analysis_detail.h"     // the analysis block, its projection, the integrity blocks
 
 #include <QJsonObject>
 #include <QString>
@@ -51,106 +52,9 @@ struct ImuRefusionVerdict;   // IMU/imu_refusion_check.h — by pointer, so this
 struct CaptureIntegrityVerdict;   // Analysis/capture_integrity_check.h — same reason.
 class  SwingStoreRecordingRepository;   // swing_store_repository.h — the one writer (friend below)
 
-// ── The swing.json "imuIntegrity" block ──────────────────────────────────────
-//
-// Two producers write this block — the live capture join (ShotProcessor) and the
-// re-analysis write-back — so it is spelled ONCE here rather than inline at each.
-// The block's fields are subtle enough that two hand-rolled copies would drift:
-// `filter` describes the sources that WERE checked, not every IMU lane in the
-// window, and `sourcesChecked` is the field that says how many that was.
-QJsonObject imuIntegrityJson(const ImuRefusionVerdict &v);
-
-// A pose track in the `analysis.pose2d` shape: { camera, keypointCount, frames,
-// [decode], [cropRect], [smoothed], [adaptFallbacks], [synth] }. ONE builder for
-// the face-on `pose2d` and the down-the-line `poseDtl` blocks, so every reader
-// parses one shape: it forwards to the block's serialiser,
-// poseTrackToAnalysisJson (Pose/pose_track_json.h). Times go through the one rule,
-// windowTimeUs (absolute ≥ windowT0 made relative, relative passes through; 0 keeps the
-// live domain). The caller skips an empty track — this writes what it is given.
-QJsonObject poseTrackToJson(const analysis::PoseTrack2D &t, qint64 windowT0);
-
-// ── One time base (refactor step 1.3a; information_model.md §7, IM-2) ────────────────────────
-// A swing document's analysis is window time and says so: `analysis.timeBase: "window"`.
-// analysisReadOriginUs is THE ONE PLACE a document without the key (written before step 1.3a)
-// is guessed: 0 for a stamped document (read as written), else its clock.t0_us, through which
-// the one rule (windowTimeUs, swing_analysis.h) takes an absolute value to window time and
-// leaves a relative one alone. Every per-block typed reader takes that origin.
-qint64 analysisReadOriginUs(const QJsonObject &root);
-
-// The document's `analysis` block read back TYPED (TimeBase::Window), through the per-block
-// readers and analysisReadOriginUs — an old absolute-time document and its rebased twin read to
-// the same values. Reading never rewrites the document. Not read back (writer-only blocks):
-// assessment, timings, bindings, clubDtl, club3d, skeleton3d, addressMarks.
-analysis::SwingAnalysis analysisFromDocument(const QJsonObject &root);
-
-// ── The one projection (refactor step 1.3b; audit H-01) ──────────────────────────────────────────
-// The QML map a shot's analysis is shown from — ShotListModel's analysisDetail role, ShotReplay's
-// analysisDetail, ShotProcessor's replayAnalysisDetail — built from the DISK FORM of the analysis
-// block, so a live, a replayed and a reloaded shot read one map, key for key. Window time: `originUs`
-// is analysisReadOriginUs(root), through which every instant goes by windowTimeUs (a stamped
-// document is copied as written). Keys: tier, overall, series (= analysis.metrics), phases, the
-// score's siblings (pattern, blended, resemblance, interval, perRegion, perPhase), segmentation,
-// pose2d, club, ball, impact, bindings, timings, kinematicSequence, gatesVersion + gates,
-// addressMarks, and `dtl` (dtl_overlay_payload.h) — each present when its block is.
-QVariantMap analysisDetailFor(const QJsonObject &analysis, qint64 originUs);
-// The same from a document root; empty when it has no `analysis` block.
-QVariantMap analysisDetailForDocument(const QJsonObject &root);
-// A live shot's map: its in-memory analysis composed into the disk form the document gets
-// (`windowT0Us` = the capture window's start on the analysis' clock; `manifest` names the DTL stream
-// and carries the integrity blocks the whole-shot gate records come from), then the one projection.
-// Equal to the reloaded document's map, except that the "Save pose keypoints" choice drops the pose
-// tracks from the file and not from the live map.
-QVariantMap liveAnalysisDetail(const analysis::SwingAnalysis &a, qint64 windowT0Us, const QJsonObject &manifest);
-
-// Patch a manifest that is about to be written back so its "imuIntegrity" block
-// reflects THIS pass rather than whatever capture concluded.
-//
-// ⚠ nullptr REMOVES THE KEY, AND THAT IS THE WHOLE POINT. Before this existed the
-// block was written once at capture and then rode through every re-analysis
-// verbatim (the document write replaces only schema/review/analysis), so a verdict
-// reached by a build that could not yet tell a host-fused lane from a wG3 became
-// permanent — the ⚠ badge on eleven perfectly good 2026-08-18 wrist swings. A
-// caller that could not establish the capture-time filter, or found no checkable
-// lane, passes nullptr and the document then makes NO claim. "Not checkable" must
-// never be persisted as "checked and passed".
-void applyImuIntegrity(QJsonObject &manifest, const ImuRefusionVerdict *v);
-
-// ── The swing.json "captureIntegrity" block ──────────────────────────────────
-//
-// Frame-timestamp holes in the camera lanes (capture_integrity_check.h): the
-// 2026-08-18 s3 stall that lost ~80 frames after impact and left the user none
-// the wiser — and, since issue #53, each lane's coverage of the capture window
-// (missing at the start / end, frames before impact, per camera; additive keys,
-// absent from older blocks). Same two producers, same lifecycle as imuIntegrity:
-// nullptr or a verdict that checked no camera REMOVES the block, so a re-analysis
-// can only ever replace or withdraw a claim, never inherit one.
-QJsonObject captureIntegrityJson(const CaptureIntegrityVerdict &v);
-void applyCaptureIntegrity(QJsonObject &manifest, const CaptureIntegrityVerdict *v);
-
-// The per-shot DATA WARNING, read from both integrity blocks of a manifest. Empty
-// when neither block warns. Otherwise { capture: bool, imu: bool, holes, framesLost,
-// worstHoleMs, preImpact, postImpact, worstMaxDeg } plus, only when true, the short-clip
-// facts { startsAfterImpact, lateStart + missingStartMs, earlyEnd + missingEndMs } (issue #53).
-// A late start or early end alone carries those facts WITHOUT `capture`: a ⚠, not an exclusion
-// — facts, not sentences, so the QML tooltip and the session ledger word it themselves.
-// The one place the rule "which blocks constitute a warning" is spelled; readSwingJson
-// and the live join both call it.
-QVariantMap dataWarningDetailFrom(const QJsonObject &manifest);
-
-// The swing's overall score out of a stored "analysis" block, in either shape it has
-// been written: a bare int (pinpoint.analysis/2) or the ScoreBreakdown object whose
-// "overall" it is (/3+, serializeScore). 0 when the block has no score.
-// The one place that rule is spelled — every reader of a stored score calls it (the summary,
-// the full reader, the replay and the data viewer's Properties row), so none can fall back
-// to `score.toInt()` and read a /3 object as 0.
-int overallScoreFromAnalysis(const QJsonObject &analysis);
-
-// The down-the-line top-out-of-view fact (analysis.clubDtl.summary.topOutOfView)
-// as the three dataWarningDetail keys — dtlTopOutOfView, dtlHandsFromTopPx,
-// dtlClubPx (px, rounded) — spelled once so the on-disk read above and the live
-// join (shot_processor.cpp, which has the track in memory, not the JSON) agree.
-// Never sets `capture`/`imu`: it does not exclude the shot from the assessment.
-void insertDtlTopOutOfView(QVariantMap &detail, double handsFromTopPx, double clubPx);
+// The analysis block's composition and its one projection, the integrity blocks and the card's data warning are
+// pure JSON, and live in the Analysis folder (#379 step 15: so capture, which writes no file, reaches them with no
+// store): swing_analysis_detail.h, included here so this header's readers see them as before.
 
 // The single, unified per-shot document. Raw capture manifest and derived analysis
 // live in ONE swing.json — no separate analysis.json.
@@ -203,15 +107,13 @@ private:
     // review block. WITHOUT IT a camera swing recorded its club nowhere a reader looked,
     // and every shot the user never rated read back as the club_vocabulary.h stub.
     //
-    // `savePose` false (AppSettings savePoseKeypoints off) omits the pose tracks — analysis.pose2d
-    // and poseDtl, about half of a document — and their version stamps, so re-analysis knows to
-    // re-run pose rather than reuse a track that is not there. The replay then has no skeleton.
+    // The pose tracks are always written (#379 step 15: the "Save pose keypoints" setting is removed).
     //
     // THE WHOLE-SHOT GATE RECORDS (manifest_gates.h) are appended here, and only here: re-derived
     // from rawManifest's captureIntegrity / imuIntegrity blocks on every write.
     static WriteResult writeDocument(const QString &swingDir, const QJsonObject &rawManifest,
                                      const analysis::SwingAnalysis *analysis,
-                                     const QString &club, bool savePose);
+                                     const QString &club);
 
     // Write-through of the golfer's review edits into an existing document: reads the doc, MERGES
     // the edit into the additive "review" block (ReviewEdit, recording_repository.h), atomic
@@ -371,6 +273,13 @@ private:
     static WriteResult writeDeviceOnlySwing(const QString &swingDir,
                                             const lm::LaunchMonitorReading &reading,
                                             const DeviceOnlyMeta &meta);
+
+    // THE PHONE-ONLY SHOT'S FIRST DOCUMENT (#379 step 15; F2): a shot capture wrote no document for, whose first part is a
+    // phone clip. Its Shot's own facts (`meta`: its identity, its golfer and handedness, its club and its session type,
+    // the rig) and no stream yet: the clip is recorded on it next, as a late part. The club is written as
+    // writeDeviceOnlySwing writes it (review.club), so a reading that lands later folds into it the same way. No kind is
+    // recorded (the content rule reads it), no clock or window (nothing of the window is in it), and no analysis.
+    static WriteResult writeHeaderOnlySwing(const QString &swingDir, const DeviceOnlyMeta &meta);
 
     // Convert a JSON-era swing to swing.ppsw, with this writer's `summary` block, and prove it
     // before deleting anything (SwingStore::convertDir). The library conversion — in-app and

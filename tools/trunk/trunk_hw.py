@@ -22,7 +22,7 @@ Inputs
         t_us,ax,ay,az,gx,gy,gz,qw,qx,qy,qz
     t_us = host-arrival micros (bursty BLE), accel g, gyro deg/s, sensor frame.
   * Swing documents (swing.ppsw / swing.json), read ONLY through tools/pp_swingdoc.py.
-    IMU lanes are doc["streams"][kind=="imu"] (src/Stores/swing_exporter.cpp ~570-830):
+    IMU lanes are doc["streams"][kind=="imu"] (src/Stores/sensor_stream_writer.cpp):
     source.serial, device{outputRateHz, role, roleName, ...}, samples{t_us, data[[ax ay az gx gy
     gz qw qx qy qz]]}.
   * swinglab refusion output refusion.json (pinpoint.refusion/1).
@@ -30,9 +30,9 @@ Inputs
 
 TIME BASE (checked in the source, 17 Oct 2026). IMU samples.t_us and the face-on pose
 analysis.pose2d.frames[].t_us are on ONE clock: both are EventBuffer host-monotonic stamps made
-window-relative by subtracting the same t0 = window.startTimestampUs() (swing_exporter.cpp:141,
-:305 video, :605 IMU; poseTrackToJson in swing_doc_analysis.cpp subtracts the same windowT0 through
-windowTimeUs and passes already-relative values through). Pose frames carry their video frame's stamp, which marks
+window-relative by subtracting the same t0 = window.startTimestampUs() (SwingVideoWriter::run in
+swing_video_writer.cpp for video, SensorStreamWriter in sensor_stream_writer.cpp for IMU; poseTrackToJson in
+src/Analysis/swing_analysis_detail.cpp subtracts the same windowT0 through windowTimeUs and passes already-relative values through). Pose frames carry their video frame's stamp, which marks
 exposure END (memory note camera-timestamps-from-the-camera); IMU stamps mark host ARRIVAL. So the
 domains agree and the hop offset measures exactly the physical lag between the two kinds of
 stamp — BLE latency plus burst queueing minus the exposure-end convention.

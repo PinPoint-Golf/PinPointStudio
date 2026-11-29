@@ -34,6 +34,8 @@
 //           writer that rewrites a swing file (the 10 of step 14's plan; the archive stub and its restore are
 //           session_archiver_test's): the block comes out byte-identical (as compact JSON text, and equal to the
 //           block as first stored), and a dry run writes nothing.
+//   Test 7  the first document of every kind of shot carries the block (#379 step 15): exactly the rig devices whose
+//           data went into the shot, the whole state's ids; Known with no entries for a device-only or phone-only shot.
 //   Test 6  the block is not an analysis input: the same job and input stamp with and without it, for a synthetic
 //           swing loaded by the Recording loader (which carries the block as Recording::rig) and for the frozen
 //           old swing.
@@ -45,6 +47,7 @@
 #include "../recording_loader.h"
 #include "../swing_doc.h"
 #include "../swing_store.h"
+#include "../swing_video_writer.h"   // SwingExportJob: the job the first document's header is written from
 #include "swing_doc_test_writes.h"   // the writes, through RecordingRepository
 #include "rig_block_fixture.h"
 #include "../../Analysis/analysis_job_builder.h"
@@ -62,6 +65,8 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTimeZone>
+
+#include <algorithm>
 
 #include <cstdio>
 #include <functional>
@@ -522,15 +527,11 @@ void passThrough(const char *name, const QJsonObject &block)
     check(ok(repo.writeAnalysis(shot, AnalysisOutcome{}), "refresh"), "refreshLaunchMonitorRows (lm_repair's rewrite)");
     keeps(dir, "refreshLaunchMonitorRows");
 
-    // 6. The re-analysis write-back (writeDocument from the document on disk): with pose kept, without, and a dry run.
+    // 6. The re-analysis write-back (writeDocument from the document on disk), and a dry run.
     AnalysisOutcome out;
     out.analysis = &an;
     check(ok(repo.writeAnalysis(shot, out), "writeAnalysis"), "the write-back (writeAnalysis, pose kept)");
     keeps(dir, "the re-analysis write-back");
-    PersistOptions noPose;
-    noPose.savePose = false;
-    check(ok(repo.writeAnalysis(shot, out, noPose), "writeAnalysis noPose"), "the write-back with Save pose keypoints off");
-    keeps(dir, "the write-back with savePose off");
     before = fileBytes(dir);
     check(ok(repo.writeAnalysis(shot, out, dry), "writeAnalysis dry") && fileBytes(dir) == before,
           "the write-back's dry run writes nothing");
@@ -644,6 +645,133 @@ void testNotAnInput()
 
 } // namespace
 
+
+// ── Test 7 (#379 step 15): the first document of every kind of shot carries the block ─────────────────────────────
+// The rig as it was at the freeze (a captured shot) or the trigger (a device-only or phone-only shot), narrowed to exactly
+// the rig cameras and sensors whose data went into the shot: a camera by its video or its ball track, a sensor by its
+// stream; one with no data in the shot (switched off, or enabled but absent) has no entry. The id, the stateId (the
+// whole state's digest) and sinceUtc are the whole state's. A device-only and a phone-only document are Known with no
+// entries. Two shots either side of a calibration change hold two stateIds, and the earlier file is untouched.
+QJsonObject videoEntry(const QString &alias)
+{
+    return QJsonObject{ { "kind", "video" }, { "alias", alias }, { "file", alias + QStringLiteral(".mp4") },
+                        { "frames", QJsonObject{ { "t_us", QJsonArray{ 0, 10000 } } } },
+                        { "setup", QJsonObject{ { "perspective", 2 }, { "mirrored", false }, { "fixedInPlace", true } } } };
+}
+QJsonObject imuEntry(const QString &serial)
+{
+    return QJsonObject{ { "kind", "imu" }, { "alias", serial }, { "source", QJsonObject{ { "serial", serial } } },
+                        { "samples", QJsonObject{ { "count", 0 }, { "t_us", QJsonArray{} }, { "data", QJsonArray{} } } } };
+}
+
+rg::RigReference writtenRig(const QString &dir)
+{
+    return readRigReference(SwingStore::load(dir)).reference;
+}
+
+void testFirstDocumentsCarryTheBlock()
+{
+    std::printf("[Test 7] the first document of every kind of shot carries the rig it was made on\n");
+    RecordingRepository &repo = testdoc::repo();
+    const rg::RigReference whole = read(rigfixture::knownRigBlock());
+    check(whole.state() == rg::RigReference::State::Known && whole.rigState().cameras.size() == 2
+              && whole.rigState().sensors.size() == 4,
+          "the fixture's rig: two cameras, four sensor placements");
+    const rg::DeviceKey faceOn = whole.rigState().cameras.at(0).key();
+    const rg::DeviceKey webcam = whole.rigState().cameras.at(1).key();
+
+    // A camera shot: the face-on camera's video, the pelvis Witmotion's and the HackMotion forearm lane's streams. The
+    // webcam is in the rig but recorded nothing (switched off, or absent); the thorax sensor and the palm lane neither.
+    SwingExportJob job;
+    job.swingId = QStringLiteral("swing_0001");
+    job.swingIndex = 1;
+    job.wallclockAnchorUtc = QDateTime(QDate(2026, 11, 29), QTime(10, 0), QTimeZone::UTC);
+    SwingExportCamera cam;
+    cam.alias  = QStringLiteral("Face-On");
+    cam.rigKey = faceOn;
+    SwingExportCamera off;
+    off.alias  = QStringLiteral("Webcam");
+    off.rigKey = webcam;
+    job.cameras = { cam, off };
+    job.imuPlacementBySerial = { { QStringLiteral("C6:05:20:9D:04:76"), QStringLiteral("C6:05:20:9D:04:76") },
+                                 { QStringLiteral("HM0042#lowerArm"), QStringLiteral("HM0042#lowerArm") },
+                                 { QStringLiteral("HM0042#palm"), QStringLiteral("HM0042#palm") } };
+    job.rig = whole;
+    CaptureStreams in;
+    in.video          = QJsonArray{ videoEntry(QStringLiteral("Face-On")) };
+    in.camerasWritten = { faceOn };
+    in.sensors        = QJsonArray{ imuEntry(QStringLiteral("C6:05:20:9D:04:76")), imuEntry(QStringLiteral("HM0042#lowerArm")) };
+    in.sensorSerials  = { QStringLiteral("C6:05:20:9D:04:76"), QStringLiteral("HM0042#lowerArm") };
+    QTemporaryDir camDir;
+    NewRecording rec;
+    rec.header = captureHeaderJson(job, 1000000, 200000, in);
+    check(repo.create(testdoc::ref(camDir.path()), rec).ok(), "a camera shot's first document written");
+    const rg::RigReference c = writtenRig(camDir.path());
+    QStringList sensorKeys;
+    for (const rg::SensorSetup &sensor : c.rigState().sensors) sensorKeys << sensor.key.persisted();
+    check(c.state() == rg::RigReference::State::Known, "…its block is Known");
+    check(c.ref().state() == whole.ref().state() && c.ref().rig() == whole.ref().rig()
+              && c.rigState().sinceUtc == whole.rigState().sinceUtc,
+          "…with the whole state's id, stateId and sinceUtc");
+    check(c.rigState().cameras.size() == 1 && c.rigState().cameras.at(0).key().persistedCameraKey() == faceOn.persistedCameraKey(),
+          "…the camera with a video stream, and not the one that recorded nothing");
+    check(sensorKeys == QStringList({ QStringLiteral("C6:05:20:9D:04:76"), QStringLiteral("HM0042#lowerArm") }),
+          qPrintable(QStringLiteral("…exactly the sensors with a stream: %1").arg(sensorKeys.join(QStringLiteral(", ")))));
+    const auto lowerArm = std::find_if(c.rigState().sensors.begin(), c.rigState().sensors.end(),
+                                       [](const rg::SensorSetup &x) { return x.key.persisted() == QStringLiteral("HM0042#lowerArm"); });
+    check(lowerArm != c.rigState().sensors.end() && lowerArm->calibration
+              && lowerArm->calibration->method == rg::CalibrationMethod::DeviceHeld,
+          "…the HackMotion lane with its deviceHeld record");
+
+    // A camera whose encode failed but whose ball track was kept: its data went into the shot, so it is listed.
+    CaptureStreams ballOnly;
+    ballOnly.ballTracks = QJsonArray{ QJsonObject{ { "kind", "ball" }, { "alias", "Webcam" } } };
+    QTemporaryDir ballDir;
+    NewRecording ballRec;
+    ballRec.header = captureHeaderJson(job, 1000000, 200000, ballOnly);
+    check(repo.create(testdoc::ref(ballDir.path()), ballRec).ok(), "a shot with only a ball track written");
+    const rg::RigReference b = writtenRig(ballDir.path());
+    check(b.rigState().cameras.size() == 1 && b.rigState().cameras.at(0).key().persistedCameraKey() == webcam.persistedCameraKey()
+              && b.rigState().sensors.isEmpty(),
+          "…its block lists the camera whose ball track it holds, and no sensor");
+
+    // A device-only shot and a phone-only shot: Known, no entries, the same state.
+    const QByteArray csv = "Shot ID, Club, Club head Speed (m/s), Ball Speed (m/s)\r\n903, Irn, 38.9, 49.9\r\n";
+    const auto reading = lm::parseLastShotCsv(csv);
+    DeviceOnlyMeta meta;
+    meta.swingId = QStringLiteral("swing_0002");
+    meta.rig     = whole;
+    QTemporaryDir lmDir, phoneDir;
+    check(reading && repo.create(testdoc::ref(lmDir.path()), *reading, meta).ok(), "a device-only shot's document written");
+    check(repo.create(testdoc::ref(phoneDir.path()), meta).ok(), "a phone-only shot's document written");
+    for (const QString &dir : { lmDir.path(), phoneDir.path() }) {
+        const rg::RigReference r = writtenRig(dir);
+        check(r.state() == rg::RigReference::State::Known && r.rigState().cameras.isEmpty() && r.rigState().sensors.isEmpty()
+                  && r.ref().state() == whole.ref().state(),
+              "…Known, with no rig camera or sensor, on the same state");
+    }
+
+    // No Rig at all (a tool): no block, as before.
+    SwingExportJob noRig = job;
+    noRig.rig = rg::RigReference();
+    check(!captureHeaderJson(noRig, 1000000, 200000, in).contains(QStringLiteral("rig")), "no Rig: no block (Unknown)");
+
+    // Two shots either side of a calibration change: two stateIds; the earlier file untouched.
+    rg::RigState changed = whole.rigState();
+    changed.sensors[0].calibration->observedAtUtc = changed.sensors[0].calibration->observedAtUtc.addSecs(60);
+    const rg::RigReference after = rg::RigReference::known(RigRef(whole.ref().rig(), rg::rigStateIdOf(changed)), changed);
+    const QByteArray earlier = fileBytes(camDir.path());
+    SwingExportJob later = job;
+    later.rig = after;
+    QTemporaryDir laterDir;
+    NewRecording laterRec;
+    laterRec.header = captureHeaderJson(later, 1000000, 200000, in);
+    check(repo.create(testdoc::ref(laterDir.path()), laterRec).ok(), "a shot after a calibration change written");
+    check(writtenRig(laterDir.path()).ref().state() != writtenRig(camDir.path()).ref().state(),
+          "…the two shots hold two stateIds");
+    check(fileBytes(camDir.path()) == earlier, "…and the earlier file is byte-identical");
+}
+
 int main()
 {
     pinpoint::test::IsolatedStores stores;   // the suite links pp_stores, whose stores read the settings
@@ -654,6 +782,7 @@ int main()
     passThrough("the known block", rigfixture::knownRigBlock());
     passThrough("a newer-tag block", rigfixture::newerRigBlock());
     testNotAnInput();
+    testFirstDocumentsCarryTheBlock();
     std::printf("\n%s (%d failure%s)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

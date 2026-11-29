@@ -31,13 +31,15 @@
 //   addShot()     allocate → create → returns the Shot (DEC-142; "create" here is the Shot object: DEC-142's
 //                 wording is JUDGEMENT-CALLS J-15's): the next swing number and its folder through
 //                 SessionRepository::allocateSwing (the one allocator: DEC-157), then the Shot, added to the
-//                 collection. Capture then writes the shot's document through RecordingRepository::create, as
-//                 it does today. The allocation (its folder and names) is handed back to the capture service,
-//                 which writes the shot's media into that folder itself until the platform refactor (capture)
-//   shotDocumentWritten(ref)   EVT-01, AT THE MOMENT D19 PICKS (DEC-168): when capture's document write has
-//                 landed, not at the allocation. Capture reports it, on this thread; the first report for
-//                 a shot in the collection emits shotAdded once, any later one nothing
-//   withdrawShot(ref)   a shot allocated at its trigger and dropped before anything of it was written: its still-empty
+//                 collection. The Shot then writes its first document and its media itself, from what capture
+//                 hands it (its first-write command: Shot::recordMedia, recordFirstDocument; R-REC-1, #379 step
+//                 15); capture writes nothing into the folder. The allocation's names are handed back to capture
+//                 for its log and its job's identity only
+//   shotDocumentWritten(ref)   EVT-01, AT THE MOMENT D19 PICKS (DEC-168): when the shot's first document has
+//                 landed, not at the allocation. ITS SHOT REPORTS IT (private: Shot is its friend), on this thread;
+//                 the first report for a shot in the collection emits shotAdded once, any later one nothing
+//   withdrawShot(ref)   (never under a first write still running, nor trashShot: #379 step 15) a shot allocated at
+//                 its trigger and dropped before anything of it was written: its still-empty
 //                 folder removed through SessionRepository::withdrawSwing, its number kept issued; no event, never
 //                 for an announced shot (#396 step 90; LC-SHOT "allocation withdrawn")
 //   trashShot(ref)   the swing to the trash, its number kept as the high-water, both through
@@ -148,7 +150,6 @@ public:
     // `trigger`: what the shot carried at its trigger (its club and the session's type), kept by the Shot until its
     // document records them (ShotTriggerFacts; #396 step 92).
     Shot       *addShot(recording::ShotKind kind, SwingAllocation *allocation, const ShotTriggerFacts &trigger = {});
-    bool        shotDocumentWritten(const ShotRef &ref);
     WriteResult trashShot(const ShotRef &ref, QString *where = nullptr);
     // AN ALLOCATION WITHDRAWN (#396 step 90; LC-SHOT): a shot allocated at its trigger and dropped before anything of it
     // was written. Refused for a shot whose document was announced (EVT-01: trash it instead). Its folder goes only
@@ -265,6 +266,11 @@ signals:
 
 private:
     friend class Athlete;   // one instance per SessionId: made by its Athlete only
+    friend class Shot;      // EVT-01 is reported by the Shot whose first document landed (#379 step 15)
+    // A TEST'S STAND-IN FOR THE FIRST WRITE: a suite that stages a shot by copying a fixture document into its folder
+    // announces it this way (src/DomainModel/tests/session_test_access.h). Never product code.
+    friend struct SessionTestAccess;
+    bool        shotDocumentWritten(const ShotRef &ref);
     friend class SessionDiagnostics;   // attaches itself (m_diagnostics); reads the repository it was made with
     // `startedHere`: made by this run's Athlete::startSession (the empty discard may take it, DEC-93, unless
     // `onDemand`).

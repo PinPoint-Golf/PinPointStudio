@@ -39,7 +39,7 @@
 //   create            refuses to overwrite a document a newer build saved (when one is there)
 //   writeAnalysis     the re-analysis write-back: reads the document (the empty-document guard),
 //                     sets both integrity verdicts on it (nullptr withdraws one), writes the
-//                     analysis with PersistOptions::savePose; a launch-monitor-only shot has its
+//                     analysis (the pose tracks always: #379 step 15); a launch-monitor-only shot has its
 //                     launch monitor rows derived again instead
 //   convert           SwingStore's verified conversion, in the domain's terms
 //   writeArchiveStub  the stub as given (no summary rebuild), refused for a read-only document
@@ -61,6 +61,7 @@
 // Adapters ring (src/Stores).
 
 #include "../DomainModel/recording_repository.h"
+#include "capture_writers.h"   // CaptureWriters: the video and sensor-stream writers, handed in (#379 step 15)
 
 #include <functional>
 
@@ -110,6 +111,16 @@ public:
                        const PersistOptions &options = {}) override;
     WriteResult create(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
                        const DeviceOnlyMeta &meta) override;
+    WriteResult create(const ShotRef &shot, const DeviceOnlyMeta &facts) override;
+
+    // THE CAPTURE WRITERS (#379 step 15): the video writer and the sensor-stream writer, which read the Buffer's window
+    // and so are not in this library; the composition root hands them in (liveCaptureWriters, capture_writers.h). Without
+    // them a captured shot's media and sensor streams are not written, and the write says so.
+    void setCaptureWriters(CaptureWriters writers) { m_writers = std::move(writers); }
+    MediaWritten    writeMedia(const ShotRef &shot, const CapturedMedia &media) override;
+    DocumentWritten createFromCapture(const ShotRef &shot, const FirstDocument &document,
+                                      const PersistOptions &options = {}) override;
+    WriteResult     writeClipFile(const ShotRef &shot, const QString &fileName, const QByteArray &bytes) override;
 
     WriteResult completeCapture(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
                                 const QJsonObject &followedClub = {},
@@ -164,6 +175,7 @@ private:
     bool refusedByLock(FolderLock &lock, WriteResult *refused) const;
 
     SessionRepository *m_sessions;
+    CaptureWriters     m_writers;
     OwnerOf            m_ownerOf;
     int                m_lockWaitMs = -1;   // -1: FolderLock::kWaitMs
 };

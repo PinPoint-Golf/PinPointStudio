@@ -363,7 +363,7 @@ static void testDataViewer(owner_rig::ViewRig &rig, Session *s)
 
 // ── IMU — the motion-sensor lanes through the door (refactor 5.8a-imu) ──────────────────────────────────────────────
 // A synthetic recording: rich_7iron's camera and ball streams with IMU streams interleaved, in the shape the exporter
-// writes (swing_exporter.cpp: kind "imu", alias, schema imu_sample_v2, source.serial, device.{outputRateHz, fusionMode,
+// writes (sensor_stream_writer.cpp: kind "imu", alias, schema imu_sample_v2, source.serial, device.{outputRateHz, fusionMode,
 // orientationFilter, role, roleName[, placementSlot]}, a HackMotion lane's "instrument": "hackmotion", samples.{count,
 // t_us, data[accel3, gyro3, quat wxyz]}). Every value is a float's, as the exporter stores an ImuSample's.
 

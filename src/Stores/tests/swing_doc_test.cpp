@@ -57,6 +57,7 @@ int main()
 {
     pinpoint::test::IsolatedStores stores;   // #187: every per-user store points at a scratch folder, first
     const QString dir = QStringLiteral("/tmp/swingdoc_test");
+    QDir(dir).removeRecursively();   // a first write never replaces a document (R-REC-1): start from an empty folder
     QDir().mkpath(dir);
 
     QJsonObject manifest;
@@ -994,6 +995,7 @@ int main()
         aAbs.shaft.samples.push_back({ T0 + 1000000, QPointF(960, 540), QPointF(960, 810),
                                        1.57, 0.0, 270.0, 0.9f, ShaftMeasured });
         const QString dirN = dir + QStringLiteral("_norm");
+        QDir(dirN).removeRecursively();
         QDir().mkpath(dirN);
         pinpoint::testdoc::writeSwingJson(dirN, mAbs, &aAbs, nullptr);
         if (SwingStore::hasDocument(dirN)) {
@@ -1011,6 +1013,7 @@ int main()
         // Re-analysis: already-relative t_us (≪ t0) pass through unchanged.
         SwingAnalysis aRel;
         aRel.phases.push_back({ Phase::Impact, 1010000, 1.0f });
+        QFile::remove(SwingStore::ppswPath(dirN));   // a fresh first write (create never replaces a document)
         pinpoint::testdoc::writeSwingJson(dirN, mAbs, &aRel, nullptr);
         if (SwingStore::hasDocument(dirN)) {
             const QJsonObject rr = SwingStore::load(dirN);
@@ -1021,6 +1024,7 @@ int main()
     }
 
     std::printf("\n=== raw-only write (analysis == nullptr) ===\n");
+    QFile::remove(SwingStore::ppswPath(dir));   // a fresh first write (create never replaces a document)
     pinpoint::testdoc::writeSwingJson(dir, manifest, nullptr);
     check(SwingStore::hasDocument(dir), "document written");
     const QJsonObject root2 = SwingStore::load(dir);

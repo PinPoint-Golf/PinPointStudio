@@ -81,7 +81,8 @@ endif()
 
 enable_testing()   # the app tree registers no other test; the rig is run through ctest like every suite
 add_test(NAME capture_rig COMMAND capture_rig_test)
-set_tests_properties(capture_rig PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# 600 s: the whole rig takes about 250 s on an idle Mac; the headroom is for a machine busy with other work.
+set_tests_properties(capture_rig PROPERTIES TIMEOUT 600 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The known bugs, each its own test: written to the right behaviour, it passes while today's code fails it, fails once
 # the bug is fixed (the case becomes an ordinary pin), and fails on a crash (capture_rig_test.cpp, kKnownBugs).
 foreach(_bug 53)

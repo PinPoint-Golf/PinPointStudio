@@ -81,6 +81,7 @@
 //   ctest --test-dir build/tests -R '^diag_stage_panel_test$' --output-on-failure
 
 #include "../../DomainModel/athlete.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../../DomainModel/athlete_diagnostics.h"   // the Unassigned owner freezes no baseline (step 5.1)
 #include "../../DomainModel/session.h"
 #include "../../DomainModel/session_diagnostics.h"
@@ -390,7 +391,7 @@ static Shot *liveShot(Rig &rig, Session *s, qint64 at)
     Shot *shot = s->addShot();
     if (!shot) return nullptr;
     writeCaptureDoc(*rig.recordings, shot, withoutReading(shot->swingNumber(), at));
-    s->shotDocumentWritten(shot->ref());   // EVT-01
+    pinpoint::SessionTestAccess::announce(*s, shot->ref());   // EVT-01
     return shot;
 }
 

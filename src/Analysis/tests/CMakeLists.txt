@@ -509,7 +509,7 @@ pp_add_test(swing_doc_test
     DEFINES PP_SRC_DIR="${SRC}" LINK pp_stores pp_rules pp_vocabulary pp_platform)
 
 # --- The one door to a swing file: RecordingRepository (refactor step 1.4) ---
-# Every method of SwingStoreRecordingRepository on a temporary folder: create, savePose, the
+# Every method of SwingStoreRecordingRepository on a temporary folder: create, the
 # write-back and its empty-document guard, the review merge, the late capture facts, the device-only
 # shot, the conversion and the JSON-era sidecar, the refusal of a newer document by EVERY write, and
 # the one re-analysis write-back (reanalyse_and_persist.cpp; the analyzer stubbed in the test).
@@ -524,7 +524,7 @@ pp_add_test(recording_repository_test
 # Each block's writer and typed reader round-trip (block -> JSON -> typed -> JSON); a ring-clock
 # analysis and its window-time twin write the same block, stamped timeBase "window"; the document
 # reads back typed; an old absolute-time document reads to the same values as its rebased twin.
-# Header-only per-block serialisers: the composition (swing_doc_analysis.cpp) is the one source.
+# Header-only per-block serialisers: the composition (Analysis/swing_analysis_detail.cpp) is the one source.
 pp_add_test(analysis_block_roundtrip_test
     SOURCES ${SRC}/Stores/tests/analysis_block_roundtrip_test.cpp
     INCLUDE ${SRC}/LaunchMonitor LINK pp_stores)

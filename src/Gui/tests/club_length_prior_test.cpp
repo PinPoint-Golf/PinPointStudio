@@ -45,7 +45,7 @@
 #include "../../DomainModel/rig.h"
 #include "../../Stores/rig_store.h"
 #include "../../Stores/recording_header.h"   // captureAnalysisContext, analysisContextJson: the recorded context
-#include "../../Stores/swing_exporter.h"    // SwingExportJob: the job the context is built from
+#include "../../Stores/swing_video_writer.h"    // SwingExportJob: the job the context is built from
 #include "../../Analysis/analysis_job_builder.h"   // buildAnalysisJob, the input stamp
 #include "../../Analysis/effective_context.h"
 #include "../../Vocabulary/Recording/recording.h"

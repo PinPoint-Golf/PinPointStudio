@@ -32,6 +32,7 @@
 //   ctest --test-dir build/tests -R '^athlete_repository_test$' --output-on-failure
 
 #include "athlete_controller.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "athlete_test_library.h"
 #include "pp_settings.h"
 
@@ -634,14 +635,14 @@ private slots:
         QVERIFY(s);
         QCOMPARE(rowOf(a).sessionCount, 0);                                                          // nothing hit in it yet
         Shot *first = s->addShot();
-        QVERIFY(first && s->shotDocumentWritten(first->ref()));
+        QVERIFY(first && pinpoint::SessionTestAccess::announce(*s, first->ref()));
         QCOMPARE(rowOf(a).sessionCount, 1);
         QCOMPARE(rowOf(a).lastSessionAt, s->entry()->startedAtUtc.toSecsSinceEpoch());
         QCOMPARE(c.athletes().first().uuid, a->id().toString());                                     // F2 Recent order follows
         // F3 a second swing changes no figure: the list is not announced again.
         const int before = announced.count();
         Shot *second = s->addShot();
-        QVERIFY(second && s->shotDocumentWritten(second->ref()));
+        QVERIFY(second && pinpoint::SessionTestAccess::announce(*s, second->ref()));
         QCOMPARE(announced.count(), before);
         QVERIFY(s->end().ok());
 
@@ -653,7 +654,7 @@ private slots:
         Session *loose = u->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
         QVERIFY(loose);
         Shot *shot = loose->addShot();
-        QVERIFY(shot && loose->shotDocumentWritten(shot->ref()) && loose->end().ok());
+        QVERIFY(shot && pinpoint::SessionTestAccess::announce(*loose, shot->ref()) && loose->end().ok());
         QCOMPARE(rowOf(u).sessionCount, 1);                                                          // listed: it holds a session
         QCOMPARE(rowOf(b).sessionCount, 0);
         QVERIFY(u->moveSessionTo(loose->id(), *b).ok());

@@ -2,7 +2,7 @@
 //
 // makeImuSample (imu_sample.h) is the single source of truth for the on-disk frame:
 // the swing.json exporter writes the struct fields verbatim, in order
-// (accel_x,y,z, gyro_x,y,z, quat_w,x,y,z — swing_exporter.cpp:394-397), so freezing
+// (accel_x,y,z, gyro_x,y,z, quat_w,x,y,z — sensor_stream_writer.cpp), so freezing
 // makeImuSample's output IS freezing the exported data[] frame.
 //
 // This is the swing_exporter vector byte-golden the plan requires. v1→v2 diff: the

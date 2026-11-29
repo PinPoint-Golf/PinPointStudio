@@ -5,6 +5,14 @@
 **Language**: C++20, Qt 6
 **Status**: Production — video + IMU + ball streams (codec h264/h265, container mp4/mov/mkv, export-time downscale, optional raw-payload sidecar, IMU json/csv/binary, pattern-based session-folder naming), impact thumbnail, extensive capture provenance, and a bulk zip export. Pose streams are serialised **if present on the job** but still have no producer; metrics/launch-monitor streams are schema-ready but not produced
 
+> **⚠ #379 step 15 (29 Nov 2026): the shot's first write is its Shot's, and each kind of data has its own writer.**
+> `SwingExporter` is now `SwingVideoWriter` (`swing_video_writer.{h,cpp}`): video, raw-frame and ball-baseline
+> sidecars and the thumbnail only, each camera on its own, never over a file that is there. The IMU streams are
+> `SensorStreamWriter`'s (`sensor_stream_writer.{h,cpp}`), always written for every lane with samples (the
+> `storage/saveImuStreams` setting is removed), and the ball and pose streams `BallTrackWriter`'s. Capture hands the
+> window and the job to its `Shot` (`Shot::recordMedia`, `Shot::recordFirstDocument`), which writes them through the
+> recording repository, the document last. Read what follows with that in mind.
+>
 > **⚠ Ownership moved (2026-06), and this guide predates several later changes.**
 > The swing machinery described below as living in `CameraManager` (window
 > capture, replay, `startSwingSave()`, `buildSwingExportJob()`,
@@ -152,7 +160,6 @@ struct SwingExportJob {
     QString resolutionMode;                    // native | half | 1080p | 4k
     bool    saveRaw;                           // "<alias>.raw" sidecars
     QString imuFormat;                         // json | csv | binary
-    bool    savePose;
 
     QString athleteName, athleteUuid, handedness, sessionId;
 
@@ -324,8 +331,8 @@ difference is irrelevant off the hot path.
 
 ### IMU streams
 
-When `saveImuStreams` is enabled, IMU sources are **discovered from the window
-itself**: distinct `source_id`s in `window.entries()` whose `FormatDescriptor`
+Every IMU lane with samples is written (by `SensorStreamWriter` since #379 step 15; no setting turns it off). IMU
+sources are **discovered from the window itself**: distinct `source_id`s in `window.entries()` whose `FormatDescriptor`
 holds the `ImuFormat` variant. Each payload is `memcpy`d into a local `ImuSample`
 (the alignment-safe equivalent of a reinterpret-cast — the payload is the decoded
 fixed 40-byte sample) and emitted as parallel `t_us` + 10-float rows:
@@ -567,8 +574,8 @@ in the app `Shot::applyAnalysis` (EVT-02, reached through `app`), in a tool its 
 edit made meanwhile on the GUI thread is never lost to a write-back that read the document before it); a
 shot no `Session` holds is not re-analysed and says so (step 5.1: the controller keeps no reader or write of its
 own; the shot is found through the door, `app`, whichever athlete holds it). swinglab's `--write-back`
-calls `reanalyseAndPersist` over its own repository and a `RecordingSource` over its own reader. **"Save pose keypoints" is honoured by re-analysis** as by the live save
-(`PersistOptions::savePose`, read from the setting at each write; swinglab keeps the app's default, on).
+calls `reanalyseAndPersist` over its own repository and a `RecordingSource` over its own reader. The pose tracks are always written, live and on re-analysis
+(the "Save pose keypoints" setting was removed in #379 step 15).
 
 **The whole-shot gate records** (`manifest_gates.h`) are appended once, in the writer, from
 the document's integrity blocks on every write.
@@ -1064,11 +1071,9 @@ The exporter reuses existing keys — **do not invent parallel settings**.
 | `storage/videoQuality` | CRF: `low`=28 (**default** since 23 Sept 2026, shown as "Compact"), `medium`=23 ("Standard"), `high`=18, `lossless`=0 |
 | `storage/videoContainer` | `mp4`/`mov`/`mkv` — sets the clip file extension; the muxer is guessed from it |
 | `storage/videoResolutionMode` | `native`/`half`/`1080p`/`4k` — export-time downscale, never upscales |
-| `storage/saveImuStreams` | Gates the IMU streams in `swing.json` |
 | `storage/imuDataFormat` | `json` (inline) / `csv` / `binary` — csv/binary write an `imu_<alias>.<ext>` sidecar |
 | `storage/saveRawFrames` | Dumps undecoded sensor payloads to an `<alias>.raw` sidecar (+ a `raw` block per video stream) |
 | `storage/skipAnalysisForRawCapture` | With `saveRawFrames` on: skip analysis and the replay entirely, export frames only. Corpus-capture mode — each shot lands instantly and is re-analysed in bulk later (shot-analyzer guide §4/§9a) |
-| `storage/savePoseKeypoints` | Gates serialising `kind:"pose"` streams — the exporter only *writes* pose carried on the job; no producer yet (empty today) |
 | `general/motionCaptureQuality` | Recorded into `capture` so re-analysis picks the same offline pose model |
 | `camera/alias` (`cameraAlias()` map) | MP4 filenames, keyed by `cameraKey()` |
 | a sensor's alias (the Rig's since the sensors' cut-over, C-6b.1: `ImuManager::aliasOf`; `imu/alias` before it) | IMU stream aliases, matched by serial/device-id |

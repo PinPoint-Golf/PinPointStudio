@@ -18,7 +18,8 @@
 
 #include "swing_store_repository.h"
 
-#include "recording_header.h"   // readShotKind
+#include "recording_header.h"   // readShotKind; captureHeaderJson (the first document's header)
+#include "ball_track_writer.h"  // the ball tracks' own writer (#379 step 15)
 #include "swing_doc.h"
 #include "swing_store.h"
 
@@ -27,8 +28,11 @@
 #include "../Core/atomic_write.h"
 #include "../Core/folder_lock.h"
 #include "../Core/post_shot_trace.h"   // [PostShot] (refactor 3.7-S): the lock wait and the document write
+#include "../Core/pp_debug.h"
+#include "../Vocabulary/Analysis/swing_analysis.h"   // shaftRefusedReasonName: the card's club-refused fact
 #include "../DomainModel/session_repository.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -47,14 +51,28 @@ WriteResult status(WriteResult::Status s, const QString &error = QString())
     return r;
 }
 
-// A first write over a document that is already there (rare: every creator allocates a fresh
-// folder, or checks first) still refuses one a newer build saved.
+// A tool's own output (writeOutsideLibrary, not a shot) over a document that is already there still refuses one a
+// newer build saved.
 bool refusesExisting(const QString &swingDir, WriteResult *out)
 {
     if (!SwingStore::hasDocument(swingDir))
         return false;
     const QJsonObject existing = SwingStore::load(swingDir);
     return !existing.isEmpty() && SwingDocWriter::refusesWrite(existing, out);
+}
+
+// A SHOT'S FIRST WRITE NEVER REPLACES A DOCUMENT (R-REC-1; #379 step 15): whoever wrote the one there, and whatever this
+// build makes of it (one it cannot read included), it is refused and left as it is. A later part is a late part
+// (completeCapture). One a newer build saved says so (ReadOnly), as every write does.
+bool refusesAnyExisting(const QString &swingDir, WriteResult *out)
+{
+    if (!SwingStore::hasDocument(swingDir))
+        return false;
+    if (refusesExisting(swingDir, out))
+        return true;
+    *out = status(WriteResult::Status::Failed,
+                  QStringLiteral("a swing document is already there (%1): a first write never replaces one").arg(swingDir));
+    return true;
 }
 
 } // namespace
@@ -157,10 +175,10 @@ WriteResult SwingStoreRecordingRepository::create(const QString &swingDir, const
                                                   const PersistOptions &options)
 {
     WriteResult refused;
-    if (refusesExisting(swingDir, &refused))
+    if (refusesAnyExisting(swingDir, &refused))
         return refused;
     return SwingDocWriter::writeDocument(swingDir, recording.header, recording.analysis,
-                                         recording.reviewClub, options.savePose);
+                                         recording.reviewClub);
 }
 
 WriteResult SwingStoreRecordingRepository::writeOutsideLibrary(const QString &folder, const NewRecording &recording,
@@ -172,7 +190,7 @@ WriteResult SwingStoreRecordingRepository::writeOutsideLibrary(const QString &fo
     if (refusesExisting(folder, &refused))
         return refused;
     return SwingDocWriter::writeDocument(folder, recording.header, recording.analysis,
-                                         recording.reviewClub, options.savePose);
+                                         recording.reviewClub);
 }
 
 WriteResult SwingStoreRecordingRepository::create(const ShotRef &shot,
@@ -204,9 +222,193 @@ WriteResult SwingStoreRecordingRepository::create(const QString &swingDir,
                                                   const DeviceOnlyMeta &meta)
 {
     WriteResult refused;
-    if (refusesExisting(swingDir, &refused))
+    if (refusesAnyExisting(swingDir, &refused))
         return refused;
     return SwingDocWriter::writeDeviceOnlySwing(swingDir, reading, meta);
+}
+
+WriteResult SwingStoreRecordingRepository::create(const ShotRef &shot, const DeviceOnlyMeta &facts)
+{
+    QString why;
+    const QString swingDir = folderOf(shot, &why);
+    if (swingDir.isEmpty())
+        return status(WriteResult::Status::Failed, why);
+    FolderLock lock(sessionFolderOf(swingDir));
+    WriteResult refused;
+    if (refusedByLock(lock, &refused))
+        return refused;
+    if (refusesAnyExisting(swingDir, &refused))
+        return refused;
+    // The shot's identity is its own, as the device-only create's.
+    DeviceOnlyMeta m = facts;
+    if (m.swingId.isEmpty())
+        m.swingId = QFileInfo(QDir::cleanPath(swingDir)).fileName();
+    if (m.swingIndex == 0)
+        m.swingIndex = shot.swingNumber();
+    if (m.sessionId.isEmpty())
+        m.sessionId = QFileInfo(sessionFolderOf(swingDir)).fileName();
+    return SwingDocWriter::writeHeaderOnlySwing(swingDir, m);
+}
+
+// ── The captured shot's first write (#379 step 15; R-REC-1) ───────────────────────────────────────────────────────
+
+MediaWritten SwingStoreRecordingRepository::writeMedia(const ShotRef &shot, const CapturedMedia &media)
+{
+    MediaWritten out;
+    QString why;
+    const QString swingDir = folderOf(shot, &why);
+    if (swingDir.isEmpty()) {
+        out.error = why;
+        return out;
+    }
+    if (!media.window || !media.job) {
+        out.error = QStringLiteral("no window or job to write the media from");
+        return out;
+    }
+    if (!m_writers.video) {
+        out.error = QStringLiteral("no video writer (the composition root hands it in: liveCaptureWriters)");
+        return out;
+    }
+    // ⚠ NO SESSION LOCK ACROSS THE ENCODE: it takes seconds, and every other write to the session would wait on it or be
+    // refused. The media go only into this shot's own folder, which its allocation made and only this command writes,
+    // and the video writer refuses a file that is already there.
+    SwingExportJob job = *media.job;
+    job.swingDir = swingDir;   // the shot's own folder, whatever path the job was built with
+    const SwingExportResult r = m_writers.video(*media.window, job);
+    out.ok             = r.ok;
+    out.error          = r.error;
+    out.videoStreams   = r.videoStreams;
+    out.camerasWritten = r.camerasWritten;
+    out.thumbnailPath  = r.thumbnailPath;
+    out.thumbnailTUs   = r.thumbnailTUs;
+    return out;
+}
+
+namespace {
+
+// The card's view of a captured shot's document (the data warning, the analysis detail), as capture's join showed it.
+void cardDetailOf(DocumentWritten &out, const analysis::SwingAnalysis *a, qint64 t0Us)
+{
+    out.dataWarningDetail = dataWarningDetailFrom(out.manifest);
+    // The refused-club fact and the down-the-line top-out-of-view fact are read from analysis.* on disk; the header
+    // carries no analysis, so they are added from the analysis in hand: the same keys.
+    if (a && a->shaft.refusedReason)
+        out.dataWarningDetail.insert(QStringLiteral("clubRefused"),
+                                     QString::fromLatin1(analysis::shaftRefusedReasonName(a->shaft.refusedReason)));
+    if (a && a->shaftDtl.topOutOfView)
+        insertDtlTopOutOfView(out.dataWarningDetail, a->shaftDtl.handsFromTopPx, a->shaftDtl.topClubPx);
+    if (a)
+        out.analysisDetail = liveAnalysisDetail(*a, t0Us, out.manifest);
+}
+
+void logVerdicts(const analysis::IntegrityVerdicts &v)
+{
+    const auto &imu = v.imu;
+    const auto &cap = v.capture;
+    if (imu && imu->warns())
+        ppInfo() << "[ShotProcessor] IMU re-fusion parity FAILED — worst" << imu->worstMaxDeg << "deg over"
+                 << imu->sourcesChecked << "source(s); shot flagged not re-analysable";
+    if (cap && cap->camerasChecked > 0) {
+        if (cap->holes > 0)
+            ppWarn() << "[ShotProcessor] capture lost" << cap->framesLost << "frame(s) in" << cap->holes
+                     << "hole(s), worst" << cap->worstHoleMs << "ms,"
+                     << (cap->preImpact ? "before impact" : "after impact")
+                     << "— shot flagged and excluded from the session assessment";
+        if (cap->clipped())
+            ppWarn() << "[ShotProcessor] capture cut short —" << cap->missingStartMs
+                     << "ms missing at the start," << cap->missingEndMs << "ms at the end,"
+                     << cap->framesBeforeImpact << "frame(s) before impact on the worst camera"
+                     << (cap->startsAfterImpact ? "— no swing on it: shot flagged and excluded from the session assessment"
+                                                : "— shot flagged, still assessed");
+    }
+}
+
+} // namespace
+
+DocumentWritten SwingStoreRecordingRepository::createFromCapture(const ShotRef &shot, const FirstDocument &doc,
+                                                                 const PersistOptions &options)
+{
+    DocumentWritten out;
+    if (!doc.wholeDocument.isEmpty()) {   // a tool's fixture, written as it is, through the same first write
+        out.manifest = doc.wholeDocument;
+        out.streams  = out.manifest.value(QStringLiteral("streams")).toArray().size();
+        NewRecording rec;
+        rec.header   = out.manifest;
+        rec.analysis = doc.analysis.get();
+        out.result = create(shot, rec, options);
+        cardDetailOf(out, doc.analysis.get(), doc.capture.windowStartUs);
+        return out;
+    }
+    if (!doc.capture.job) {
+        out.result = status(WriteResult::Status::Failed, QStringLiteral("no capture job to write the document from"));
+        return out;
+    }
+    const SwingExportJob &job = *doc.capture.job;
+    // EACH PART BY ITS OWN WRITER: the video's entries as the video writer wrote them; every sensor lane with samples by
+    // the sensor-stream writer; the ball tracks by theirs. None depends on another having worked.
+    CaptureStreams in;
+    in.video          = doc.media.videoStreams;
+    in.camerasWritten = doc.media.camerasWritten;
+    if (!doc.media.thumbnailPath.isEmpty()) {
+        in.thumbnailFile = QStringLiteral("thumb.jpg");
+        in.thumbnailTUs  = doc.media.thumbnailTUs;
+    }
+    if (doc.capture.window && m_writers.sensors)
+        in.sensors = m_writers.sensors(*doc.capture.window, job, &in.sensorSerials);
+    else if (doc.capture.window)
+        ppWarn() << "[SwingDoc] no sensor-stream writer: the shot's sensor streams are not written" << shot.toString();
+    in.ballTracks = BallTrackWriter::streams(job);
+    const qint64 t0 = doc.capture.windowStartUs;
+    out.manifest = captureHeaderJson(job, t0, doc.capture.windowEndUs - t0, in);
+    // The Recording's integrity verdicts, by the one rule, into the header: a verdict that checked nothing (or none
+    // reached) writes no block.
+    if (doc.verdicts) {
+        const analysis::IntegrityVerdicts v = doc.verdicts();
+        applyImuIntegrity(out.manifest, v.imu ? &*v.imu : nullptr);
+        applyCaptureIntegrity(out.manifest, v.capture ? &*v.capture : nullptr);
+        logVerdicts(v);
+    }
+    out.streams = out.manifest.value(QStringLiteral("streams")).toArray().size();
+    // THE DOCUMENT LAST, through the one first write (it refuses a document already there).
+    NewRecording rec;
+    rec.header   = out.manifest;
+    rec.analysis = doc.analysis.get();
+    out.result = create(shot, rec, options);
+    cardDetailOf(out, doc.analysis.get(), t0);
+    return out;
+}
+
+WriteResult SwingStoreRecordingRepository::writeClipFile(const ShotRef &shot, const QString &fileName,
+                                                         const QByteArray &bytes)
+{
+    QString why;
+    const QString swingDir = folderOf(shot, &why);
+    if (swingDir.isEmpty())
+        return status(WriteResult::Status::Failed, why);
+    if (fileName.isEmpty() || fileName.contains(QLatin1Char('/')) || fileName.contains(QLatin1Char('\\'))
+        || fileName == QLatin1String(".") || fileName == QLatin1String(".."))
+        return status(WriteResult::Status::Failed, QStringLiteral("not a file name in the swing folder: %1").arg(fileName));
+    const QString path = swingDir + QLatin1Char('/') + fileName;
+    if (QFileInfo::exists(path)) {
+        // THE SAME CLIP AGAIN (a re-send after a crash between its write and the ledger's save): its bytes are already
+        // here, so it is stored — Unchanged, and the caller records and commits it. Different bytes are never written over.
+        QFile there(path);
+        if (there.open(QIODevice::ReadOnly) && there.size() == bytes.size()
+            && QCryptographicHash::hash(there.readAll(), QCryptographicHash::Sha256)
+                   == QCryptographicHash::hash(bytes, QCryptographicHash::Sha256))
+            return status(WriteResult::Status::Unchanged);
+        return status(WriteResult::Status::Failed,
+                      QStringLiteral("%1 is already there with other bytes: a clip is never written over a file").arg(path));
+    }
+    // Atomic (src/Core/atomic_write.h): a clip torn in half by a crash would be a file the document names and the replay
+    // cannot open. Into the swing folder, which must already be there (a trashed folder is not made again).
+    AtomicFile f(path, AtomicWriteOptions::intoExistingFolder());
+    if (const AtomicWriteResult opened = f.open(); !opened.ok)
+        return status(WriteResult::Status::Failed, QStringLiteral("cannot write %1: %2").arg(path, opened.detail));
+    f.write(bytes);   // a short write is remembered: commit() then refuses and keeps nothing
+    if (const AtomicWriteResult committed = f.commit(); !committed.ok)
+        return status(WriteResult::Status::Failed, QStringLiteral("cannot commit %1: %2").arg(path, committed.detail));
+    return status(WriteResult::Status::Written);
 }
 
 WriteResult SwingStoreRecordingRepository::completeCapture(const ShotRef &shot,
@@ -307,8 +509,7 @@ WriteResult SwingStoreRecordingRepository::writeAnalysis(const QString &swingDir
     applyCaptureIntegrity(manifest, outcome.captureIntegrity);
 
     // No review club: the document's own review rides through untouched.
-    return SwingDocWriter::writeDocument(swingDir, manifest, outcome.analysis, QString(),
-                                         options.savePose);
+    return SwingDocWriter::writeDocument(swingDir, manifest, outcome.analysis, QString());
 }
 
 WriteResult SwingStoreRecordingRepository::editReview(const ShotRef &shot, const ReviewEdit &edit)

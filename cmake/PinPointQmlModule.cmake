@@ -683,7 +683,7 @@ set(PP_QML_SOURCES
     src/Gui/report/report_stills_pure.cpp
     src/Gui/markup/markup_truth.h
     src/Gui/markup/markup_truth.cpp
-    src/Stores/dtl_overlay_payload.h
+    src/Analysis/dtl_overlay_payload.h
     src/Body/head_track.h
     src/Gui/trust/trust_readings.h
     src/Gui/trust/trust_readings.cpp

@@ -60,12 +60,27 @@ public:
                                   bool *, const DeviceOnlyMeta * = nullptr) override { return {}; }
     ForwardResult completeCapture(const ShotRef &, const lm::LaunchMonitorReading &, const QJsonObject &, bool *,
                                   const DeviceOnlyMeta * = nullptr) override { return {}; }
-    ForwardResult completeCapture(const QString &, const ShotRef &s, const StreamArrival &arrival) override
+    // A stand-in for the Shot's commands over the one door, as the Shot does them (#379 step 15): a clip's arrival into a
+    // shot with no document, when asked, writes its first document (here with no facts: this door holds no Session) and
+    // records the clip on it.
+    ForwardResult completeCapture(const QString &, const ShotRef &s, const StreamArrival &arrival,
+                                  bool firstIfNone = false) override
     {
         if (s.isNull()) return {};
         ++completeCaptures;
-        return { true, repo().completeCapture(s, arrival) };
+        WriteResult w = repo().completeCapture(s, arrival);
+        if (w.status == WriteResult::Status::NoDocument && firstIfNone && repo().create(s, DeviceOnlyMeta{}).ok()) {
+            ++firstDocuments;
+            w = repo().completeCapture(s, arrival);
+        }
+        return { true, w };
     }
+    ForwardResult storeClip(const QString &, const ShotRef &s, const QString &fileName, const QByteArray &bytes) override
+    {
+        if (s.isNull()) return {};
+        return { true, repo().writeClipFile(s, fileName, bytes) };
+    }
+    int firstDocuments = 0;
     ForwardResult setMarkupTruth(const QString &, const ShotRef &, TruthView, const QJsonObject &) override { return {}; }
     std::optional<QJsonObject> markupTruth(const QString &, const ShotRef &, TruthView) override { return std::nullopt; }
     bool setShotIntent(const QString &, const ShotRef &, const QString &, bool, const SaveLater &) override { return false; }

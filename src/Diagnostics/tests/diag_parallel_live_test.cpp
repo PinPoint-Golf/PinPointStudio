@@ -52,6 +52,7 @@
 //   ctest --test-dir build/tests -R '^diag_parallel_live_test$' --output-on-failure
 
 #include "../../DomainModel/athlete.h"
+#include "../../DomainModel/tests/session_test_access.h"   // a fixture staged by copying is announced as its first write
 #include "../../DomainModel/session.h"
 #include "../../DomainModel/session_diagnostics.h"
 #include "../../DomainModel/shot.h"
@@ -312,7 +313,7 @@ static void testLive()
             if (!shot) break;
             if (!writeCaptureDoc(*rig.recordings, shot, withoutReading(shot->swingNumber(), t0 + i * 45000)))
                 std::printf("    shot %d: the capture-shaped .ppsw did not write\n", shot->swingNumber());
-            s->shotDocumentWritten(shot->ref());   // EVT-01
+            pinpoint::SessionTestAccess::announce(*s, shot->ref());   // EVT-01
             shots << shot;
         }
         if (i >= 2) {

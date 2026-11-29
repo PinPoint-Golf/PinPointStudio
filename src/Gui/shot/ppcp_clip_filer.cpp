@@ -18,12 +18,9 @@
 
 #include "ppcp_clip_filer.h"
 
-#include "../../Core/atomic_write.h"
 #include "../../Core/pp_debug.h"
-#include "../../Stores/swing_doc.h"
-#include "../../Stores/recording_header.h"   // the one header writer (the placeholder)
-#include "../../DomainModel/recording_repository.h"
-#include "../../App/shot_command_door.h"   // the Shot's late part (step 3.4b-i)
+#include "../../DomainModel/shot_write_values.h"   // StreamArrival, StreamOrigin, kFramesClockClip
+#include "../../App/shot_command_door.h"   // the Shot's commands: the clip's bytes and its arrival (#379 step 15)
 #include "../../Ppcp/ppcp_import_ledger.h"
 #include "../../Ppcp/ppcp_import_sink.h"
 
@@ -104,8 +101,8 @@ void PpcpClipFiler::onSwingReady(const QString &swingDir)
     Shot *s = awaiting();
     if (!s || swingDir.isEmpty()) return;
     s->swingDir = swingDir;
-    // The edge (DEC-90): the folder the pipeline announced, translated to the shot's key once.
-    s->shot = m_repo ? m_repo->shotOfFolder(swingDir) : pinpoint::ShotRef();
+    // The edge (DEC-90): the folder the pipeline announced, translated to the shot's key once, through its Session.
+    s->shot = m_commands ? m_commands->shotOfFolder(swingDir) : pinpoint::ShotRef();
 
     // Record what is OWED before anything has arrived, so a swing whose clip
     // never turns up still says a clip was asked for.  ⚠ These elements carry
@@ -119,19 +116,20 @@ void PpcpClipFiler::onSwingReady(const QString &swingDir)
         o.transfer  = QStringLiteral("requested");
         QString err;
         // ⚠ Only where a document already exists.  A shot that produced nothing
-        // has an empty folder, and inventing a swing.json for a clip that may
-        // never arrive would put an empty swing in the library.  The document is
-        // created when the BYTES land and not before (see ensureSwingDocument).
-        if (!pinpoint::SwingStore::hasDocument(swingDir)) {
-            ppDebug() << "[ppcp] no swing.json yet on" << swingDir
-                      << "— the pending clip is recorded when it arrives";
-            continue;
-        }
+        // has an empty folder, and inventing a swing document for a clip that may
+        // never arrive would put an empty swing in the library.  Its first document
+        // is the Shot's, written when the clip ARRIVES and not before (file()).
         pinpoint::StreamArrival arrival;
         arrival.alias  = a.alias;
         arrival.origin = o;
-        if (!recordArrival(*s, arrival, &err))
-            ppWarn() << "[ppcp] could not record a pending clip on" << swingDir << "—" << err;
+        bool noDocument = false;
+        if (!recordArrival(*s, arrival, /*firstIfNone=*/false, &err, &noDocument)) {
+            if (noDocument)
+                ppDebug() << "[ppcp] no swing document yet on" << swingDir
+                          << "— the pending clip is recorded when it arrives";
+            else
+                ppWarn() << "[ppcp] could not record a pending clip on" << swingDir << "—" << err;
+        }
     }
 
     // Anything that beat the folder here.
@@ -248,55 +246,28 @@ void PpcpClipFiler::onClipReady(const PpcpClip &clip)
 }
 
 // ⛔ A SHOT CAN LEAVE AN EMPTY FOLDER, AND A CLIP STILL BELONGS IN IT.
-// ShotProcessor writes swing.json only when the export succeeded OR the analysis
-// did (shot_processor.cpp, maybeJoin) -- so a shot with no local camera and no
-// IMU allocates a directory and writes NOTHING into it.  Measured on hardware
-// 1 Sept: three shots, three empty folders, "window captured - 1 entries, 0
-// camera track(s)".
-//
-// That is exactly the shot a phone clip is most valuable for: the host saw
-// nothing, and the phone saw the swing.  So when the bytes arrive and there is
-// no document, one is created.  Minimal and honest -- schema and an empty
-// streams[] -- and only ever when there is real content to put in it, never
-// speculatively.
-bool PpcpClipFiler::ensureSwingDocument(const Shot &s)
-{
-    const QString &swingDir = s.swingDir;
-    if (pinpoint::SwingStore::hasDocument(swingDir)) return true;
-    if (!m_repo) {
-        ppWarn() << "[ppcp] could not create a swing.json for the phone clip — no recording repository";
-        return false;
-    }
-    // The one header writer (recording_header.h) with nothing known: the schema and an empty
-    // streams[]. No athlete, clock or analysis context is invented for a shot the host never saw.
-    // ⚠ NOT EVT-01's MOMENT (D19; BRIEF-NOTES U12; refactor step 3.4a-ii): the shot is capture's (its Session
-    // added it, Session::addShot), and this placeholder holds nothing to fire findings from, so it is NOT
-    // reported as the shot's first document (no Session::shotDocumentWritten). The filer adds no shot itself.
-    pinpoint::NewRecording placeholder;
-    placeholder.header = pinpoint::recordingHeaderJson(pinpoint::RecordingHeader{}, QJsonArray{});
-    const pinpoint::WriteResult w = m_repo->create(s.shot, placeholder);
-    if (w.ok()) {
-        ppInfo() << "[ppcp] no swing.json for" << swingDir
-                 << "— the pipeline produced none; writing one for the phone clip";
-        return true;
-    }
-    ppWarn() << "[ppcp] could not create a swing.json for the phone clip —" << w.error;
-    return false;
-}
+// A shot with no local camera and no sensor allocates a folder and capture writes nothing into it (measured on
+// hardware 1 Sept: three shots, three empty folders, "window captured - 1 entries, 0 camera track(s)"). That is exactly
+// the shot a phone clip is most valuable for: the host saw nothing, and the phone saw the swing. So when the clip
+// arrives and the shot has no document, its SHOT writes its first one (#379 step 15; F2): with its own facts — its
+// golfer and handedness, its club and session type, the rig — so a launch-monitor reading that lands later keeps them,
+// and its Session announces it (EVT-01). Only ever when there is real content to put in it, never speculatively.
 
-bool PpcpClipFiler::recordArrival(const Shot &s, const pinpoint::StreamArrival &arrival,
-                                  QString *error)
+bool PpcpClipFiler::recordArrival(const Shot &s, const pinpoint::StreamArrival &arrival, bool firstIfNone,
+                                  QString *error, bool *noDocument)
 {
     // The Shot's own command (EVT-22), through the Session that holds it — the golfer's whoever is current now (a clip
     // lands 15–40 s after the shot, maybe after End and a switch of golfer: J-67), or the Unassigned owner's (§5.11).
     // A shot no Session holds is refused and said so (step 5.1: the filer keeps no write of its own; N1 is gone).
     pinpoint::ForwardResult f;
     if (m_commands)
-        f = m_commands->completeCapture(pinpoint::sessionFolderOf(s.swingDir), s.shot, arrival);
+        f = m_commands->completeCapture(pinpoint::sessionFolderOf(s.swingDir), s.shot, arrival, firstIfNone);
     if (!f.reached) {
         if (error) *error = QStringLiteral("no session holds the shot");
         return false;
     }
+    if (noDocument)
+        *noDocument = f.result.status == pinpoint::WriteResult::Status::NoDocument;
     if (!f.result.ok() && error)
         *error = f.result.error;
     return f.result.ok();
@@ -325,7 +296,6 @@ bool PpcpClipFiler::file(Shot &s, const PpcpClip &clip)
     // completeness `absent` with a reason, and the receiver records it rather
     // than retrying or reporting an error.
     if (clip.completeness == PPCP_ABSENT || clip.payload.isEmpty()) {
-        ensureSwingDocument(s);
         o.transfer     = QStringLiteral("absent");
         o.absentReason = clip.absentReason.isEmpty() ? QStringLiteral("outside_buffer")
                                                      : clip.absentReason;
@@ -333,7 +303,7 @@ bool PpcpClipFiler::file(Shot &s, const PpcpClip &clip)
         pinpoint::StreamArrival arrival;
         arrival.alias  = alias;
         arrival.origin = o;
-        if (!recordArrival(s, arrival, &err))
+        if (!recordArrival(s, arrival, /*firstIfNone=*/true, &err))
             ppWarn() << "[ppcp] could not record an absent clip —" << err;
         ++m_stats.absent;
         ppInfo() << "[ppcp] no phone video for shot" << s.shotId << "—" << o.absentReason;
@@ -374,38 +344,29 @@ bool PpcpClipFiler::file(Shot &s, const PpcpClip &clip)
     // the bytes.
     const std::string ext =
         Ppcp::PpcpImportSink::extensionForPayload(clip.container.toStdString(), "video");
-    const QString path = s.swingDir + QLatin1Char('/') + alias + QString::fromStdString(ext);
+    const QString fileName = alias + QString::fromStdString(ext);
+    const QString path = s.swingDir + QLatin1Char('/') + fileName;   // the ledger's local path (text only)
 
-    // Atomic (src/Core/atomic_write.h): a clip torn in half by a crash would be a file the document
-    // names and the replay cannot open.
+    // THE BYTES ARE THE SHOT'S TO WRITE (#379 step 15; FILE-SHOT-06): Shot::storeClip, atomically, into its folder,
+    // which must already be there (a trashed folder is not made again); a file already there is refused.
     //
     // ⛔ AND A FAILURE BELOW DECLINES NOTHING.  A disk that would not take the
     // clip is transient and a decline is final: E80 withdrew `storage_full` so
     // that a receiver short of space stays SILENT rather than evicting the only
     // copy of a swing.  The phone keeps holding it, which is I38 working.
-    //
-    // Into the swing folder, which must already be there (a trashed folder is not re-made).
-    pinpoint::AtomicFile f(path, pinpoint::AtomicWriteOptions::intoExistingFolder());
-    if (const pinpoint::AtomicWriteResult opened = f.open(); !opened.ok) {
+    pinpoint::ForwardResult stored;
+    if (m_commands)
+        stored = m_commands->storeClip(pinpoint::sessionFolderOf(s.swingDir), s.shot, fileName, clip.payload);
+    if (!stored.reached || !stored.result.ok()) {
         ++m_stats.failed;
-        ppWarn() << "[ppcp] cannot write clip to" << path << "—" << opened.detail;
+        ppWarn() << "[ppcp] cannot write clip to" << path << "—"
+                 << (stored.reached ? stored.result.error : QStringLiteral("no session holds the shot"));
         o.transfer = QStringLiteral("failed");
         QString err;
         pinpoint::StreamArrival arrival;
         arrival.alias  = alias;
         arrival.origin = o;
-        recordArrival(s, arrival, &err);
-        return false;
-    }
-    f.write(clip.payload);   // a short write is remembered: commit() then refuses and keeps nothing
-    if (const pinpoint::AtomicWriteResult committed = f.commit(); !committed.ok) {
-        ppWarn() << "[ppcp] cannot commit clip" << path << "—" << committed.detail;
-        o.transfer = QStringLiteral("failed");
-        QString err;
-        pinpoint::StreamArrival arrival;
-        arrival.alias  = alias;
-        arrival.origin = o;
-        recordArrival(s, arrival, &err);
+        recordArrival(s, arrival, /*firstIfNone=*/true, &err);
         return false;
     }
 
@@ -460,7 +421,6 @@ bool PpcpClipFiler::file(Shot &s, const PpcpClip &clip)
         playbackFps = double(frameTUs.size() - 1)
                       / (double(frameTUs.back() - frameTUs.front()) / 1e6);
 
-    ensureSwingDocument(s);
     QString err;
     // ⚠ AND THE FILE, or the element says `complete` while naming nothing and no
     // reader can open it.  Relative to the swing folder, as every other stream's
@@ -470,11 +430,11 @@ bool PpcpClipFiler::file(Shot &s, const PpcpClip &clip)
     pinpoint::StreamArrival arrival;
     arrival.alias       = alias;
     arrival.origin      = o;
-    arrival.fileName    = QFileInfo(path).fileName();
+    arrival.fileName    = fileName;
     arrival.frameTUs    = frameTUs;
     arrival.playbackFps = playbackFps;
-    arrival.framesClock = QString::fromLatin1(pinpoint::SwingStore::kFramesClockClip);
-    if (!recordArrival(s, arrival, &err))
+    arrival.framesClock = QString::fromLatin1(pinpoint::kFramesClockClip);
+    if (!recordArrival(s, arrival, /*firstIfNone=*/true, &err))
         ppWarn() << "[ppcp] clip landed but swing.json was not updated —" << err;
 
     ppInfo() << "[ppcp] phone video landed:" << path << clip.payload.size() << "bytes, shot"

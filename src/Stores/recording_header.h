@@ -89,6 +89,10 @@
 #include "../Vocabulary/Recording/analysis_context.h"
 #include "../Vocabulary/Recording/recording.h"      // recording::ShotKind
 #include "../Analysis/effective_context.h"   // pinpoint::analysis::ClubReview
+#include "../Vocabulary/Rig/rig_state.h"     // rig::RigReference (the rig block)
+
+#include <QList>
+#include <QStringList>
 
 namespace pinpoint {
 
@@ -149,10 +153,38 @@ struct RecordingHeader {
     std::optional<Thumbnail> thumbnail;
     QJsonObject              capture;        // empty = not written
     std::optional<recording::AnalysisContext> analysisContext;
+    // The rig block (#379 step 15): the rig the shot was captured with, as its writer narrowed it to the rig devices
+    // whose data the document holds (rigReferenceOf). Unknown = not written.
+    rig::RigReference        rig;
 };
 
-// THE header writer: the document's top-level blocks, in the order above, with `streams` last.
+// THE header writer: the document's top-level blocks, in the order above, then the `rig` block, with `streams` last.
 QJsonObject recordingHeaderJson(const RecordingHeader &header, const QJsonArray &streams);
+
+// THE RIG BLOCK'S ENTRIES (#379 step 15; rig_design.md §4.5; the owner, 29 Nov 2026: "rig block should always be
+// listed"): the whole rig state at the freeze (or the trigger), narrowed to exactly the rig cameras and sensor placements
+// whose data went into the shot — `cameras` by their DeviceKey (persistedCameraKey), `placements` by
+// PlacementKey::persisted(). Its id, stateId (the WHOLE state's digest) and sinceUtc are kept as they were. No enabled
+// flag is read: a camera or sensor with no data in the shot has no entry, one with data always has. Unknown and None
+// come back as they are. Pure.
+rig::RigReference rigReferenceOf(const rig::RigReference &whole, const QList<rig::DeviceKey> &cameras,
+                                 const QStringList &placements);
+
+// WHAT A CAPTURED SHOT'S FIRST DOCUMENT HOLDS (#379 step 15): each writer's entries, as each wrote them.
+struct CaptureStreams {
+    QJsonArray            video;            // SwingVideoWriter: each written camera's entry
+    QList<rig::DeviceKey> camerasWritten;   // …and its rig key
+    QString               thumbnailFile;    // "thumb.jpg" when written; "" none
+    int64_t               thumbnailTUs = -1;
+    QJsonArray            sensors;          // SensorStreamWriter: each lane with samples
+    QStringList           sensorSerials;    // …and its source serial (the job's imuPlacementBySerial key)
+    QJsonArray            ballTracks;       // BallTrackWriter: the ball tracks and pose streams
+};
+// THE FIRST DOCUMENT'S HEADER of a captured shot (camera, sensors, or analysis alone): the one header writer over the job
+// (recordingHeaderFor), with its thumbnail, its kind (captured, when it holds a stream), its `rig` block listing every rig
+// camera and sensor whose data it holds (a camera by its video or its ball track; a sensor by its stream), and its
+// streams: the video's, then the sensors', then the ball tracks'. `t0Us` / `durationUs`: the window's start and length.
+QJsonObject captureHeaderJson(const SwingExportJob &job, int64_t t0Us, int64_t durationUs, const CaptureStreams &streams);
 
 // The header of a camera / IMU shot, from the export job: what the exporter writes beside its
 // streams and the analysis-only shot writes with none — the same header either way. `t0Us` and
@@ -269,8 +301,8 @@ struct RigReferenceRead {
 // The one reader. Pure: JSON in (the document's root), value out.
 RigReferenceRead readRigReference(const QJsonObject &root);
 
-// The block for a rig reference: {} for Unknown (no block is written). Its spelling is the reader's, above. No
-// production code calls it yet: the one header writer writes the block from C-8b (#379 step 15).
+// The block for a rig reference: {} for Unknown (no block is written). Its spelling is the reader's, above. The one
+// header writer writes it (recordingHeaderJson, RecordingHeader::rig: #379 step 15).
 QJsonObject rigReferenceJson(const rig::RigReference &reference);
 
 // The shot's club facts beyond the captured club, as stored, for effectiveContext(): correction = review.clubOverride
