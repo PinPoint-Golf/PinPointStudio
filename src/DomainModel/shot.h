@@ -187,7 +187,8 @@ public:
     // the device named, `followedClub`, when follow-club names one: the reading's own fact) — and its Session announces it (EVT-01, once), not EVT-22. Without it, a shot with no
     // document refuses the reading (NoDocument), as before: a late part is never a first document by accident. The
     // caller holds a reading until capture's own write has landed or failed (the launch monitor's pairing), so the
-    // two never race (the repository's create refuses an existing document either way).
+    // two never race. The repository's create does not refuse an existing document: it refuses one only when a newer
+    // build saved it, and otherwise overwrites it (the Shot's first-document command, next, makes it refuse).
     WriteResult completeCapture(const lm::LaunchMonitorReading &reading, const QJsonObject &followedClub = {},
                                 bool *clubReplaced = nullptr, const DeviceOnlyMeta *ifNoDocument = nullptr);
     WriteResult completeCapture(const StreamArrival &arrival);
