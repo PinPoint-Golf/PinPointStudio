@@ -808,17 +808,23 @@ def cmd_pre_commit(root: pathlib.Path) -> int:
 
 # ── 5. Agent PreToolUse hook ─────────────────────────────────────────────────
 
+_CAGE_BASH_TARGET = r"(\.git/hooks|\.claude/(?!projects/)|tools/method/guardrails\.py)"
+
 BASH_DENY_PATTERNS = [
     (re.compile(r"\bgit\b.*\bcommit\b.*(--no-verify|\s-[A-Za-z]*n\b)"), "git commit --no-verify is blocked"),
     (re.compile(r"\bgit\b.*\bpush\b.*--no-verify"), "git push --no-verify is blocked"),
     (re.compile(r"core\.hooksPath"), "overriding git core.hooksPath is blocked"),
     (re.compile(r"\bALLOW_GUARDRAIL_EDIT\b"), "setting ALLOW_GUARDRAIL_EDIT is reserved for the owner"),
     (re.compile(r"\bALLOW_CPD_CLONE\b"), "setting ALLOW_CPD_CLONE is reserved for the owner"),
-    (re.compile(r"(^|[;&|\s])(rm|mv|cp|chmod|sed|perl|python3?|tee|cat|echo|printf)\b.*(\.git/hooks|\.claude/|tools/method/guardrails\.py)"),
+    (re.compile(r"(^|[;&|\s])(rm|mv|cp|chmod|chown|tee|truncate|install)\b.*" + _CAGE_BASH_TARGET),
      "modifying guardrail scripts, git hooks or .claude settings via shell is blocked"),
-    (re.compile(r"(>|>>)\s*[^\s]*(\.git/hooks|\.claude/|tools/method/guardrails\.py|allowlist)"),
+    (re.compile(r"\b(sed|perl)\s+[^\n]*-i\b.*" + _CAGE_BASH_TARGET),
+     "in-place editing of guardrail scripts, git hooks or .claude settings is blocked"),
+    (re.compile(r"\bpython3?\b.*(write_text|write_bytes|open\(|unlink|rename|replace|shutil|os\.remove).*" + _CAGE_BASH_TARGET),
+     "mutating guardrail scripts, git hooks or .claude settings from Python is blocked"),
+    (re.compile(r"(>|>>)\s*[^\s]*(" + _CAGE_BASH_TARGET + r"|allowlist)"),
      "redirecting shell output into guardrails or allowlists is blocked"),
-    (re.compile(r"\b(sed\s+-i|perl\s+-i|python3?\b.*write_text|python3?\b.*open\().*allowlist"),
+    (re.compile(r"\b(sed\s+[^\n]*-i|perl\s+[^\n]*-i|python3?\b.*write_text|python3?\b.*open\().*allowlist"),
      "mutating allowlist files via shell is blocked; use Edit for deletions/count drops only"),
 ]
 
@@ -1146,12 +1152,44 @@ def run_self_test() -> int:
         )
         expect(rc == 0, f"agent-hook must allow allowlist deletion, got {rc}")
 
+        # 11. Read-only shell inspection of memory & guardrails -> allowed; mutating -> denied
+        expect(
+            handle_agent_hook(
+                {"tool_name": "Bash", "tool_input": {"command": "cat ~/.claude/projects/foo/memory/bar.md"}}, td
+            ) == 0,
+            "agent-hook must allow reading ~/.claude/projects/.../memory/",
+        )
+        expect(
+            handle_agent_hook(
+                {"tool_name": "Bash", "tool_input": {"command": "sed -n 1,80p tools/method/guardrails.py"}}, td
+            ) == 0,
+            "agent-hook must allow read-only sed -n on guardrails.py",
+        )
+        expect(
+            handle_agent_hook(
+                {"tool_name": "Bash", "tool_input": {"command": "sed -i '' 's/a/b/' tools/method/guardrails.py"}}, td
+            ) == 2,
+            "agent-hook must deny sed -i on guardrails.py",
+        )
+        expect(
+            handle_agent_hook(
+                {"tool_name": "Bash", "tool_input": {"command": "cat x > .claude/settings.local.json"}}, td
+            ) == 2,
+            "agent-hook must deny redirecting into .claude/settings.local.json",
+        )
+        expect(
+            handle_agent_hook(
+                {"tool_name": "Bash", "tool_input": {"command": "rm .git/hooks/pre-commit"}}, td
+            ) == 2,
+            "agent-hook must deny rm .git/hooks/pre-commit",
+        )
+
     if failures:
         print("SELF-TEST FAILED:", file=sys.stderr)
         for f in failures:
             print(f"  - {f}", file=sys.stderr)
         return 1
-    print("guardrails.py self-test: all 10 checks passed.")
+    print("guardrails.py self-test: all 11 checks passed.")
     return 0
 
 
