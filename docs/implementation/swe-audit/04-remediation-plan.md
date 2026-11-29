@@ -347,7 +347,9 @@ start of step 3- so long as we know the migration works and no data is lost"[^m1
 
 **Then:**
 - The corpus and the archive mirror are migrated the same way (dry run → the Product Owner's OK → write → the same checks).
-- Deleted: `pps_migrate_step2` and its tests; the golfer-input fallback and carry-over[^j33]; reading athletes from settings[^j27];
+- Deleted: `pps_migrate_step2` and its tests; `tools/migrate/backfill_analysis_context` (a one-off step-1 backfill) and
+  `tools/storage/pps_convert_library` (the JSON-era converter, which has no input once the legacy-read paths go), each
+  with its build target (neither has a test of its own; the converter's `verify_conversion.py` goes with it); the golfer-input fallback and carry-over[^j33]; reading athletes from settings[^j27];
   the legacy D3 id derivation and folder-name day/order for sessions without `session.json`[^j56] — each only once
   no folder anywhere still needs it (a check over the library, archive and corpus proves it). The JSON-era library
   converter (`Gui/settings/library_converter.cpp`, allowlist A5 ×5, P11) goes with the legacy-read paths[^m15nov-p11].
