@@ -337,6 +337,21 @@ void insertDtlTopOutOfView(QVariantMap &detail, double handsFromTopPx, double cl
     detail.insert(QStringLiteral("dtlClubPx"),         int(std::lround(clubPx)));
 }
 
+CardDetailOfCapture cardDetailOfCapture(const QJsonObject &manifest, const analysis::SwingAnalysis *a, qint64 windowT0Us)
+{
+    CardDetailOfCapture out;
+    out.dataWarningDetail = dataWarningDetailFrom(manifest);
+    if (!a)
+        return out;
+    if (a->shaft.refusedReason)
+        out.dataWarningDetail.insert(QStringLiteral("clubRefused"),
+                                     QString::fromLatin1(analysis::shaftRefusedReasonName(a->shaft.refusedReason)));
+    if (a->shaftDtl.topOutOfView)
+        insertDtlTopOutOfView(out.dataWarningDetail, a->shaftDtl.handsFromTopPx, a->shaftDtl.topClubPx);
+    out.analysisDetail = liveAnalysisDetail(*a, windowT0Us, manifest);
+    return out;
+}
+
 QVariantMap dataWarningDetailFrom(const QJsonObject &manifest)
 {
     QVariantMap d;

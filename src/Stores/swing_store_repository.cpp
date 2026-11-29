@@ -29,7 +29,7 @@
 #include "../Core/folder_lock.h"
 #include "../Core/post_shot_trace.h"   // [PostShot] (refactor 3.7-S): the lock wait and the document write
 #include "../Core/pp_debug.h"
-#include "../Vocabulary/Analysis/swing_analysis.h"   // shaftRefusedReasonName: the card's club-refused fact
+#include "../Vocabulary/Analysis/swing_analysis.h"   // SwingAnalysis: the analysis a document is written with
 #include "../DomainModel/session_repository.h"
 
 #include <QCryptographicHash>
@@ -286,19 +286,12 @@ MediaWritten SwingStoreRecordingRepository::writeMedia(const ShotRef &shot, cons
 
 namespace {
 
-// The card's view of a captured shot's document (the data warning, the analysis detail), as capture's join showed it.
+// The card's view of a captured shot's document (the data warning, the analysis detail): the one projection.
 void cardDetailOf(DocumentWritten &out, const analysis::SwingAnalysis *a, qint64 t0Us)
 {
-    out.dataWarningDetail = dataWarningDetailFrom(out.manifest);
-    // The refused-club fact and the down-the-line top-out-of-view fact are read from analysis.* on disk; the header
-    // carries no analysis, so they are added from the analysis in hand: the same keys.
-    if (a && a->shaft.refusedReason)
-        out.dataWarningDetail.insert(QStringLiteral("clubRefused"),
-                                     QString::fromLatin1(analysis::shaftRefusedReasonName(a->shaft.refusedReason)));
-    if (a && a->shaftDtl.topOutOfView)
-        insertDtlTopOutOfView(out.dataWarningDetail, a->shaftDtl.handsFromTopPx, a->shaftDtl.topClubPx);
-    if (a)
-        out.analysisDetail = liveAnalysisDetail(*a, t0Us, out.manifest);
+    CardDetailOfCapture card = cardDetailOfCapture(out.manifest, a, t0Us);
+    out.dataWarningDetail = std::move(card.dataWarningDetail);
+    out.analysisDetail    = std::move(card.analysisDetail);
 }
 
 void logVerdicts(const analysis::IntegrityVerdicts &v)

@@ -23,7 +23,7 @@
 // none today, no producer; always written). `streams[]` entries, inline; no file. The Shot's
 // first-document command calls it, through the recording repository, never capture. Pure.
 
-#include "swing_video_writer.h"   // SwingExportJob
+#include "../Vocabulary/Recording/swing_export_job.h"   // SwingExportJob
 
 #include <QJsonArray>
 

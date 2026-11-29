@@ -61,7 +61,7 @@ ring that overwrites from the oldest end.
 │         [Subscription]             [SwingWindow]                    │
 │       (live consumers:          (owned by ShotProcessor;            │
 │        UI preview,               read concurrently by               │
-│        recorder)                 ShotAnalyzer + SwingExporter)      │
+│        recorder)                 ShotAnalyzer + SwingVideoWriter)   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -83,7 +83,7 @@ ring that overwrites from the oldest end.
    freeze. The last 5 seconds are intact.
 5. **Analysis**: `ShotProcessor` calls `EventBuffer::captureSwingWindow(4000ms)`,
    which returns a `SwingWindow` — a frozen, zero-copy view. `ShotAnalyzer` and
-   `SwingExporter` then read that one window **concurrently** from two
+   `SwingVideoWriter` then read that one window **concurrently** from two
    `QtConcurrent` workers (both `const`, both zero-copy) — frames and IMU samples
    come straight from ring memory.
 6. **Dismiss**: After the workers join and the optional ¼× replay finishes, the
@@ -735,7 +735,7 @@ unconditionally because its bytes cannot be recycled underneath the reader.
 - Destroying a `SwingWindow` does not resume the buffer. `resume()` must be
   called explicitly when the application is ready for the next swing.
 - Two workers may read one window concurrently. Every accessor is `const` and
-  zero-copy; `ShotAnalyzer` and `SwingExporter` do exactly this.
+  zero-copy; `ShotAnalyzer` and `SwingVideoWriter` do exactly this.
 
 ### Memory cost
 

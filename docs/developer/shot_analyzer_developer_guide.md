@@ -91,7 +91,7 @@ is published.
 │              runStages(profile, ctx)  → see the pipeline guide               │
 │                       │ analysis done                                        │
 │                       ▼ (QtConcurrent)                                       │
-│              [SwingExporter]  MP4s + thumb.jpg + raw manifest                │
+│              [SwingVideoWriter]  MP4s + thumb.jpg + raw manifest             │
 │                       │                                                      │
 │                       ▼                                                      │
 │                      join   writeSwingJson (unified doc)                     │
@@ -254,7 +254,7 @@ startAnalysis();    // QtConcurrent: makeShotAnalyzer(type)->analyze(*win, job)
 
 // onAnalysisFinished(): pose pass done — now launch the export, which has the
 // cores to itself.
-startSwingSave();   // QtConcurrent: SwingExporter::run(*win, exportJob)
+startSwingSave();   // QtConcurrent: SwingVideoWriter::run(*win, exportJob), through the Shot since #379 step 15
 ```
 
 Both read the SAME frozen window — const, zero-copy reads over stable memory
@@ -472,9 +472,8 @@ holds the three to one another key by key. Each series is the stored `analysis.m
 Every instant in the map is **window time** (µs from the capture window's start). The in-window
 replay runs on the ring clock, so `shotProcessor.replayPositionUs` / `replayStartUs` /
 `replayEndUs` / `replayImpactUs` are published minus the window's start (`m_replayT0Us`): the
-one view-boundary offset, and the same domain as `app.state.replay.positionUs`. The one difference
-between the live map and the file: with "Save pose keypoints" off the file has no pose tracks,
-the live map does.
+one view-boundary offset, and the same domain as `app.state.replay.positionUs`. The live map and
+the file agree: every pose track is written (the "Save pose keypoints" setting was removed in #379 step 15).
 
 The role is for QML: it answers the row's JavaScript object (`QmlPayload`, converted once
 per row). C++ code reads `ShotListModel::analysisDetailMap(row)` — the map itself, free to
@@ -836,7 +835,7 @@ src/Gui/shot/
 └── shot_replay_controller.*    The ¼× replay tail
 
 src/Stores/
-├── swing_exporter.{h,cpp}      The media-export worker, run after analysis (separate guide)
+├── swing_video_writer.{h,cpp}  The video writer (#379 step 15), run after analysis (separate guide)
 ├── swing_doc.{h,cpp}           SwingDocWriter/Reader — the unified swing.json
 └── swing_paths.{h,cpp}         Session/swing directory allocation
 ```

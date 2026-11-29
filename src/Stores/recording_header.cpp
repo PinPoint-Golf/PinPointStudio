@@ -18,7 +18,7 @@
 
 #include "recording_header.h"
 
-#include "swing_video_writer.h"
+#include "../Vocabulary/Recording/swing_export_job.h"   // SwingExportJob
 #include "../Vocabulary/Club/club_standards.h"
 #include "../Vocabulary/Club/club_vocabulary.h"
 #include "../Vocabulary/Common/trunk_calib_provenance.h"

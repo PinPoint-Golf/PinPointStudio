@@ -90,7 +90,7 @@
 #include "../../IMU/imu_vision_fuser.h"
 #include "swing_reanalyzer.h"
 #include "recording_integrity.h"
-#include "../../Stores/capture_export_facts.h"
+#include "../../Vocabulary/Recording/capture_export_facts.h"
 #include "../../Stores/recording_loader.h"
 #include "../../Stores/swing_folder_reanalysis.h"   // a folder re-analysed by its path (refactor step 3.4b-ii)
 #include "../../Stores/rule_data_store.h"   // the norm slot's assembly with no RuleData (refactor step 7.1)
@@ -1495,6 +1495,47 @@ void testThrowBetweenCamerasKeepsWhatIsDone(const RamSwing &ram)
     CHECK(!video.ok && !video.error.isEmpty());
 }
 
+// ── Test 18: the card's one projection (the shot-ownership plan's phase 2b) ──────────────────────────────────────────
+// The first document's write (Stores) and capture's card for a shot with no document used to carry two copies of the
+// card's projection; they are one, cardDetailOfCapture (Analysis/swing_analysis_detail). Its invariant: the live card,
+// from the header and the analysis in hand, is the card the reloaded document gives (its analysis block composed by the
+// writer's own composer): the refused club and the down-the-line top-out-of-view facts under the same keys, and the
+// same analysis detail. No analysis: the header's warning alone, and no detail.
+void testCardDetailOfCapture()
+{
+    std::fprintf(stderr, "[Test 18] the live card is the reloaded document's card\n");
+    analysis::SwingAnalysis a;
+    a.shaft.refusedReason = 1;
+    a.shaft.frameWidth    = 1920;
+    a.shaft.frameHeight   = 1080;
+    a.shaft.samples.emplace_back();
+    a.versions.shaftDtl        = 1;
+    a.shaftDtl.topChecked      = true;
+    a.shaftDtl.topOutOfView    = true;
+    a.shaftDtl.handsFromTopPx  = 70.6;
+    a.shaftDtl.topClubPx       = 411.4;
+    const qint64 t0 = 1'000'000;
+    const QJsonObject header;   // no integrity block: nothing warns from the header itself
+    QJsonObject reloaded = header;
+    reloaded.insert(QStringLiteral("analysis"), swingdoc_detail::analysisBlockFor(a, t0, header));
+
+    const CardDetailOfCapture card = cardDetailOfCapture(header, &a, t0);
+    std::fprintf(stderr, "  the live card: %s\n",
+                 QJsonDocument(QJsonObject::fromVariantMap(card.dataWarningDetail)).toJson(QJsonDocument::Compact).constData());
+    CHECK(card.dataWarningDetail.value(QStringLiteral("clubRefused")).toString()
+          == QString::fromLatin1(shaftRefusedReasonName(a.shaft.refusedReason)));
+    CHECK(card.dataWarningDetail.value(QStringLiteral("dtlTopOutOfView")).toBool());
+    CHECK(card.dataWarningDetail.value(QStringLiteral("dtlHandsFromTopPx")).toInt() == 71);
+    CHECK(card.dataWarningDetail.value(QStringLiteral("dtlClubPx")).toInt() == 411);
+    CHECK(card.dataWarningDetail == dataWarningDetailFrom(reloaded));
+    CHECK(!card.analysisDetail.isEmpty());
+    CHECK(card.analysisDetail == analysisDetailForDocument(reloaded));
+
+    const CardDetailOfCapture none = cardDetailOfCapture(header, nullptr, t0);
+    CHECK(none.dataWarningDetail.isEmpty());
+    CHECK(none.analysisDetail.isEmpty());
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -1578,6 +1619,9 @@ int main(int argc, char** argv)
 
     // ── a throw between cameras keeps the cameras already written (Test 17) ──
     testThrowBetweenCamerasKeepsWhatIsDone(ram);
+
+    // ── the card's one projection: the live card is the reloaded document's (Test 18) ──
+    testCardDetailOfCapture();
 
     std::fprintf(stderr, "\n%s — %d check failure(s)\n",
                  g_failures == 0 ? "PASS" : "FAIL", g_failures);

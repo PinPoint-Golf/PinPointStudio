@@ -2884,6 +2884,8 @@ target_sources(PinPointStudio PRIVATE
     src/Stores/athlete_files.h
     src/Vocabulary/Recording/frame_decode.h
     src/Vocabulary/Recording/frame_decode.cpp
+    # The job every writer of a shot's files reads, frozen at the window freeze: a pure value header (phase 2b).
+    src/Vocabulary/Recording/swing_export_job.h
     src/Stores/swing_video_writer.h
     src/Stores/swing_video_writer.cpp
     # The shot's sensor streams, their own writer (#379 step 15): the Buffer's window in, `streams[]` entries out.

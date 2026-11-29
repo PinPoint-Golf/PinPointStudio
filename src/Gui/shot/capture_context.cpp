@@ -33,7 +33,7 @@
 #include "../../DomainModel/athlete.h"   // isUnassigned: a capture into Unassigned records no golfer (J-67)
 #include "../../Stores/recording_header.h"   // captureAnalysisContext — the one builder of the context
 #include "../../Analysis/swing_analysis_detail.h"   // the integrity blocks, the data warning, the one projection
-#include "../../Stores/swing_video_writer.h"     // SwingExportJob
+#include "../../Vocabulary/Recording/swing_export_job.h"      // SwingExportJob
 #include "../../IMU/hm_frame.h"              // isSelected() — no frame, no binding
 
 #include <QDate>
@@ -429,15 +429,9 @@ CardDetail cardDetailWithoutDocument(const pinpoint::SwingExportJob &job, int64_
     out.manifest = pinpoint::captureHeaderJson(job, t0Us, durationUs, pinpoint::CaptureStreams{});
     pinpoint::applyImuIntegrity(out.manifest, verdicts.imu ? &*verdicts.imu : nullptr);
     pinpoint::applyCaptureIntegrity(out.manifest, verdicts.capture ? &*verdicts.capture : nullptr);
-    out.dataWarningDetail = pinpoint::dataWarningDetailFrom(out.manifest);
-    if (analysis && analysis->shaft.refusedReason)
-        out.dataWarningDetail.insert(QStringLiteral("clubRefused"),
-            QString::fromLatin1(pinpoint::analysis::shaftRefusedReasonName(analysis->shaft.refusedReason)));
-    if (analysis && analysis->shaftDtl.topOutOfView)
-        pinpoint::insertDtlTopOutOfView(out.dataWarningDetail, analysis->shaftDtl.handsFromTopPx,
-                                        analysis->shaftDtl.topClubPx);
-    if (analysis)
-        out.analysisDetail = pinpoint::liveAnalysisDetail(*analysis, t0Us, out.manifest);
+    pinpoint::CardDetailOfCapture card = pinpoint::cardDetailOfCapture(out.manifest, analysis, t0Us);
+    out.dataWarningDetail = std::move(card.dataWarningDetail);
+    out.analysisDetail    = std::move(card.analysisDetail);
     return out;
 }
 

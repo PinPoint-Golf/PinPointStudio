@@ -37,15 +37,17 @@
 // The capture snapshot fills these at the freeze from the live devices; the export job is given them
 // here. The analysis consumed exactly these values, so the file holds what the analysis used.
 //
-// Adapters ring (src/Stores): the export job's vocabulary, no I/O.
+// The Recording's vocabulary (moved out of src/Stores in the shot-ownership plan's phase 2b): the export job's
+// facts, pure values and appliers, no I/O.
 
 #include <QByteArray>
 #include <QRectF>
 #include <QString>
 #include <vector>
 
-#include "swing_video_writer.h"                 // SwingExportJob, SwingExportCamera, SwingImuDeviceInfo
-#include "../Vocabulary/Analysis/swing_analysis.h"     // ImuSegmentBinding, segmentRoleName
+#include "swing_export_job.h"           // SwingExportJob, SwingExportCamera, SwingImuDeviceInfo
+#include "capture_time_types.h"         // ImuSegmentBinding: the lane's binding in the Recording
+#include "../Common/segment_role.h"     // segmentRoleName
 
 namespace pinpoint {
 

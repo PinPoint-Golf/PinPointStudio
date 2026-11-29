@@ -89,8 +89,7 @@ QVariantMap analysisDetailForDocument(const QJsonObject &root);
 // A live shot's map: its in-memory analysis composed into the disk form the document gets
 // (`windowT0Us` = the capture window's start on the analysis' clock; `manifest` names the DTL stream
 // and carries the integrity blocks the whole-shot gate records come from), then the one projection.
-// Equal to the reloaded document's map, except that the "Save pose keypoints" choice drops the pose
-// tracks from the file and not from the live map.
+// Equal to the reloaded document's map: every pose track is written (no setting drops one).
 QVariantMap liveAnalysisDetail(const analysis::SwingAnalysis &a, qint64 windowT0Us, const QJsonObject &manifest);
 
 // Patch a manifest that is about to be written back so its "imuIntegrity" block
@@ -142,6 +141,17 @@ int overallScoreFromAnalysis(const QJsonObject &analysis);
 // join (shot_processor.cpp, which has the track in memory, not the JSON) agree.
 // Never sets `capture`/`imu`: it does not exclude the shot from the assessment.
 void insertDtlTopOutOfView(QVariantMap &detail, double handsFromTopPx, double clubPx);
+
+// THE CARD'S VIEW OF A CAPTURED SHOT (#379 step 15): its data warning and its analysis detail, from the header capture
+// wrote (or would have written) and the analysis in hand. The header carries no analysis block, so the analysis's
+// refused-club fact (clubRefused) and its down-the-line top-out-of-view fact are added from the analysis, under the keys
+// the on-disk read gives them. No analysis: the header's data warning alone and no analysis detail. The one copy: the
+// first document's write (Stores) and capture's card for a shot with no document both call it.
+struct CardDetailOfCapture {
+    QVariantMap dataWarningDetail;   // empty when nothing warns
+    QVariantMap analysisDetail;      // window time; empty with no analysis
+};
+CardDetailOfCapture cardDetailOfCapture(const QJsonObject &manifest, const analysis::SwingAnalysis *a, qint64 windowT0Us);
 
 
 namespace swingdoc_detail {

@@ -43,8 +43,8 @@
 #include "../Club/club_length_fusion.h"
 #include "../Analysis/shot_analyzer.h"
 #include "../Analysis/analysis_service.h"   // the one run + the Recording's integrity verdicts (step 1.5)
-#include "../../Stores/swing_video_writer.h"
-#include "../../Stores/swing_paths.h"   // SwingPaths::sanitise, for the camera files' names
+#include "../../Vocabulary/Recording/swing_export_job.h"   // SwingExportJob: what capture hands its Shot's writers
+#include "../../Vocabulary/Recording/sanitised_name.h"   // sanitisedName, for the camera files' names
 #include "../../Vocabulary/Identity/identity.h"      // SessionId: the session swings are written into
 #include "../../Vocabulary/Rig/club_length_prior_key.h"   // ClubLengthPriorKey (SET-05)
 #include "../DomainModel/shot_write_values.h"   // WriteResult (the allocation's, J-22); the first write's values

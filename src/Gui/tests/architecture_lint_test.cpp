@@ -104,6 +104,31 @@
 //       analysis_path_json.h, dtl_overlay_payload.h; #379 step 15): any QFile-family class, stdio or std file stream,
 //       std::filesystem, the atomic write, the folder lock, or a SwingStore / SwingDoc name, in code (comments and
 //       strings stripped). No allow-list line: the list refuses one.
+//   A13 THE OWNERSHIP LINT, LOCKED BY SCOPE (non-negotiable 3; the shot-ownership plan's phase 2b). A shot's files are
+//       read and written only through its Shot, so outside their owners (src/DomainModel, src/Stores, the composition
+//       root Gui/main.cpp, the safe write's own home Core/atomic_write.{h,cpp}, which defines AtomicFile and atomicWrite
+//       (the owner, 29 Nov 2026), and for Python tools/pp_swingdoc.py) nothing names the means to reach them. The rest
+//       of src/Core is scanned like any folder. Six checks:
+//         writers       the recording repository (RecordingRepository, SwingStoreRecordingRepository), the split
+//                       writers (SwingVideoWriter, SensorStreamWriter, BallTrackWriter, CaptureWriters), the atomic
+//                       write (AtomicFile, atomicWrite*) or std::filesystem (<filesystem> included), in code
+//         SwingStore    the swing store, by name, in code
+//         store headers an #include "…" of any header in src/Stores: storeHeaders() lists EVERY one (a header missing
+//                       from the list, or an entry with no file, fails), and flags the repositories A5(b) reads
+//         QML           a QML/JS file naming a src/Stores class, or the name a Stores object is handed to QML under
+//                       (read from Gui/main.cpp: a Stores QObject's variable handed out as `m.<name> = &var` or a
+//                       context property)
+//         folder()      a C++ file that calls a domain object's folder() (Shot::folder() among them) and also opens
+//                       a file: any of A5(a)'s access, AtomicFile, std::filesystem, SwingStore or SwingDoc*
+//         Python        a Python file other than tools/pp_swingdoc.py spelling a shot file's name in a string: the
+//                       document (swing.ppsw, swing.json, *.ppsw), its sidecars (swing_summary.json,
+//                       swing_phasegrid.json), the truth (truth.json, truth_dtl.json), thumb.jpg, *.ballbase.f32
+//       THE SCOPES. ownershipScopes() places every folder (src/<dir>/, src/Gui/<dir>/, tools/<dir>/, tools/'s own
+//       files as "tools/"): each check is LOCKED there (zero findings, and NO allow-list line, exception or named file:
+//       readAllowList() refuses an A13 line) or PENDING, named with the phase of the shot-ownership plan that cleans it.
+//       Pending scopes are not checked yet; one that scans clean fails until it is locked, so the locked set only
+//       grows. A folder with no row fails (a new folder is placed on purpose), and so does a row with no files.
+//       src/ Python is locked everywhere; tools/ C++ is not read until phase 3 locks it.
 //
 // THE RING TABLE. A file's ring is its directory's (dirRings(), longest prefix wins) unless it is
 // named in fileRings(), which exists because four directories straddled rings (03 §2) — Analysis,
@@ -144,6 +169,14 @@
 //   - A7 misses trailing-return functions (`auto f() -> T {`), as size_table.py does.
 //   - A9 reads direct includes only: a contract's own includes are not followed (recording_reader.h's reach every
 //     file that includes the contract), and a type used through a forward declaration is not seen.
+//   - A13 matches names, not types: an object reached with `auto` through a header that holds it, or a method called
+//     on something handed over, names nothing (phase 3b's compile-time write key is the seal). Its folder() check is
+//     per file and cannot tell whose folder() it is (a Shot's, a Session's, an Athlete's: all count), and a folder
+//     handed to another file that opens it is not seen there (the path identities, #224). The QML check knows the
+//     names main.cpp hands a Stores object out under (`x.name = &var`, a context property); a Stores object handed to
+//     QML another way (another object's Q_PROPERTY returning it) is not seen. The Python check reads single-line
+//     string literals only: a name built by concatenation, one in a triple-quoted string, or media found by its
+//     extension (.mp4, .raw) is not seen.
 //
 //   cmake --build build/tests --target architecture_lint_test -j 6
 //   ctest --test-dir build/tests -R '^architecture_lint_test$' --output-on-failure
@@ -161,6 +194,8 @@
 #include <QVector>
 
 #include <cstdio>
+#include <initializer_list>
+#include <utility>
 
 #include "lint_source_text.h"
 
@@ -256,6 +291,10 @@ const QHash<QString, int> &fileRings()
         { QStringLiteral("Buffer/swing_payload_source"), Vocabulary },
         { QStringLiteral("Buffer/imu_sample"), Vocabulary },
         { QStringLiteral("Buffer/pixel_format_names"), Vocabulary },
+        // The camera clock → host clock mapping and the facts it records on every stream (DeviceClockStats): Qt-free,
+        // std only, carried by the Recording's frozen inputs (Vocabulary/Recording/swing_export_job.h; the owner, 29 Nov
+        // 2026, the shot-ownership plan's phase 2b).
+        { QStringLiteral("Buffer/device_clock_mapper"), Vocabulary },
         // IMU: the device back-ends (BLE, Witmotion, HackMotion session, the I/O thread) are adapters.
         { QStringLiteral("IMU/ble_adapter_pool"), Adapters },
         { QStringLiteral("IMU/ble_imu_transport"), Adapters },
@@ -561,29 +600,71 @@ bool a5Exempt(const QString &rel)
     return rel.startsWith(QLatin1String("Stores/")) || ringOf(rel) == Platform;
 }
 
+// EVERY HEADER IN src/Stores, the one explicit list (A13's store-header check reads all of it; the shot-ownership plan's
+// phase 2b). A header missing from it, or an entry with no file, fails the tree check below. `repository`: a repository
+// or a file door that implements one, which A5(b) counts outside the owners (the same set A5(b) counted before the list
+// was made whole, so no count moved).
+struct StoreHeader {
+    const char *stem;
+    bool        repository;
+};
+const QVector<StoreHeader> &storeHeaders()
+{
+    static const QVector<StoreHeader> t{
+        { "Stores/athlete_cache_repository", false }, { "Stores/athlete_files", true },
+        { "Stores/athlete_store", true },             { "Stores/ball_track_writer", false },
+        { "Stores/capture_stream_json", false },
+        { "Stores/capture_writers", false },          { "Stores/export_tone", false },
+        { "Stores/ffmpeg_video_encoder", false },     { "Stores/firing_reader_store", false },
+        // The phase grid's file door (FILE-SHOT-07; platform refactor P-3): the model browser's folder read includes it (B1.14, R11).
+        { "Stores/phase_grid_store", true },          { "Stores/ppsw_qt", false },
+        { "Stores/recording_header", false },         { "Stores/recording_loader", true },
+        { "Stores/rig_store", false },
+        // A composition root reaches the packs and norms' owner through rule_data_install.h; the store implements
+        // DomainModel/rule_data_repository (refactor step 3.2; D5: DEC-170).
+        { "Stores/rule_data_install", false },        { "Stores/rule_data_store", true },
+        { "Stores/sensor_stream_writer", false },     { "Stores/series_store", false },
+        { "Stores/session_archiver", true },          { "Stores/session_diagnostics_files", true },
+        // The diagnostics files' file work, moved out of session_diagnostics_files.h for the store (step 3.4a, J-42).
+        { "Stores/session_diagnostics_io", true },    { "Stores/session_files", true },
+        { "Stores/session_index_summary", false },    { "Stores/session_list_reads", false },
+        { "Stores/session_report_io", false },        { "Stores/session_store", true },
+        { "Stores/studio_profile_store", false },     { "Stores/swing_doc", true },
+        { "Stores/swing_doc_internal", false },       { "Stores/swing_folder_reanalysis", false },
+        { "Stores/swing_paths", false },              { "Stores/swing_store", true },
+        { "Stores/swing_store_repository", true },    { "Stores/swing_video_writer", false },
+        { "Stores/swing_zip_exporter", false },       { "Stores/video_encoder", false },
+    };
+    return t;
+}
+
+bool isStoreHeader(const QString &target)
+{
+    if (!target.startsWith(QLatin1String("Stores/"))) return false;
+    const QString s = stemOf(target);
+    for (const StoreHeader &h : storeHeaders())
+        if (s == QLatin1String(h.stem)) return true;
+    return false;
+}
+
 // A5 (P11): the repositories — the interfaces the domain model defines (P4) and the stores and file doors in
-// src/Stores that implement them. Only src/Stores and src/DomainModel (the owning objects) include one.
+// src/Stores that implement them (storeHeaders()' `repository`). Only src/Stores and src/DomainModel (the owning
+// objects) include one.
 bool isRepositoryHeader(const QString &target)
 {
-    static const QSet<QString> t{
+    static const QSet<QString> domain{
         QStringLiteral("DomainModel/recording_repository"), QStringLiteral("DomainModel/recording_reader"),
         QStringLiteral("DomainModel/session_repository"),   QStringLiteral("DomainModel/athlete_repository"),
-        QStringLiteral("Stores/swing_store"),               QStringLiteral("Stores/swing_store_repository"),
-        QStringLiteral("Stores/recording_loader"),          QStringLiteral("Stores/swing_doc"),
-        QStringLiteral("Stores/session_store"),             QStringLiteral("Stores/session_archiver"),
-        QStringLiteral("Stores/session_files"),             QStringLiteral("Stores/session_diagnostics_files"),
-        // The diagnostics files' file work, moved out of session_diagnostics_files.h for the store (step 3.4a, J-42).
-        QStringLiteral("Stores/session_diagnostics_io"),
-        QStringLiteral("Stores/athlete_store"),             QStringLiteral("Stores/athlete_files"),
-        // The packs and norms' door (refactor step 3.2; D5: DEC-170): RuleData includes the interface,
-        // the store implements it. A composition root reaches the owner through Stores/rule_data_install.h.
-        QStringLiteral("DomainModel/rule_data_repository"), QStringLiteral("Stores/rule_data_store"),
-        // The phase grid's file door (FILE-SHOT-07; platform refactor P-3): the model browser's folder read includes it (B1.14, R11).
-        QStringLiteral("Stores/phase_grid_store"),
+        // The packs and norms' door (refactor step 3.2; D5: DEC-170): RuleData includes the interface.
+        QStringLiteral("DomainModel/rule_data_repository"),
         // The Rig's repository (FILE-APP-07; platform refactor C-4): only the Rig and its store include it.
         QStringLiteral("DomainModel/rig_repository"),
     };
-    return t.contains(stemOf(target));
+    const QString s = stemOf(target);
+    if (domain.contains(s)) return true;
+    for (const StoreHeader &h : storeHeaders())
+        if (h.repository && s == QLatin1String(h.stem)) return true;
+    return false;
 }
 
 // A10 (rig_design.md §6 rule 8): the files that may include the Rig's header, DomainModel/rig.h.
@@ -941,6 +1022,264 @@ int countRule(const QVector<Finding> &fs, const char *rule)
     return n;
 }
 
+// ── A13: the ownership lint, locked by scope (the shot-ownership plan's phase 2b) ───────────────────────────────
+enum OwnCheck { OwnWriters, OwnSwingStore, OwnStoreHeaders, OwnQml, OwnFolder, OwnCppChecks, OwnPython = OwnCppChecks };
+
+const char *ownCheckName(int c)
+{
+    static const char *n[] = { "writers", "SwingStore", "store headers", "QML", "folder()", "Python" };
+    return c >= 0 && c <= OwnPython ? n[c] : "?";
+}
+
+// The phases of the shot-ownership plan a pending scope may wait on (its scope table; phase 7 is step 3.0).
+bool isOwnershipPhase(const QString &p)
+{
+    static const QStringList t{ QStringLiteral("3"),  QStringLiteral("4a"), QStringLiteral("4b"), QStringLiteral("4c"),
+                                QStringLiteral("4d"), QStringLiteral("5"),  QStringLiteral("6"),  QStringLiteral("7") };
+    return t.contains(p);
+}
+
+// THE SCOPES. One row per folder that holds C++ or QML under src/: each of the five C++/QML checks LOCKED ("", zero
+// findings and nothing to excuse one) or PENDING, the phase of the shot-ownership plan that cleans it. A row is never
+// a file, a count or a reason, and the locked set only grows: a pending check that scans clean fails until its row says
+// "". Outside every row, the owners themselves: src/DomainModel, src/Stores, the composition root Gui/main.cpp, and the
+// safe write's own home, Core/atomic_write (that file pair only: the rest of Core/ has its row).
+struct OwnScope {
+    const char *scope;
+    const char *phase[OwnCppChecks];   // writers, SwingStore, store headers, QML, folder()
+};
+#define LOCKED ""
+const QVector<OwnScope> &ownershipScopes()
+{
+    static const QVector<OwnScope> t{
+        //  scope                     writers  SwingStore store hdrs  QML     folder()
+        { "Analysis/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "App/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Audio/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Ball/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Body/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Buffer/",                { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Club/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Core/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Diagnostics/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/app/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/athlete/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/calibration/",       { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/cameras/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/charts/",            { LOCKED,  "4b",      "4b",       LOCKED, LOCKED } },
+        { "Gui/components/",        { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/diagnosticmodel/",   { LOCKED,  LOCKED,    "6",        LOCKED, LOCKED } },
+        { "Gui/diagnostics/",       { "4c",    "4c",      "4c",       LOCKED, "4c"   } },
+        { "Gui/home/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/imu/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/launchmonitor/",     { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/markup/",            { LOCKED,  "4a",      "4a",       LOCKED, LOCKED } },
+        { "Gui/media/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/monitor/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/print/",             { "4b",    LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/report/",            { "4b",    "4b",      "4b",       "4d",   "4b"   } },
+        { "Gui/review/",            { "4c",    LOCKED,    "4c",       LOCKED, LOCKED } },
+        { "Gui/session/",           { LOCKED,  LOCKED,    "5",        LOCKED, LOCKED } },
+        { "Gui/settings/",          { "5",     "5",       "5",        LOCKED, LOCKED } },
+        { "Gui/setup/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/shell/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/shot/",              { LOCKED,  "4a",      "4a",       "4d",   LOCKED } },
+        { "Gui/swing3d/",           { LOCKED,  "4a",      "4a",       LOCKED, LOCKED } },
+        { "Gui/theme/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/trust/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/typeset/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/variability/",       { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Gui/viz/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "IMU/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Kinematics/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "LaunchMonitor/",         { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "LLM/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Pose/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Ppcp/",                  { "6",     LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Secrets/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Skeleton3d/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "STT/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Timeline/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "TTS/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Update/",                { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Video/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Vocabulary/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        { "Wrist/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+    };
+    return t;
+}
+
+// The Python check's scopes under tools/ (tools/'s own files are "tools/"; tools/pp_swingdoc.py is the swing document's
+// one Python reader and outside every row). Python under src/ is locked everywhere. Phase 3 puts all of tools/ behind
+// Athlete, Session and Shot, C++ and Python; until then a folder whose Python is already clean is locked here.
+struct PyScope {
+    const char *scope;
+    const char *phase;
+};
+const QVector<PyScope> &pythonScopes()
+{
+    static const QVector<PyScope> t{
+        { "tools/", LOCKED },               { "tools/analysis/", LOCKED },    { "tools/balllab/", "3" },
+        { "tools/calsim/", LOCKED },        { "tools/diagnostics/", "3" }, { "tools/history/", LOCKED },
+        { "tools/impactlab/", LOCKED },     { "tools/kinematics/", LOCKED }, { "tools/launchmonitor/", LOCKED },
+        { "tools/lm_flight_fit/", LOCKED }, { "tools/method/", LOCKED },   { "tools/metrics/", "3" },
+        { "tools/parity/", "3" },           { "tools/pose/", LOCKED },        { "tools/refactor/", LOCKED },
+        { "tools/session-report-mock/", "3" }, { "tools/shaftlab/", "3" }, { "tools/storage/", "3" },
+        { "tools/swinglab/", "3" },         { "tools/theme/", LOCKED },    { "tools/themes/", LOCKED },
+        { "tools/trunk/", "3" },            { "tools/typeset-harness/", LOCKED },
+    };
+    return t;
+}
+#undef LOCKED
+
+// A file's scope (path under src/); empty for the owners, which no row holds.
+QString ownScopeOf(const QString &rel)
+{
+    if (rel.startsWith(QLatin1String("DomainModel/")) || rel.startsWith(QLatin1String("Stores/"))
+        || rel == QLatin1String("Gui/main.cpp")
+        || rel == QLatin1String("Core/atomic_write.h") || rel == QLatin1String("Core/atomic_write.cpp"))   // the safe write's home
+        return QString();
+    const QStringList p = rel.split(QLatin1Char('/'));
+    if (p.size() < 2) return QString();
+    if (p.at(0) == QLatin1String("Gui") && p.size() > 2) return QStringLiteral("Gui/%1/").arg(p.at(1));
+    return p.at(0) + QLatin1Char('/');
+}
+
+// A Python file's scope (path under tools/); empty for tools/pp_swingdoc.py.
+QString pyScopeOf(const QString &rel)
+{
+    if (rel == QLatin1String("pp_swingdoc.py")) return QString();
+    const QStringList p = rel.split(QLatin1Char('/'));
+    return p.size() < 2 ? QStringLiteral("tools/") : QStringLiteral("tools/%1/").arg(p.at(0));
+}
+
+// The QML check's names: every Q_OBJECT / Q_GADGET class a src/Stores header declares (only such a class can be called
+// from QML), and the name main.cpp hands one to QML under: a variable of that class handed out as `x.<name> = &var` or
+// as a context property. `stores` is each Stores header's source; `main` the composition root's.
+QStringList qmlStoreNames(const QVector<Source> &stores, const Source &main)
+{
+    static const QRegularExpression qobject(QStringLiteral(
+        R"(\b(?:class|struct)\s+(?:\w+\s+)?(\w+)\s*(?:final\s*)?(?::[^{;]*)?\{\s*Q_(?:OBJECT|GADGET)\b)"));
+    QStringList classes;
+    for (const Source &s : stores)
+        for (auto it = qobject.globalMatch(s.code); it.hasNext();) classes << it.next().captured(1);
+    QStringList names = classes;
+    for (const QString &c : classes) {
+        const QRegularExpression var(QStringLiteral(R"(\b(?:\w+::)*%1\s+(\w+)\s*[;({])").arg(c));
+        for (auto vt = var.globalMatch(main.code); vt.hasNext();) {
+            const QString v = vt.next().captured(1);
+            const QRegularExpression member(QStringLiteral(R"(\.\s*(\w+)\s*=\s*&\s*%1\b)").arg(v));
+            const QRegularExpression context(QStringLiteral(
+                R"re(setContextProperty\s*\(\s*(?:\w+\s*\(\s*)?"(\w+)"\s*\)?\s*,\s*&\s*%1\b)re").arg(v));
+            for (auto mt = member.globalMatch(main.lit); mt.hasNext();) names << mt.next().captured(1);
+            for (auto ct = context.globalMatch(main.lit); ct.hasNext();) names << ct.next().captured(1);
+        }
+    }
+    names.removeDuplicates();
+    return names;
+}
+
+// Python's string literals with their line: `#` comments skipped, and triple-quoted strings (docstrings) skipped whole.
+QVector<QPair<int, QString>> pythonStrings(const QString &src)
+{
+    QVector<QPair<int, QString>> out;
+    int line = 1;
+    const int n = src.size();
+    for (int i = 0; i < n; ++i) {
+        const QChar c = src.at(i);
+        if (c == QLatin1Char('\n')) { ++line; continue; }
+        if (c == QLatin1Char('#')) {
+            while (i + 1 < n && src.at(i + 1) != QLatin1Char('\n')) ++i;
+            continue;
+        }
+        if (c != QLatin1Char('"') && c != QLatin1Char('\'')) continue;
+        if (src.mid(i, 3) == QString(3, c)) {
+            const int end = src.indexOf(QString(3, c), i + 3);
+            const int stop = end < 0 ? n : end + 3;
+            line += src.mid(i, stop - i).count(QLatin1Char('\n'));
+            i = stop - 1;
+            continue;
+        }
+        QString body;
+        int     j = i + 1;
+        for (; j < n && src.at(j) != c && src.at(j) != QLatin1Char('\n'); ++j) {
+            if (src.at(j) == QLatin1Char('\\') && j + 1 < n) { body += src.at(j + 1); ++j; continue; }
+            body += src.at(j);
+        }
+        out.append({ line, body });
+        i = (j < n && src.at(j) == c) ? j : j - 1;
+    }
+    return out;
+}
+
+// One check's findings in one C++ or QML source (Python: pythonFindings below).
+QVector<Finding> ownershipFindings(const Source &s, const Tree &tree, int check, const QStringList &qmlNames)
+{
+    QVector<Finding> out;
+    auto each = [&](const QRegularExpression &re, const QString &text, const QString &why) {
+        for (auto it = re.globalMatch(text); it.hasNext();) {
+            const auto m = it.next();
+            out.append({ QStringLiteral("A13"), lineAt(text, m.capturedStart()), m.captured(0) + why });
+        }
+    };
+    if (check == OwnQml) {
+        if (!s.qml || qmlNames.isEmpty()) return out;
+        const QRegularExpression names(QStringLiteral(R"(\b(?:%1)\b)").arg(qmlNames.join(QLatin1Char('|'))));
+        each(names, s.code, QStringLiteral(": QML calls a Stores class (or the name one is handed to QML under); "
+                                           "it reaches the data through its owner"));
+        return out;
+    }
+    if (s.qml) return out;
+    if (check == OwnWriters) {
+        static const QRegularExpression writers(QStringLiteral(
+            R"(\b(?:RecordingRepository|SwingStoreRecordingRepository|SwingVideoWriter|SensorStreamWriter|BallTrackWriter|)"
+            R"(CaptureWriters|AtomicFile|atomicWrite\w*)\b|\bstd\s*::\s*filesystem\b|#\s*include\s*<filesystem>)"));
+        each(writers, s.code, QStringLiteral(": a shot's repository, writer or raw file write outside its owners"));
+    } else if (check == OwnSwingStore) {
+        static const QRegularExpression store(QStringLiteral(R"(\bSwingStore\b)"));
+        each(store, s.code, QStringLiteral(": the swing store outside its owners"));
+    } else if (check == OwnStoreHeaders) {
+        for (int li = 0; li < s.litLines.size(); ++li) {
+            const auto m = includeRe().match(s.litLines.at(li));
+            if (!m.hasMatch()) continue;
+            const QString target = resolve(tree, s.rel, m.captured(1));
+            if (isStoreHeader(target))
+                out.append({ QStringLiteral("A13"), li + 1, QStringLiteral("includes %1: a store header outside its owners").arg(target) });
+        }
+    } else if (check == OwnFolder) {
+        static const QRegularExpression folder(QStringLiteral(R"((?:->|\.)\s*folder\s*\(\s*\))"));
+        if (!folder.match(s.code).hasMatch()) return out;
+        static const QRegularExpression access(QStringLiteral(
+            R"(\b(?:QFile|QSaveFile|QDir|QFileInfo|QDirIterator|QTemporaryFile|QTemporaryDir|atomicWrite\w*|AtomicFile|)"
+            R"(FolderLock|SwingStore\w*|SwingDoc\w*)\b|\bstd::[io]?fstream\b|\bfopen\s*\(|\bstd\s*::\s*filesystem\b)"));
+        static const QRegularExpression includeLine(QStringLiteral(R"(^\s*#\s*include\b)"));
+        for (int li = 0; li < s.codeLines.size(); ++li) {
+            if (includeLine.match(s.codeLines.at(li)).hasMatch()) continue;
+            const auto m = access.match(withoutPathText(s.codeLines.at(li)));
+            if (m.hasMatch())
+                out.append({ QStringLiteral("A13"), li + 1,
+                             m.captured(0) + QStringLiteral(": a file opened in a file that takes a domain object's "
+                                                            "folder(); a shot's files are opened only through the Shot") });
+        }
+    }
+    return out;
+}
+
+// The Python check: a string spelling a shot file's name (the document, its sidecars, the truth, the thumbnail, the ball
+// baseline), so the script reaches the shot's files itself rather than through pp_swingdoc.py.
+QVector<Finding> pythonFindings(const QString &text)
+{
+    static const QRegularExpression shotFile(QStringLiteral(
+        R"((?:^|[/\\*])(?:swing\.ppsw|swing\.json|swing_summary\.json|swing_phasegrid\.json|truth\.json|truth_dtl\.json|)"
+        R"(thumb\.jpg)$|\.ppsw$|\.ballbase\.f32$)"));
+    QVector<Finding> out;
+    for (const auto &str : pythonStrings(text))
+        if (shotFile.match(str.second).hasMatch())
+            out.append({ QStringLiteral("A13"), str.first,
+                         QStringLiteral("\"%1\": a shot's file reached outside pp_swingdoc.py").arg(str.second) });
+    return out;
+}
+
 // ── Fixtures: every rule must still bite ───────────────────────────────────────────────────────
 void selfTest()
 {
@@ -1172,6 +1511,68 @@ void selfTest()
               && ringOf(QStringLiteral("LaunchMonitor/inferred/lm_gates.h")) == Rules && ringOf(QStringLiteral("LaunchMonitor/gcquad_monitor.cpp")) == Adapters
               && ringOf(QStringLiteral("NoSuchDir/x.h")) == -1 && ringOf(QStringLiteral("Gui/shot/shot_processor.cpp")) == Application,
           QStringLiteral("the ring table: per-file entries over directory defaults; unknown directories have no ring"));
+
+    // A13: each of the ownership lint's six checks bites, and passes what it is not for.
+    const auto own = [&](const char *rel, const QString &text, int check, const QStringList &qml = {}) {
+        return int(ownershipFindings(makeSource(QString::fromLatin1(rel), text), t, check, qml).size());
+    };
+    check(own("App/x.cpp", QStringLiteral(
+              "RecordingRepository *r = nullptr;\nclass SwingStoreRecordingRepository;\natomicWrite(p, b);\nAtomicFile f(p);\n"
+              "namespace fs = std::filesystem;\n#include <filesystem>\nSwingVideoWriter::run(w, j);\nSensorStreamWriter s; "
+              "BallTrackWriter b; CaptureWriters c;\n"), OwnWriters) == 10
+              && own("App/x.cpp", QStringLiteral("// RecordingRepository, AtomicFile\nauto s = \"std::filesystem\";\n"
+                                                 "RecordingRepositoryish x; MyAtomicFile y;\n"), OwnWriters) == 0,
+          QStringLiteral("A13 writers: catches the repository (a forward declaration too), each split writer, the atomic "
+                         "write and std::filesystem; passes a comment, a string and a longer name"));
+    check(own("App/x.cpp", QStringLiteral("auto d = SwingStore::load(p);\nSwingStoreRecordingRepository r;\n"), OwnSwingStore) == 1,
+          QStringLiteral("A13 SwingStore: catches the swing store by name, not the repository's longer name"));
+    check(own("App/x.cpp", QStringLiteral("#include \"../Stores/swing_paths.h\"\n#include \"session_store.h\"\n"
+                                          "#include \"../Buffer/types.h\"\n// #include \"../Stores/swing_paths.h\"\n"), OwnStoreHeaders) == 2,
+          QStringLiteral("A13 store headers: catches any src/Stores header, by path or bare name; passes another header "
+                         "and a commented-out include"));
+    check(isStoreHeader(QStringLiteral("Stores/swing_paths.h")) && isStoreHeader(QStringLiteral("Stores/swing_video_writer.h"))
+              && !isStoreHeader(QStringLiteral("Vocabulary/Recording/swing_export_job.h")) && !isStoreHeader(QStringLiteral("Stores/x.h"))
+              && isRepositoryHeader(QStringLiteral("Stores/swing_doc.h")) && !isRepositoryHeader(QStringLiteral("Stores/swing_paths.h"))
+              && isRepositoryHeader(QStringLiteral("DomainModel/session_repository.h")),
+          QStringLiteral("A13's store-header list: every store header is a store header, a repository is flagged for A5(b), "
+                         "and a header elsewhere (or unlisted) is neither"));
+    const Source fakeStore = makeSource(QStringLiteral("Stores/zipper.h"), QStringLiteral(
+        "class Zipper : public QObject\n{\n    Q_OBJECT\npublic:\n};\nstruct Plain { int a; };\nclass Later;\n"));
+    const Source fakeMain = makeSource(QStringLiteral("Gui/main.cpp"), QStringLiteral(
+        "pinpoint::Zipper zipper;\nPlain plain;\nm.zipOut = &zipper;\nm.other = &plain;\n"
+        "engine.rootContext()->setContextProperty(QStringLiteral(\"zipCtx\"), &zipper);\n"));
+    const QStringList qmlNames = qmlStoreNames({ fakeStore }, fakeMain);
+    check(qmlNames.size() == 3 && qmlNames.contains(QStringLiteral("Zipper")) && qmlNames.contains(QStringLiteral("zipOut"))
+              && qmlNames.contains(QStringLiteral("zipCtx")),
+          QStringLiteral("A13 QML: a Stores QObject's class, and the names main.cpp hands one to QML under, are read from "
+                         "the tree (got: %1)").arg(qmlNames.join(QStringLiteral(", "))));
+    check(own("Gui/x/PpY.qml", QStringLiteral("Item {\n  property var e: app.zipOut\n  function f() { app.zipOut.go(); }\n"
+                                              "  // app.zipOut in a comment\n  property string s: \"zipOut\"\n  Zipper { }\n}\n"),
+              OwnQml, qmlNames) == 3
+              && own("Gui/x/y.cpp", QStringLiteral("auto z = m.zipOut;\n"), OwnQml, qmlNames) == 0,
+          QStringLiteral("A13 QML: catches QML naming a Stores object or class; passes a comment, a string and C++"));
+    check(own("App/x.cpp", QStringLiteral("auto d = shot->folder();\nQFile f(d + \"/swing.ppsw\");\nauto s = SwingStore::load(d);\n"), OwnFolder) == 2
+              && own("App/x.cpp", QStringLiteral("auto d = QDir::cleanPath(shot->folder());\nauto n = QFileInfo(s.folder()).fileName();\n"), OwnFolder) == 0
+              && own("App/x.cpp", QStringLiteral("QFile f(p);\n"), OwnFolder) == 0,
+          QStringLiteral("A13 folder(): catches a file opened in a file that takes a folder(); passes path text and a file "
+                         "that takes none"));
+    check(pythonFindings(QStringLiteral(
+              "p = os.path.join(d, \"truth.json\")\nq = d + '/swing.ppsw'\nfor f in glob('*.ppsw'):\n    pass\n"
+              "# swing.ppsw in a comment\n\"\"\"A docstring naming swing.ppsw\"\"\"\nr = \"truth.json.bak\"\n"
+              "s = \"thumb.jpg\"\n")).size() == 4,
+          QStringLiteral("A13 Python: catches a shot file's name in a string (truth.json, swing.ppsw, *.ppsw, thumb.jpg); "
+                         "passes a comment, a docstring and a longer name"));
+    check(ownScopeOf(QStringLiteral("Gui/shot/shot_processor.cpp")) == QLatin1String("Gui/shot/")
+              && ownScopeOf(QStringLiteral("Diagnostics/derived/series/x.h")) == QLatin1String("Diagnostics/")
+              && ownScopeOf(QStringLiteral("Gui/main.cpp")).isEmpty() && ownScopeOf(QStringLiteral("Stores/x.cpp")).isEmpty()
+              && ownScopeOf(QStringLiteral("DomainModel/shot.cpp")).isEmpty()
+              && ownScopeOf(QStringLiteral("Core/atomic_write.h")).isEmpty()
+              && ownScopeOf(QStringLiteral("Core/atomic_write_x.h")) == QLatin1String("Core/")
+              && ownScopeOf(QStringLiteral("Core/folder_lock.h")) == QLatin1String("Core/")
+              && pyScopeOf(QStringLiteral("shaftlab/a/b.py")) == QLatin1String("tools/shaftlab/")
+              && pyScopeOf(QStringLiteral("render_icon.py")) == QLatin1String("tools/") && pyScopeOf(QStringLiteral("pp_swingdoc.py")).isEmpty(),
+          QStringLiteral("A13's scopes: src/<dir>/ and src/Gui/<dir>/; tools/<dir>/ and tools/; the owners in none (Core/atomic_write.{h,cpp} alone, "
+                         "not the rest of Core)"));
 }
 
 // ── The allow-list ─────────────────────────────────────────────────────────────────────────────
@@ -1390,6 +1791,150 @@ int main()
             check(read && !m.hasMatch(),
                   QStringLiteral("A12 %1 writes no shot file: it hands its Shot what it captured%2").arg(QLatin1String(rel),
                       m.hasMatch() ? QStringLiteral(" (it names %1)").arg(m.captured(1)) : QString()));
+        }
+    }
+
+    // A13 (the shot-ownership plan's phase 2b): the ownership lint, locked by scope. No allow-list line: the list refuses
+    // one. Each check is locked or pending per scope (ownershipScopes(), pythonScopes()); a locked check finds nothing.
+    {
+        std::printf("\n=== A13 a shot's files are reached only through their owners, scope by scope ===\n");
+        // The store-header list is EVERY header in src/Stores, and every entry is a file.
+        QStringList missing, staleHeaders;
+        for (const QString &f : tree.files)
+            if (f.startsWith(QLatin1String("Stores/")) && f.count(QLatin1Char('/')) == 1
+                && (f.endsWith(QLatin1String(".h")) || f.endsWith(QLatin1String(".hpp"))) && !isStoreHeader(f))
+                missing << f;
+        for (const StoreHeader &h : storeHeaders())
+            if (!tree.files.contains(QLatin1String(h.stem) + QStringLiteral(".h"))) staleHeaders << QLatin1String(h.stem);
+        for (const QString &m : missing) std::printf("      not listed: %s\n", qPrintable(m));
+        for (const QString &m : staleHeaders) std::printf("      no such header: %s.h\n", qPrintable(m));
+        check(missing.isEmpty() && staleHeaders.isEmpty(),
+              QStringLiteral("A13 storeHeaders() lists every header in src/Stores (%1), and nothing else").arg(storeHeaders().size()));
+
+        // The QML check's names, read from the tree: the Stores QObjects, and the names main.cpp hands them to QML under.
+        QVector<Source> storeSources;
+        Source          mainSource;
+        for (const auto &t : texts) {
+            if (isStoreHeader(t.first)) storeSources.append(makeSource(t.first, t.second));
+            if (t.first == QLatin1String("Gui/main.cpp")) mainSource = makeSource(t.first, t.second);
+        }
+        const QStringList qmlNames = qmlStoreNames(storeSources, mainSource);
+        std::printf("  the QML check's names (Stores QObjects, and what main.cpp hands them to QML as): %s\n",
+                    qPrintable(qmlNames.join(QStringLiteral(", "))));
+
+        // Every scanned file's scope has a row; every row holds a file; every phase is one of the plan's.
+        QHash<QString, int> rowOf;
+        for (int r = 0; r < ownershipScopes().size(); ++r) rowOf.insert(QLatin1String(ownershipScopes().at(r).scope), r);
+        QMap<QString, QVector<QPair<QString, Finding>>> found;   // "scope|check" → (file, finding)
+        QSet<QString> seen;
+        QStringList   unplacedScopes;
+        for (const auto &t : texts) {
+            const QString scope = ownScopeOf(t.first);
+            if (scope.isEmpty()) continue;
+            seen.insert(scope);
+            if (!rowOf.contains(scope)) {
+                if (!unplacedScopes.contains(scope)) unplacedScopes << scope;
+                continue;
+            }
+            const Source src = makeSource(t.first, t.second);
+            for (int c = 0; c < OwnCppChecks; ++c)
+                for (const Finding &fd : ownershipFindings(src, tree, c, qmlNames))
+                    found[scope + QLatin1Char('|') + QString::number(c)].append({ t.first, fd });
+        }
+        for (const QString &u : unplacedScopes) std::printf("      %s\n", qPrintable(u));
+        check(unplacedScopes.isEmpty(), QStringLiteral("A13 every folder under src/ has a row in ownershipScopes() (a new folder is placed on purpose)"));
+        QStringList emptyRows, badPhases;
+        for (const OwnScope &o : ownershipScopes()) {
+            if (!seen.contains(QLatin1String(o.scope))) emptyRows << QLatin1String(o.scope);
+            for (int c = 0; c < OwnCppChecks; ++c)
+                if (*o.phase[c] && !isOwnershipPhase(QLatin1String(o.phase[c])))
+                    badPhases << QStringLiteral("%1 %2: \"%3\"").arg(QLatin1String(o.scope), QLatin1String(ownCheckName(c)), QLatin1String(o.phase[c]));
+        }
+
+        // Python: under src/ (locked everywhere) and tools/ (pythonScopes()).
+        QMap<QString, QVector<QPair<QString, Finding>>> pyFound;   // scope → (file, finding)
+        QSet<QString> pySeen;
+        QStringList   pyUnplaced;
+        int           pyFiles = 0;
+        const QString toolsRoot = QStringLiteral(PP_TOOLS_ROOT);
+        static const QStringList pySkip{ QStringLiteral("tests"), QStringLiteral("Testing"), QStringLiteral("third_party"),
+                                         QStringLiteral("build"), QStringLiteral("__pycache__") };
+        for (const auto &base : { std::make_pair(root, true), std::make_pair(toolsRoot, false) }) {
+            QDirIterator pit(base.first, { QStringLiteral("*.py") }, QDir::Files, QDirIterator::Subdirectories);
+            while (pit.hasNext()) {
+                const QString path = pit.next();
+                const QString rel  = QDir(base.first).relativeFilePath(path);
+                bool          skip = false;
+                for (const QString &p : rel.split(QLatin1Char('/'))) skip = skip || pySkip.contains(p);
+                if (skip) continue;
+                const QString scope = base.second ? QStringLiteral("src/") : pyScopeOf(rel);
+                if (scope.isEmpty()) continue;
+                QFile f(path);
+                if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+                ++pyFiles;
+                pySeen.insert(scope);
+                bool placed = scope == QLatin1String("src/");
+                for (const PyScope &p : pythonScopes()) placed = placed || scope == QLatin1String(p.scope);
+                if (!placed) {
+                    if (!pyUnplaced.contains(scope)) pyUnplaced << scope;
+                    continue;
+                }
+                const QString shown = (base.second ? QStringLiteral("src/") : QStringLiteral("tools/")) + rel;
+                for (const Finding &fd : pythonFindings(QString::fromUtf8(f.readAll()))) pyFound[scope].append({ shown, fd });
+            }
+        }
+        check(pyFiles > 100, QStringLiteral("A13 the Python sources under src/ and tools/ were found and read (%1 files)").arg(pyFiles));
+        for (const QString &u : pyUnplaced) std::printf("      %s\n", qPrintable(u));
+        check(pyUnplaced.isEmpty(), QStringLiteral("A13 every tools/ folder holding Python has a row in pythonScopes()"));
+        for (const PyScope &p : pythonScopes()) {
+            if (!pySeen.contains(QLatin1String(p.scope))) emptyRows << QLatin1String(p.scope);
+            if (*p.phase && !isOwnershipPhase(QLatin1String(p.phase)))
+                badPhases << QStringLiteral("%1 Python: \"%2\"").arg(QLatin1String(p.scope), QLatin1String(p.phase));
+        }
+        for (const QString &e : emptyRows) std::printf("      %s\n", qPrintable(e));
+        check(emptyRows.isEmpty(), QStringLiteral("A13 every scope row names a folder that holds a file it checks"));
+        for (const QString &b : badPhases) std::printf("      %s\n", qPrintable(b));
+        check(badPhases.isEmpty(), QStringLiteral("A13 every pending scope names a phase of the plan (3, 4a-4d, 5, 6, 7)"));
+
+        // Locked: nothing found. Pending: still something to clean (else it is locked now, and the row must say so).
+        auto judge = [&](int chk, const QString &scope, const char *phase,
+                         const QVector<QPair<QString, Finding>> &hits, QStringList *locked, QStringList *pending,
+                         QStringList *nowClean) {
+            if (!*phase) {
+                for (const auto &h : hits)
+                    *locked << QStringLiteral("%1:%2  %3  (%4, locked)").arg(h.first).arg(h.second.line).arg(h.second.text,
+                                                                                                         QLatin1String(ownCheckName(chk)));
+            } else if (hits.isEmpty()) {
+                *nowClean << QStringLiteral("%1 %2 (pending phase %3) is clean: lock it").arg(scope, QLatin1String(ownCheckName(chk)),
+                                                                                                 QLatin1String(phase));
+            } else {
+                *pending << QStringLiteral("%1 (phase %2)").arg(scope, QLatin1String(phase));
+            }
+        };
+        for (int c = 0; c <= OwnPython; ++c) {
+            QStringList locked, pending, nowClean;
+            int         lockedScopes = 0;
+            if (c < OwnCppChecks) {
+                for (const OwnScope &o : ownershipScopes()) {
+                    lockedScopes += *o.phase[c] ? 0 : 1;
+                    judge(c, QLatin1String(o.scope), o.phase[c], found.value(QLatin1String(o.scope) + QLatin1Char('|') + QString::number(c)),
+                          &locked, &pending, &nowClean);
+                }
+            } else {
+                ++lockedScopes;
+                judge(c, QStringLiteral("src/"), "", pyFound.value(QStringLiteral("src/")), &locked, &pending, &nowClean);
+                for (const PyScope &p : pythonScopes()) {
+                    lockedScopes += *p.phase ? 0 : 1;
+                    judge(c, QLatin1String(p.scope), p.phase, pyFound.value(QLatin1String(p.scope)), &locked, &pending, &nowClean);
+                }
+            }
+            for (const QString &l : locked) std::printf("      %s\n", qPrintable(l));
+            for (const QString &n : nowClean) std::printf("      %s\n", qPrintable(n));
+            check(locked.isEmpty() && nowClean.isEmpty(),
+                  QStringLiteral("A13 %1: none in the %2 locked scopes, and no pending scope already clean")
+                      .arg(QLatin1String(ownCheckName(c))).arg(lockedScopes));
+            if (!pending.isEmpty())
+                std::printf("      pending: %s\n", qPrintable(pending.join(QStringLiteral(", "))));
         }
     }
 

@@ -26,7 +26,7 @@
 // recording repository (RecordingRepository::createFromCapture), never capture. It writes no file: the samples are in
 // the document. Pure apart from the window it reads.
 
-#include "swing_video_writer.h"   // SwingExportJob
+#include "../Vocabulary/Recording/swing_export_job.h"   // SwingExportJob
 
 #include <QJsonArray>
 #include <QStringList>

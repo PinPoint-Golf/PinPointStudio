@@ -12,14 +12,14 @@ Every captured shot produces one directory (`<session>/swing_<NNNN>/`) holding t
 | Qt JSON ↔ libppswing tree (integers stay integers; ndarrays and tables expand to plain arrays) | `src/Export/ppsw_qt.{h,cpp}` |
 | The binary format itself | libppswing (sister repo, MIT): `docs/specification/ppsw-format.md`; built into the app by the top-level `CMakeLists.txt` |
 | THE ONE HEADER WRITER — `schema` (the one schema constant `kSwingDocSchema`), `shotKind` (step 1.8), `swing`, `athlete`, `session`, `clock`, `window`, `thumbnail`, `capture`, `analysisContext`, then `streams` | `src/Export/recording_header.{h,cpp}` `recordingHeaderJson()` (step 1.2). Every header builder calls it: the exporter (`recordingHeaderFor` + its streams and thumbnail), the analysis-only shot (`SwingExporter::analysisOnlyHeader`, called by `shot_processor.cpp` `buildSynthManifest()`), the phone-only placeholder (`ppcp_clip_filer.cpp`) and the device-only shot (`writeDeviceOnlySwing`). `capture` is `captureBlockJson()` there too. |
-| Raw manifest — the header above plus the media `streams` | `src/Export/swing_exporter.cpp` (`SwingExporter` export, stream serialisation). Returned to the GUI thread, not written. |
+| The media `streams` entries (#379 step 15: each kind by its own writer) | `src/Stores/swing_video_writer.cpp` (`SwingVideoWriter`: video, raw and ball-baseline sidecars, thumbnail), `sensor_stream_writer.cpp` (`SensorStreamWriter`: every IMU and HackMotion lane with samples), `ball_track_writer.cpp` (`BallTrackWriter`: the ball tracks); the `Shot`'s first-document command writes the header and the `rig` block from the entries written, through `RecordingRepository`. |
 | `analysisContext` — written by the header writer, read by `readAnalysisContext()` (the block, else the legacy context) | `src/Export/recording_header.{h,cpp}` |
 | `shotKind` — written by the header writer, read by `readShotKind()` (the field, else the one classification of an older document); the type is `recording::ShotKind` (`src/Recording/recording.h`) | `src/Export/recording_header.{h,cpp}` |
 | `imuIntegrity`, `captureIntegrity` | `src/Export/swing_doc_writer.cpp` `imuIntegrityJson`, `captureIntegrityJson`; set by `shot_processor.cpp` (live) and, on re-analysis, by `RecordingRepository::writeAnalysis` (`swing_store_repository.cpp`, through `applyImuIntegrity` / `applyCaptureIntegrity`) from the verdicts `persistReanalysis` hands it (`src/Analysis/reanalyse_and_persist.cpp`) |
 | THE ONE DOOR: every write of the document (step 1.4) | `RecordingRepository` (`src/DomainModel/recording_repository.h`), implemented by `SwingStoreRecordingRepository` (`src/Export/swing_store_repository.{h,cpp}`); `SwingDocWriter`'s writes are private (its friends: the adapter, and `ShotProcessor` until step 1.5). **Every write refuses a document a newer build saved** (`SwingDocWriter::refusesWrite`: its `schema` or its `analysisContext` block's). The archive stub is written through `RecordingRepository::writeArchiveStub`. |
 | The one write: stamps the schema, seeds `review.club`, replaces `analysis`, carries the `lm.` rows | `swing_doc_writer.cpp` `SwingDocWriter::writeDocument()` (`RecordingRepository::create` / `writeAnalysis`; the live join's `writeSwingJson()` until 1.5) |
 | Every write ends in `saveDocument()`, which rebuilds `summary` and calls `SwingStore::save()` | `writeDocument` (end of shot, re-analysis, PPCP clip with no document), `editReview`, `updateLaunchMonitor`, `refreshLaunchMonitorRows`, `updateStreamOrigin`, `writeDeviceOnlySwing` — all `swing_doc_writer.cpp`, reached through the repository |
-| `analysis` block | `swing_doc_analysis.cpp` `serializeAnalysis()`, composed from the per-block serialisers (its header table names each block's file), plus the write-time additions in `writeSwingJson()`; read back typed by `analysisFromDocument()` |
+| `analysis` block | `src/Analysis/swing_analysis_detail.cpp` `serializeAnalysis()`, composed from the per-block serialisers (its header table names each block's file), plus the write-time additions in `writeSwingJson()`; read back typed by `analysisFromDocument()` |
 | `summary` block | `swing_doc_reader.cpp` `summaryFromRoot()` → `summaryJson()`, called by `saveDocument()` |
 | `review` | `swing_doc_writer.cpp` `editReview()` (`RecordingRepository::editReview`: a merge of rating / note / club / `excluded` / `clubOverride`); seeded by `writeDocument()` |
 | `launchMonitor` (and a follow-club rewrite of `capture.club`) | `swing_doc_writer.cpp` `updateLaunchMonitor()` (`RecordingRepository::completeCapture`, IM-4), `lmRawBlock()`; field table `src/LaunchMonitor/launch_monitor_reading.cpp` |
@@ -32,9 +32,9 @@ Every captured shot produces one directory (`<session>/swing_<NNNN>/`) holding t
 
 > The writer is still called `writeSwingJson` and the reader `readSwingJson`. The names predate the switch; both go through `SwingStore` and only `swing.ppsw` is written.
 
-**How it is written.** The export worker builds the *raw manifest* (`SwingExporter`) and writes the media; it does not write the document. On the GUI side the integrity checks add `imuIntegrity` / `captureIntegrity`, then `SwingDocWriter::writeSwingJson()` sets `schema` to `pinpoint.swing/2`, seeds `review.club`, merges in the analyzer's output as `analysis`, and hands the tree to `saveDocument()`. That drops any old `summary`, builds a new one from the tree being written, and calls `SwingStore::save()`. `save()` writes `swing.ppsw` and then deletes any `swing.json` and `swing_summary.json` in the same directory, so the first rewrite of a JSON-era swing converts it.
+**How it is written.** Since #379 step 15 the shot's `Shot` writes its media (`recordMedia`: `SwingVideoWriter`) and then its first document (`recordFirstDocument`: the sensor streams, the ball tracks, the header and `rig` block, last the document), each kind of data by its own writer; capture hands the `Shot` what it captured. The rest of this paragraph describes the step that writes the document: On the GUI side the integrity checks add `imuIntegrity` / `captureIntegrity`, then `SwingDocWriter::writeSwingJson()` sets `schema` to `pinpoint.swing/2`, seeds `review.club`, merges in the analyzer's output as `analysis`, and hands the tree to `saveDocument()`. That drops any old `summary`, builds a new one from the tree being written, and calls `SwingStore::save()`. `save()` writes `swing.ppsw` and then deletes any `swing.json` and `swing_summary.json` in the same directory, so the first rewrite of a JSON-era swing converts it.
 
-**Re-analysis** loads the whole document and passes it back as the manifest (`reanalysis_controller.cpp`). It replaces `analysis`, `imuIntegrity` and `captureIntegrity`, and keeps everything else — `capture`, `streams`, `clock`, `window`, `review`, `launchMonitor` — as it was. It carries the `lm.` metric rows across and derives the launch-monitor-derived rows again from the raw `launchMonitor` block. The review, annotation, launch-monitor and stream-origin updates each load the document, change their own block and write the whole thing back atomically in the same way. With **Storage → Save pose keypoints** off, `writeSwingJson(…, savePose=false)` leaves out `analysis.pose2d` and `analysis.poseDtl` and their version stamps.
+**Re-analysis** loads the whole document and passes it back as the manifest (`reanalysis_controller.cpp`). It replaces `analysis`, `imuIntegrity` and `captureIntegrity`, and keeps everything else — `capture`, `streams`, `clock`, `window`, `review`, `launchMonitor` — as it was. It carries the `lm.` metric rows across and derives the launch-monitor-derived rows again from the raw `launchMonitor` block. The review, annotation, launch-monitor and stream-origin updates each load the document, change their own block and write the whole thing back atomically in the same way. Every write keeps `analysis.pose2d` and `analysis.poseDtl` and their version stamps (the **Save pose keypoints** setting that could leave them out was removed in #379 step 15).
 
 **Additive by contract.** Readers ignore unknown keys, and every `analysis` sub-block is optional — a swing captured with analysis skipped (corpus capture) has no `analysis` object at all; a camera-only swing has no IMU streams and no `bindings`; an older file may lack newer blocks. Consumers must tolerate absence.
 
@@ -196,7 +196,7 @@ The document kinds, by writer:
 |---|---|---|
 | `clock.t0_us` | int µs | **Absolute** EventBuffer instant of the window start — the only absolute time in the document. `0` on a device-only swing (there is no buffer). |
 | `clock.unit` | str | `"us"`. (A device-only swing written before step 1.2 lacks it.) |
-| `clock.wallclock` | ISO-8601 ms | UTC wallclock of the **window start**: the UTC instant frozen with the window's end, minus the window's length (`swing_exporter.cpp`, `shot_processor.cpp`). On a device-only swing, when the reading was read. |
+| `clock.wallclock` | ISO-8601 ms | UTC wallclock of the **window start**: the UTC instant frozen with the window's end, minus the window's length (`recording_header.cpp`, from the job `shot_processor.cpp` builds). On a device-only swing, when the reading was read. |
 | `window.start_us` / `end_us` | int µs | Window-relative span; `start_us` is always `0`. ⚠ A device-only swing written **before step 1.2** spells these `startUs` / `endUs` (both `0`); since, it uses the one header writer's spelling. |
 | `swing.id` / `index` | str / int | Folder name and index within the session. |
 | `session.dir` | str | Session folder name. ⚠ A device-only swing written **before step 1.2** has `session.id` instead. |
@@ -559,7 +559,7 @@ Both are absent when the facts are known (and in every document before 2026-11-2
 
 ### Ball stream (`kind: "ball"`)
 
-The face-on live ball detector's per-frame output for the window (`swing_exporter.cpp`, built in `shot_processor.cpp`). **Added 2026-07-08.** Re-analysis reads it into the ball track when it does not re-run the ball. It is the offline re-analysis input, distinct from the analysed `analysis.ball` block; consumers that read `analysis.*` can ignore it.
+The face-on live ball detector's per-frame output for the window (`ball_track_writer.cpp`, built in `shot_processor.cpp`). **Added 2026-07-08.** Re-analysis reads it into the ball track when it does not re-run the ball. It is the offline re-analysis input, distinct from the analysed `analysis.ball` block; consumers that read `analysis.*` can ignore it.
 
 ```json
 { "kind": "ball", "alias": "Face-On", "schema": "ball_v2", "source": { "serial": "17453937" },
@@ -793,7 +793,7 @@ It gains:
 
 ## `analysis` (`pinpoint.analysis/3`)
 
-The analysed swing. Re-analysis rebuilds this whole block. Each sub-block has one serialiser, a writer and its typed reader beside the stage that produces it; `src/Export/swing_doc_analysis.cpp` lists them and composes the block. Every sub-block is optional except `schema`, `tier`, `score`, `metrics` and `phases`, which are always written (a device-only swing has no `score`; see "Device-only swings"). Many blocks appear only when their stage ran or found something. Absent means "did not run" or "nothing to record", never zero.
+The analysed swing. Re-analysis rebuilds this whole block. Each sub-block has one serialiser, a writer and its typed reader beside the stage that produces it; `src/Export/swing_analysis_detail.cpp` lists them and composes the block. Every sub-block is optional except `schema`, `tier`, `score`, `metrics` and `phases`, which are always written (a device-only swing has no `score`; see "Device-only swings"). Many blocks appear only when their stage ran or found something. Absent means "did not run" or "nothing to record", never zero.
 
 ```json
 "analysis": {
@@ -1076,7 +1076,7 @@ Consumers truncate to these swing bounds: the replay span, metric grids and the 
 
 Offline pose keypoints, normalized 0..1. **Widened 2026-07-13 (WB0, additive):** `kp` grew `float[51]` → `float[399]` — 133 COCO-WholeBody keypoints. Indices 0–16 are the **unchanged** COCO body joints (identical values to a pre-WB0 file); the tail is purely additive: **17–22 feet** (L bigtoe/smalltoe/heel, R bigtoe/smalltoe/heel), **23–90 face** (68-pt contour), **91–111 left hand** / **112–132 right hand** (21 each: wrist root, then 4 per finger thumb→pinky). `smoothed[].kp`/`tier`/`sigma` widened identically; new `keypointCount` field. Readers use bounded loops, so old 51-float files and new 399-float files load interchangeably (old files leave the tail defaulted).
 
-The block is written by `poseTrackToJson` in `swing_doc_analysis.cpp`, the same serialiser `poseDtl` uses. A document written with the old **Save pose keypoints** off (before #379 step 15) has no `pose2d` and no `versions.pose` (see `versions`); every new write has them.
+The block is written by `poseTrackToJson`, composed in `src/Analysis/swing_analysis_detail.cpp`, the same serialiser `poseDtl` uses. A document written with the old **Save pose keypoints** off (before #379 step 15) has no `pose2d` and no `versions.pose` (see `versions`); every new write has them.
 
 ```json
 "pose2d": {
@@ -1121,7 +1121,7 @@ The block is written by `poseTrackToJson` in `swing_doc_analysis.cpp`, the same 
 
 ### `poseDtl` — the down-the-line pose
 
-Added 2026-09-21. The DTL camera's 2-D pose track. Its shape is **exactly `pose2d`'s**: both come from the same serialiser, `poseTrackToJson()`. That means the same `camera` / `keypointCount` / `decode` / `cropRect` / `frames[]` / `smoothed[]` / `synth[]` / `adaptFallbacks` keys, 133 COCO-WholeBody keypoints normalised 0..1 to the **DTL** frame, and window-relative `t_us`. It is produced by `DtlPoseStage` (`src/Analysis/analysis_pipeline.cpp`) and is **absent when no DTL pose ran**: no DTL camera, the stream has no frames in the window, there is no face-on pose to pair with, or both of its consumers are switched off. When **Save pose keypoints** is off it is dropped with `versions.poseDtl`.
+Added 2026-09-21. The DTL camera's 2-D pose track. Its shape is **exactly `pose2d`'s**: both come from the same serialiser, `poseTrackToJson()`. That means the same `camera` / `keypointCount` / `decode` / `cropRect` / `frames[]` / `smoothed[]` / `synth[]` / `adaptFallbacks` keys, 133 COCO-WholeBody keypoints normalised 0..1 to the **DTL** frame, and window-relative `t_us`. It is produced by `DtlPoseStage` (`src/Analysis/analysis_pipeline.cpp`) and is **absent when no DTL pose ran**: no DTL camera, the stream has no frames in the window, there is no face-on pose to pair with, or both of its consumers are switched off. A document written with the old **Save pose keypoints** off (before #379 step 15) has no `poseDtl` and no `versions.poseDtl`; every new write keeps them.
 
 Snippet from `/mnt/swingdata/Mark-Liversedge/2026-10-07_Mark-Liversedge_Wrist_01/swing_0002`, a face-on plus down-the-line swing on the current stage versions (poseDtl 3, shaftDtl 6, shaftFusion 9, skeleton3d 17, addressMarks 4, dtlPosture 2); the snippets for the other two-camera blocks come from the same swing. Long arrays are cut short (`…`).
 
@@ -1384,7 +1384,7 @@ The face-on ball position on each frame, drawn by the replay ball overlay (it mi
 
 ### `impact` — the impact camera's track (`ImpactTrack2D`)
 
-Per-frame ball and club in the **impact camera's clip** (`setup.perspective` 4, `impact_camera_design.md` §7, §10.3), produced by `ImpactRunner` from the clip alone (no pose) and written by `impactTrackToAnalysisJson` (`src/Ball/impact_track_json.h`, called by `swing_doc_analysis.cpp`). Added 2026-09-15. Coordinates are normalised 0..1 to the **clip frame** (`x / width`, `y / height`, radii `/ width`) — the clip is a sensor crop with its own geometry, never the face-on frame's. Drawn by the impact tile's overlay at the clip's own looping playhead. Absent block ⇒ no impact camera ran.
+Per-frame ball and club in the **impact camera's clip** (`setup.perspective` 4, `impact_camera_design.md` §7, §10.3), produced by `ImpactRunner` from the clip alone (no pose) and written by `impactTrackToAnalysisJson` (`src/Ball/impact_track_json.h`, called by `src/Analysis/swing_analysis_detail.cpp`). Added 2026-09-15. Coordinates are normalised 0..1 to the **clip frame** (`x / width`, `y / height`, radii `/ width`) — the clip is a sensor crop with its own geometry, never the face-on frame's. Drawn by the impact tile's overlay at the clip's own looping playhead. Absent block ⇒ no impact camera ran.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1632,11 +1632,11 @@ Per-stage analyser wall times in ms, reported by the analyser itself so that eve
 |---|---|---|
 | `swing.ppsw` | `SwingStore::save` | The document. Always, once anything has been recorded (see "On disk"). |
 | `swing.json` | — (legacy) | Only in a swing not yet converted. Deleted by the first rewrite or by a library conversion. |
-| `<alias>.mp4` | `SwingExporter` | One H.264 clip per local camera. Always `.mp4` (`shot_processor.cpp`). |
-| `<alias>.mp4` / `.mov` / `.mkv` | `PpcpClipFiler` | A phone clip filed by PPCP. Its extension comes from the clip's declared container (`ppcp_clip_filer.cpp`, `ppcp_import_sink.cpp`). Its `streams[]` element carries `frames.clock: "clip"`. If the shot had no document, a minimal one is created for the clip. |
-| `<alias>.raw` | `SwingExporter` | When raw-frame saving is on: the undecoded sensor frames as one blob (see `streams[].raw`). |
-| `thumb.jpg` | `SwingExporter` | The impact thumbnail. Not written for a launch-monitor-only swing. |
-| `<alias>.ballbase.f32` | `SwingExporter` | When the face-on ball detector had a learned empty-mat baseline at export. Raw row-major `float32`, `w*h*4` bytes — the live detector's learned empty-mat DoG-response baseline `B` over the search ROI at seed time. Loaded by `BallRunner` on re-analysis; see `streams[].setup.ballDetection.baseline`. |
+| `<alias>.mp4` | `SwingVideoWriter`, through the `Shot` (`Shot::recordMedia`) | One H.264 clip per local camera. Always `.mp4` (`shot_processor.cpp`). |
+| `<alias>.mp4` / `.mov` / `.mkv` | the `Shot` (`Shot::storeClip`; the phone filer `PpcpClipFiler` hands it the bytes and writes nothing) | A phone clip filed by PPCP. Its extension comes from the clip's declared container (`ppcp_clip_filer.cpp`, `ppcp_import_sink.cpp`). Its `streams[]` element carries `frames.clock: "clip"`. If the shot had no document, the `Shot` first writes one with its own facts and a rig block reading no rig cameras or sensors. |
+| `<alias>.raw` | `SwingVideoWriter`, through the `Shot` (`Shot::recordMedia`) | When raw-frame saving is on: the undecoded sensor frames as one blob (see `streams[].raw`). |
+| `thumb.jpg` | `SwingVideoWriter`, through the `Shot` (`Shot::recordMedia`) | The impact thumbnail. Not written for a launch-monitor-only swing. |
+| `<alias>.ballbase.f32` | `SwingVideoWriter`, through the `Shot` (`Shot::recordMedia`) | When the face-on ball detector had a learned empty-mat baseline at export. Raw row-major `float32`, `w*h*4` bytes — the live detector's learned empty-mat DoG-response baseline `B` over the search ROI at seed time. Loaded by `BallRunner` on re-analysis; see `streams[].setup.ballDetection.baseline`. |
 | `swing_phasegrid.json` | `measure_sample.cpp` (`savePhaseGrid`) | A rebuildable cache of the per-phase metric grid used by diagnostics and charts. `schema` is an int (`kPhaseGridSchemaVersion` = 10, `measure_sample.h`). Checked against the document's size and mtime and the reduction parameters. Safe to delete. |
 | `swing_summary.json` | `SwingDocReader::writeSwingSummary` | **JSON-era swings only.** The legacy list cache (see "Legacy: `swing_summary.json`"). A `.ppsw` swing never has one. |
 | `truth.json` / `truth_dtl.json` | Markup lab (`src/Gui/markup/markup_truth.cpp`) | Hand-marked ground truth for the face-on and DTL views. Separate schema ([`truth_json_schema.md`](truth_json_schema.md)). |

@@ -81,7 +81,7 @@ and inert in production.
         THE APP (record time)                      SWINGLAB (any time later)
 ┌─────────────────────────────────┐    ┌──────────────────────────────────────────┐
 │ ShotProcessor                   │    │  swinglab_run <swing_dir> --out <run>    │
-│   SwingExporter ──► swing dir   │    │    SwingDiskLoader::load(swingDir)       │
+│ SwingVideoWriter ──► swing dir  │    │    SwingDiskLoader::load(swingDir)       │
 │     <alias>.mp4 / .raw          │───►│      → disk-backed SwingWindow (streams  │
 │     imu_<alias>.csv|.bin|inline │    │        one frame at a time) +            │
 │     swing.json  (streams +      │    │        ShotAnalysisJob from swing.json   │

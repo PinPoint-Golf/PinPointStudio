@@ -92,7 +92,7 @@ buffer cannot resume until it finishes.
 │       │                          │                                     │
 │       │                    m_swingWindow (frozen, zero-copy)           │
 │       │                     │              │                           │
-│       │              [Replay ¼×]     [SwingExporter]                   │
+│       │              [Replay ¼×]     [SwingVideoWriter]                │
 │       │              (UI thread,     (QtConcurrent worker:             │
 │       │               60Hz timer)     per-camera MP4 + swing.json)     │
 │       │                     │              │                           │
@@ -135,7 +135,8 @@ through `ppInfo()`/`ppWarn()`/`ppError()` (auto-captured by `PpMessageLog`).
 ### SwingExportJob — values in, no controllers
 
 The worker must never touch `QSettings`, `AppSettings`, or any controller — those
-are UI-thread objects. Everything is resolved up-front into a `SwingExportJob`:
+are UI-thread objects. Everything is resolved up-front into a `SwingExportJob` (a pure value header of its own,
+`src/Vocabulary/Recording/swing_export_job.h`, so capture builds it without naming a writer; abridged):
 
 ```cpp
 struct SwingExportJob {
@@ -145,6 +146,8 @@ struct SwingExportJob {
     std::vector<SwingExportCamera> cameras;    // aliases sanitised + deduped
     QHash<QString, QString>            imuAliasBySerial;
     QHash<QString, SwingImuDeviceInfo> imuDeviceBySerial;   // rate, fusion, A/M
+    QHash<QString, QString>            imuPlacementBySerial, imuUnboundBySerial;
+    rig::RigReference rig;                     // the rig at the freeze (#379 step 15)
     std::vector<SwingPoseStream> poseStreams;  // no producer yet
     std::vector<SwingBallStream> ballStreams;  // face-on ball track + launch step
 
@@ -156,10 +159,9 @@ struct SwingExportJob {
                                                // platform, poseBackend
 
     // Encode + serialisation settings
-    QString codec;  int crf;  bool saveImu;
+    QString codec;  int crf;
     QString resolutionMode;                    // native | half | 1080p | 4k
     bool    saveRaw;                           // "<alias>.raw" sidecars
-    QString imuFormat;                         // json | csv | binary
 
     QString athleteName, athleteUuid, handedness, sessionId;
 
@@ -174,10 +176,11 @@ struct SwingExportJob {
 };
 ```
 
-`SwingExporter::run(const SwingWindow&, const SwingExportJob&)` is a **stateless
-static function** — all scratch is local, the result comes back as a
-`SwingExportResult{ok, swingDir, error, thumbnailPath, manifest}` value through
-the `QFuture`.
+`SwingVideoWriter::run(const SwingWindow&, const SwingExportJob&)` (`src/Stores/swing_video_writer.h`) is a
+**stateless static function** — all scratch is local, the result comes back as a
+`SwingExportResult{ok, swingDir, error, thumbnailPath, thumbnailTUs, videoStreams, camerasWritten}` value. Since #379
+step 15 the Shot's media command calls it through the recording repository (`RecordingRepository::writeMedia`), and
+the text below about the manifest describes the exporter it replaced.
 
 Note the last field: the exporter **returns** the raw `pinpoint.swing` manifest
 tree rather than writing it. The unified `swing.json` (manifest + the analyzer's
@@ -185,7 +188,7 @@ tree rather than writing it. The unified `swing.json` (manifest + the analyzer's
 shot-analyzer guide §9. The header is not built here: `run()` and the degraded
 analysis-only path both call **the one header writer** (`src/Stores/recording_header.h`,
 step 1.2 — `recordingHeaderFor(job, t0, duration)` + `recordingHeaderJson(header,
-streams)`); `SwingExporter::analysisOnlyHeader(job, t0, duration)` is that header with no
+streams)`); `captureHeaderJson(job, t0, duration, {})` with no streams is that header with no
 media, so the two headers are identical but for `streams` and `thumbnail`.
 
 ### Two provenance rules the job encodes
@@ -255,7 +258,7 @@ cv::cvtColor(raw, bgr, plan.cvtCode);    // demosaic into the ONE reused scratch
 While the buffer is `Paused` the producers are stopped, so the bytes are stable —
 this is the same guarantee the replay path relies on.
 
-The demosaic table used to live inside `SwingExporter`. It is now
+The demosaic table used to live inside `SwingExporter` (now `SwingVideoWriter`). It is now
 **`src/Vocabulary/Recording/frame_decode.h`** — pure functions, no Qt, no logging — because the
 shot analyzer decodes the same frozen payloads and the two must not be able to
 diverge. It exposes:
@@ -527,7 +530,7 @@ never outlives them); it hands them to the callers above.
 | `create(shot, reading, DeviceOnlyMeta)` | a shot the launch monitor alone recorded; `shotKind: "deviceOnly"` only when `meta.standalone` (the rescue of a failed camera shot's folder records no kind: a phone clip may still join it) | `LaunchMonitorController` |
 | `completeCapture(shot, reading, followedClub, &clubReplaced)` | a late LM reading (IM-4: capture writes in stages); follow-club may replace `capture.club` | `LaunchMonitorController`, `lm_repair` |
 | `completeCapture(shot, StreamArrival)` | a phone clip's stream origin, then its file, frames and clock | `PpcpClipFiler` |
-| `writeAnalysis(shot, AnalysisOutcome{analysis, imu, capture}, PersistOptions)` | the re-analysis write-back: the document read fresh (**the empty-document guard**: nothing read → `NoDocument`, nothing written), both verdicts set from this pass (`nullptr` withdraws one), `savePose` honoured. **No analysis** = the launch monitor rows derived again from the recorded reading (a launch-monitor-only shot; `lm_repair`, with `dryRun`) | `Shot::applyAnalysis` (the app's re-analysis write-back, refactor step 3.4b-ii; `persistReanalysis` hands it the outcome), swinglab `--write-back`, `lm_repair`; never `ReanalysisController` itself since step 5.1 (it writes back through the `Shot` only) |
+| `writeAnalysis(shot, AnalysisOutcome{analysis, imu, capture}, PersistOptions)` | the re-analysis write-back: the document read fresh (**the empty-document guard**: nothing read → `NoDocument`, nothing written), both verdicts set from this pass (`nullptr` withdraws one), the pose tracks always written. **No analysis** = the launch monitor rows derived again from the recorded reading (a launch-monitor-only shot; `lm_repair`, with `dryRun`) | `Shot::applyAnalysis` (the app's re-analysis write-back, refactor step 3.4b-ii; `persistReanalysis` hands it the outcome), swinglab `--write-back`, `lm_repair`; never `ReanalysisController` itself since step 5.1 (it writes back through the `Shot` only) |
 | `editReview(shot, ReviewEdit)` | merges rating / note / club / `excluded` / `clubOverride` and — IM-S2-3 — `shotIntent` / `labelCorrections` into `review` (an unset field is left alone; the annotations and the two golfer-input keys are removed when set back to none — except with `keepEmptyGolferInput`, which keeps an empty value as the golfer's explicit "none" while `diagnostics.json`'s older copy holds an answer: step 2.5)[^j33] | `ShotListModel`, `SessionArchiver` (restore), `SessionDiagnosticsModel` (shot intent, label corrections: step 2.5) |
 | `readSummary(shot, parseIfUnindexed)` | the shot's summary (`ShotSummary`: what a carousel row shows of it — its number, time, club, video, thumbnail, score, metrics, rating, note, device, warning and the board's annotations), by the cheap read (`SwingDocReader::readSwingSummary`; `parseIfUnindexed` is its `writeSidecar`) — refactor step 3.4b-ii | `Shot::summary` / `rereadSummary` (the carousel's rows over the `Shot`s) |
 | `readReview(shot)` | the shot's golfer input on its review (`shotIntent`, `labelCorrections [{family, from, to}]`), from the document's root alone; a document without the keys reads as none, and `hasShotIntent` / `hasLabelCorrections` say whether the review holds each key (absent: the reader falls back to `diagnostics.json`'s older keys until M3) | `SessionDiagnosticsFiles::golferInput` (step 2.5): the diagnostics model, the club baseline's predecessors, the tendencies, the scratch tools |
@@ -597,8 +600,8 @@ stop hardcoding assumptions; all additive (absent on legacy swings):
   `pp_version.h`, hostname/platform from `QSysInfo`, `poseBackend` from the first
   camera's live pose-backend label). Built by `captureBlockJson()` inside the one
   header writer (`recording_header.cpp`) — the same call for the degraded
-  analysis-only path (`ShotProcessor::buildSynthManifest()` →
-  `SwingExporter::analysisOnlyHeader()`), so both record identical metadata.
+  card of a shot with no document (`capture::cardDetailWithoutDocument()` →
+  `captureHeaderJson()`, since #379 step 15), so both record identical metadata.
 - **Top-level `analysisContext`** (step 1.2, IM-1) — the analysis context recorded:
   handedness, height, club set, the captured club with its geometry, prior and
   standard length, and the bag's geometry. Written when `SwingExportJob::analysisContext`
@@ -677,7 +680,7 @@ The kinematic sequence (`docs/design/kinematic_sequence_design.md`, schema
 beside `metrics[]`: the ordered peaks over the four segment angular-speed series.
 It is serialised by exactly ONE helper, `src/Kinematics/kinematic_sequence_json.h`
 (`kinematicSequenceToJson` / `retimeKinematicSequence`), which the document
-writer (`swing_doc_analysis.cpp`), the live `analysisDetail` map (`shot_processor.cpp`)
+writer (`src/Analysis/swing_analysis_detail.cpp`), the live `analysisDetail` map (`shot_processor.cpp`)
 and the reload (`disk_replay_source.cpp`) all call — so a live shot, its
 `swing.json` and its reloaded self expose the same shape, and the two absolute
 instants inside it (`impactUs`, `nodes[].tPeakUs`) are re-based through the same
@@ -1103,7 +1106,7 @@ What runs where:
 
 | UI thread | Worker thread |
 |---|---|
-| Window capture, replay | `SwingExporter::run()` |
+| Window capture, replay | `SwingVideoWriter::run()` (through the Shot's media command) |
 | `buildSwingExportJob()` — all QSettings/controller access, alias resolution, directory creation | Zero-copy window reads, demosaic, encode, JSON build/write |
 | Window destruction, resume decision | `ppInfo`/`ppWarn`/`ppError` (thread-safe) |
 
@@ -1130,7 +1133,7 @@ the project is GPLv2+.
 - **Linux**: distro dev packages (`libavcodec-dev libavformat-dev libavutil-dev
   libswscale-dev`).
 
-`video_encoder.*`, `swing_paths.*`, `swing_exporter.*` are **always compiled**;
+`video_encoder.*`, `swing_paths.*`, `swing_video_writer.*` are **always compiled**;
 only `ffmpeg_video_encoder.*` and the `HAVE_FFMPEG` define are conditional. Without
 FFmpeg the app builds and runs normally — `makeVideoEncoder()` returns `nullptr`
 and each save fails fast with a logged "no encoder available".
@@ -1163,7 +1166,7 @@ schema version for additive changes — readers ignore unknown kinds by contract
 
 The carousel's "export selected shots" action is a separate worker
 (`swing_zip_exporter.{h,cpp}`, QML: `app.swingExporter`), built on the
-same discipline as `SwingExporter`: a self-contained value job, a stateless static
+same discipline as `SwingVideoWriter`: a self-contained value job, a stateless static
 worker on `QtConcurrent`, the result delivered back on the UI thread via
 `QFutureWatcher`.
 
@@ -1194,7 +1197,7 @@ from `storage/videoCodec`.
 ### The frame-restoration hook
 
 Denoise/sharpen goes in exactly one place — the marked hook between demosaic and
-`writeBgr()` in `swing_exporter.cpp`. It receives the reused BGR scratch and must
+`writeBgr()` in `swing_video_writer.cpp`. It receives the reused BGR scratch and must
 write its result back into a BGR mat of the same dimensions. Record the stage in
 `processing.restorer` (currently always `"none"`).
 
@@ -1313,10 +1316,14 @@ src/Stores/
 ├── session_archiver.h          SessionArchiver — the archive's file work behind
 ├── session_archiver.cpp          SessionRepository::archive / restore; SessionArchiveRun (§7)
 │
-├── swing_exporter.h            SwingExportJob/Camera/Result, the stream structs,
-├── swing_exporter.cpp            SwingExporter::run + analysisOnlyHeader(); per-camera
-│                                 encode loop, thumbnail, IMU/ball streams,
-│                                 baseline sidecar, manifest builder
+├── swing_video_writer.h        SwingVideoWriter and SwingExportResult (#379 step 15); the
+├── swing_video_writer.cpp        job: ../Vocabulary/Recording/swing_export_job.h. Encode
+│                                 loop, raw and ball-baseline sidecars, thumbnail,
+│                                 each written camera's `streams[]` entry
+├── sensor_stream_writer.h/.cpp every IMU and HackMotion lane with samples
+├── ball_track_writer.h/.cpp    the ball detector's tracks frozen at the freeze
+├── capture_writers.h/.cpp      the three writers, handed to the repository
+├── capture_stream_json.h       the writers' one timestamp spelling
 │
 ├── swing_doc.h                 SwingDocWriter/Reader — the unified swing.json
 │                                 (the writes private since step 1.4), and the
@@ -1326,11 +1333,7 @@ src/Stores/
 ├── swing_store_repository.h/.cpp  THE ONE DOOR (step 1.4): RecordingRepository on
 │                                 the store; the only friend of the writer
 ├── swing_doc_reader.cpp        SwingDocReader, the summary block and sidecar,
-│                                 dataWarningDetailFrom & the other read helpers
-├── swing_doc_analysis.cpp      the `analysis` block, composed from the per-block
-│                                 serialisers beside their producers (serializeAnalysis,
-│                                 analysisFromDocument, analysisReadOriginUs)
-├── analysis_path_json.h        analysis.path's writer + typed reader
+│                                 and the other read helpers
 ├── swing_doc_internal.h        the helpers the three files share (not public)
 │
 ├── recording_header.h/.cpp     THE ONE HEADER WRITER (step 1.2): kSwingDocSchema, the
@@ -1345,7 +1348,7 @@ src/Stores/
 │
 └── tests/
     ├── recording_repository_test.cpp  Every RecordingRepository method, by ShotRef;
-    │                               savePose; the empty-document guard; every write
+    │                               the pose tracks always written; the empty-document guard; every write
     │                               refuses a newer document; a legacy ShotRef
     │                               resolves; truth; the stub; ANALYSIS SUITE
     ├── swing_doc_test_writes.h  the tests' writes, through the repository, and
@@ -1358,7 +1361,11 @@ src/DomainModel/
 └── recording_repository.h      RecordingRepository — the interface (step 1.4)
 
 src/Analysis/
-└── reanalyse_and_persist.{h,cpp}  the one re-analysis write-back (step 1.4)
+├── reanalyse_and_persist.{h,cpp}  the one re-analysis write-back (step 1.4)
+└── swing_analysis_detail.{h,cpp}  pure JSON, no file (#379 step 15): the `analysis` block
+                                composed from the per-block serialisers, its one
+                                projection, the integrity blocks, the card's data
+                                warning (dataWarningDetailFrom, cardDetailOfCapture)
 
 src/Gui/shot/
 └── shot_processor.{h,cpp}      startSwingSave(), buildSwingExportJob(),
@@ -1432,7 +1439,7 @@ real captured frames — and are validated by hand (see
 ### `recording_repository_test` — the one door
 
 `src/Stores/tests/recording_repository_test.cpp` runs every `RecordingRepository` method on a
-temp folder: `create` (the review seed), `savePose` on `create` and `writeAnalysis`, the
+temp folder: `create` (the review seed), the pose tracks always written on `create` and `writeAnalysis`, the
 write-back (the analysis replaced, capture / streams / review / LM rows carried, both
 verdicts from this pass), the empty-document guard, `editReview`'s merge, `completeCapture`
 (follow-club, never over a hand-set club; a stream arrival), the launch-monitor-only shot

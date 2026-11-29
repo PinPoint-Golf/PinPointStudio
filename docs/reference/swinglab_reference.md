@@ -220,7 +220,7 @@ The one rule that has bitten three times, twice silently:
 > **Everything serialized, and everything the offline replay window uses, is
 > window-relative (0-based µs).** Only the *live* capture window runs on the absolute
 > EventBuffer clock; the pipeline rebases its result to window time once, at
-> `PipelineAnalyzer::analyze`, and `serializeAnalysis` (`swing_doc_analysis.cpp`) writes it with
+> `PipelineAnalyzer::analyze`, and `serializeAnalysis` (`src/Analysis/swing_analysis_detail.cpp`) writes it with
 > `analysis.timeBase: "window"` (refactor step 1.3a).
 
 Consequences: injected pose/ball files carry window-relative `t_us`; anything that

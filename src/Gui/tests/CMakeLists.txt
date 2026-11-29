@@ -530,12 +530,14 @@ pp_add_test(design_system_lint_test
 # owner (A4), file I/O in a rules directory (A5), QVariantMap/QVariantList on the QML boundary (A6), a
 # function over 300 lines in rings 1-2 (A7) and Analysis past the Recording contract (A8) — outside the
 # tagged entries in architecture_allowlist.txt — and an include that breaks R-CTX-1, the contexts' order and the hub's
-# contracts (A9), which has no allow-list line. Plain C++ on Qt Core: no Python needed on any builder.
+# contracts (A9), which has no allow-list line. A13, the ownership lint locked by scope (the shot-ownership plan's phase
+# 2b), has none either; it also reads the Python under tools/. Plain C++ on Qt Core: no Python needed on any builder.
 pp_add_test(architecture_lint_test
     SOURCES architecture_lint_test.cpp
     INCLUDE ${GUI} ${SRC}
     LINK    Qt6::Core
     COMPILE_OPTIONS -DPP_SRC_ROOT="${SRC}"
+                    -DPP_TOOLS_ROOT="${SRC}/../tools"
                     -DPP_ARCH_ALLOWLIST="${CMAKE_CURRENT_SOURCE_DIR}/architecture_allowlist.txt")
 
 # The names QML reads are the names C++ gives it (R-QML-1: the context globals are only devices, settings, logging and

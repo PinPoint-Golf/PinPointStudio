@@ -43,6 +43,7 @@
 #include "imu_sample.h"
 #include "pixel_format_names.h"   // canonical pixelFormatName (shared with the reanalyzer)
 #include "recording_header.h"   // the one header writer
+#include "capture_stream_json.h"   // streamTimestampsJson: the writers' one timestamp spelling
 #include "swing_paths.h"
 #include "swing_window.h"
 #include "video_encoder.h"
@@ -52,14 +53,6 @@
 namespace pinpoint {
 
 namespace {
-
-QJsonArray toJsonTimestamps(const std::vector<int64_t>& tUs)
-{
-    QJsonArray a;
-    for (int64_t t : tUs)
-        a.append(static_cast<qint64>(t));
-    return a;
-}
 
 // A camera stream's `capture` block (swing_json_schema.md): its rate, exposure, the rate its frames came at, its tuning
 // and its clock. One builder for a camera whose video was written and for one whose video failed (keptFailedCamera), so
@@ -230,7 +223,7 @@ QJsonObject keptFailedCamera(const SwingWindow &window, const SwingExportJob &jo
         s[QStringLiteral("raw")]    = raw;
         s[QStringLiteral("frames")] = QJsonObject{
             { QStringLiteral("count"), static_cast<qint64>(rawTUs.size()) },
-            { QStringLiteral("t_us"),  toJsonTimestamps(rawTUs) },
+            { QStringLiteral("t_us"),  streamTimestampsJson(rawTUs) },
         };
     }
     ppWarn() << "[SwingExport]" << cam.alias << ": the video failed (" << reason << ") — kept"
@@ -478,7 +471,7 @@ SwingExportResult SwingVideoWriter::run(const SwingWindow& window, const SwingEx
         };
         s[QStringLiteral("frames")] = QJsonObject{
             {QStringLiteral("count"), static_cast<qint64>(rec.tUs.size())},
-            {QStringLiteral("t_us"),  toJsonTimestamps(rec.tUs)},
+            {QStringLiteral("t_us"),  streamTimestampsJson(rec.tUs)},
         };
         return s;
     };

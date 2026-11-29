@@ -63,7 +63,7 @@
 #include "../../Analysis/recording_integrity.h"   // IntegrityVerdicts
 #include "../../Club/club_length_fusion.h"        // LengthPriorState
 #include "club_length_prior_entry.h"               // the learned prior's entry, read and written (SET-05)
-#include "../../Stores/capture_export_facts.h"     // the Recording's inputs the export takes from the freeze
+#include "../../Vocabulary/Recording/capture_export_facts.h"   // the Recording's inputs the export takes from the freeze
 #include <QHash>
 #include "shot_outcome.h"                          // PersistPath
 

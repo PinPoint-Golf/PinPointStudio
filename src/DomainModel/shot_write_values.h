@@ -59,7 +59,7 @@ namespace pinpoint::analysis { struct SwingAnalysis; }
 namespace pinpoint {
 
 class SwingWindow;       // Buffer/swing_window.h: the window frozen at the shot's freeze
-struct SwingExportJob;   // Stores/swing_video_writer.h: every writer's facts, read from the devices at the freeze
+struct SwingExportJob;   // Vocabulary/Recording/swing_export_job.h: every writer's facts, read from the devices at the freeze
 
 // What a write did. ok() = the document is as asked (written, or already so).
 struct WriteResult {

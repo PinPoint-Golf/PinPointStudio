@@ -937,7 +937,7 @@ pinpoint::SwingExportJob ShotProcessor::buildSwingExportJob()
         if (alias.isEmpty()) alias = QStringLiteral("camera-%1")
                                          .arg(track.ctrl->deviceSerialNumber());
 
-        QString base = pinpoint::SwingPaths::sanitise(alias);
+        QString base = pinpoint::sanitisedName(alias);
         QString name = base;
         for (int n = 2; usedNames.contains(name); ++n)
             name = base + QStringLiteral("-%1").arg(n);
