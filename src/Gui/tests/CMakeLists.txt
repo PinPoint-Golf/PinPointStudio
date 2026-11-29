@@ -663,7 +663,10 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} -I ${SRC}/../tools/method/im_excerpt.py --self-test)
     add_test(NAME im_changelog_merge_selftest
              COMMAND ${Python3_EXECUTABLE} -I ${SRC}/../tools/method/im_changelog_merge.py --self-test)
+    add_test(NAME guardrails_selftest
+             COMMAND ${Python3_EXECUTABLE} -I ${SRC}/../tools/method/guardrails.py --self-test)
     set_tests_properties(im_excerpt_selftest im_changelog_merge_selftest PROPERTIES TIMEOUT 60)
+    set_tests_properties(guardrails_selftest PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     # tools/refactor/move_files.py (platform refactor B1.2), the move tool every scripted move rests on: its rules,
     # refusals and --verify, proved on a fixture git repository it builds in a temporary directory (never this tree).
     # Exit 77, a skip, where there is no git.
