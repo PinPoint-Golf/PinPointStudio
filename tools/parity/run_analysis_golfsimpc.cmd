@@ -16,8 +16,10 @@ rem The result trees are deleted once digested. About 6-8 s a swing, so 61 swing
 rem a foreground ssh call is fine; for a detached launch poll for analysis.done (it holds the exit
 rem code and is written last). The log is analysis.log beside out\.
 rem The Python it runs is found beside this file (%~dp0), so a copy of tools\parity\ on the share
-rem works as well as the checkout (uncommitted Mac work: cp tools/parity/* to
+rem works as well as the checkout (uncommitted Mac work: cp tools/parity/* and tools/pp_swingdoc.py to
 rem /mnt/swingdata/scratch/parity/_tools/ and run C:\PinPointStudio\scratch\parity\_tools\ this file).
+rem The Python reaches any swing only through pp_swingdoc.py, whose backend is the Release tree's pps_swingdoc.exe
+rem (PP_SWINGDOC_BIN below: the cabin's two trees both hold one, which the bridge refuses to guess between).
 rem PARITY_PYTHON overrides the interpreter (default the swinglab venv; Python 3.7 or later).
 rem Exit codes: 0 every swing ok; 1 a swing failed (see the log); 2 refused (no label, label
 rem already used); 3 no swinglab_run.exe; 4 no python.
@@ -30,6 +32,7 @@ if "%LABEL%"=="" (
 set REPO=C:\Users\developer\Projects\PinPointStudio
 set RI=%REPO%\build\Release-Installer
 set EXE=%RI%\swinglab_run.exe
+set PP_SWINGDOC_BIN=%RI%\pps_swingdoc.exe
 set PY=C:\Users\developer\.swinglab-venv\Scripts\python.exe
 if defined PARITY_PYTHON set "PY=%PARITY_PYTHON%"
 set RUN=C:\PinPointStudio\scratch\parity\%LABEL%

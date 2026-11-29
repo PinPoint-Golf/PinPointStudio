@@ -14,11 +14,13 @@ absent rows, honesty by construction (this feeds the auto-truth writer).
       --club "7 IRON" [--clipmeta clipmeta.json] [--out-dir out] \
       [--overlay] [--truth-out]
 
---truth-out writes <swingDir>/truth.json (source: "instrumented") from
+--truth-out writes the face-on markup truth of <swingDir> (source: "instrumented") from
 clipmeta's swingDir + t_us — the auto-truth path (protocol section 5.2).
 """
 import argparse, csv, itertools, json, math, os, sys
 import numpy as np, cv2
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import set_truth, SwingDocError  # noqa: E402
 
 SAT_T = 235          # band pixels saturate under on-axis light
 # Address-phase captures ARE ring-lit (bright retro return along the whole
@@ -162,7 +164,7 @@ def main():
     ap.add_argument("--out-dir", default=".")
     ap.add_argument("--overlay", action="store_true")
     ap.add_argument("--truth-out", action="store_true",
-                    help="write <swingDir>/truth.json (source: instrumented)")
+                    help="write <swingDir>'s markup truth (source: instrumented)")
     ap.add_argument("--allow-n3", action="store_true",
                     help="accept flip-unique self-clustered 3-band matches "
                          "(ONLY safe with an on-axis ring light)")
@@ -395,14 +397,12 @@ def main():
         tj = dict(meta=dict(club=args.club, source="instrumented",
                             tool="stripe_annotate", n=len(entries)),
                   shaft=entries)
-        tpath = os.path.join(meta["swingDir"], "truth.json")
-        if os.path.exists(tpath):
-            old = json.load(open(tpath))
-            if old.get("meta", {}).get("source") != "instrumented":
-                sys.exit(f"refusing to overwrite non-instrumented {tpath} "
-                         "(hand labels?)")
-        json.dump(tj, open(tpath, "w"), indent=1)
-        print(f"[truth] {tpath} ({len(entries)} shaft entries)")
+        # through the Shot: a truth already there is replaced only when it is instrumented (hand labels kept)
+        try:
+            set_truth(meta["swingDir"], tj, only_replace_sources=["instrumented"])
+        except SwingDocError as e:
+            sys.exit(f"[truth] not written to {meta['swingDir']}: {e}")
+        print(f"[truth] {meta['swingDir']} ({len(entries)} shaft entries)")
 
 
 if __name__ == "__main__":

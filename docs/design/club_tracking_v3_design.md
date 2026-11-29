@@ -1,5 +1,8 @@
 # Club tracking v3 — physics-first design and research plan
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `club_track_v3.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Status: design, 2026-07-05.** Successor to stripe fusion v2.0
 (`stripe_fusion.py`, as-built notes in `stripe_fusion_design.md`; full
 adjudication record in lab `tape_20260705/RESULTS.md`). Reviewed premise,

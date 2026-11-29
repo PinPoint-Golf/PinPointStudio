@@ -56,7 +56,7 @@ target side: `athlete.handedness` "Right" => the LEFT leg leads => knee 13, ankl
 mirrored for "Left"). That matches analysis_pipeline.cpp's `leftLeads = (handedness != 2)`.
 
 Usage:
-    hip_accel_reference.py ROOT [--file swing.json|result.json] [--out CSV] [--only SUBSTR]
+    hip_accel_reference.py ROOT [--file result.json] [--out CSV] [--only SUBSTR]
 """
 
 from __future__ import annotations
@@ -76,6 +76,7 @@ from series_noise import (  # noqa: E402
     PHASE_IMPACT,
     find_blocks,
     find_documents,
+    swing_dir_of,
     fmt,
     median,
     percentile,
@@ -283,8 +284,8 @@ def analyse_swing(path, root):
     W, H, dims_src = frame_dims(doc, pose)
     hand, lead, knee_kp, ankle_kp = lead_side(doc)
 
-    swing_dir = os.path.relpath(os.path.dirname(path), root)
-    session = os.path.basename(os.path.dirname(os.path.dirname(path)))
+    swing_dir = os.path.relpath(swing_dir_of(path), root)
+    session = os.path.basename(os.path.dirname(swing_dir_of(path)))
 
     joints = [
         ("hip_centre", [KP_L_HIP, KP_R_HIP]),
@@ -445,9 +446,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", metavar="ROOT", help="directory walked recursively")
-    ap.add_argument("--file", default="swing.json",
-                    help="document file name (swing.json also reads swing.ppsw; "
-                         "swinglab run roots hold result.json)")
+    ap.add_argument("--file", default=None,
+                    help="a tool's own document file name under ROOT (swinglab run roots hold "
+                         "result.json); default: the shots under ROOT")
     ap.add_argument("--out", default=None, help="CSV path (default: stdout)")
     ap.add_argument("--only", default=None, help="only swings whose path contains this substring")
     args = ap.parse_args(argv)

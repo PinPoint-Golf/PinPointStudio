@@ -1,5 +1,8 @@
 # PinPoint — Clubhead Detection: Technical Design (Stage 2)
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `make_synth*.py`, `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Status:** Design for implementation (2026-07-03). **H0 built 2026-07-03**
 (length-model-first reorder — see the plan doc's H0 as-built notes): the
 projected-length model `L(θ, phase)` is now an explicit stage-2 component

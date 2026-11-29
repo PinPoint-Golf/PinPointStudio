@@ -36,6 +36,10 @@
 #include "../DomainModel/firing_reader.h"
 #include "../Vocabulary/Common/sidecar_policy.h"
 
+#include <QJsonObject>
+#include <functional>
+#include <optional>
+
 namespace pinpoint {
 
 class RecordingRepository;
@@ -63,9 +67,18 @@ public:
     // old model, where one runs beside, stays the only writer of every file of the session. Until 3.7-0 false also
     // meant "never parse" (the readers' old one bool), so the parallel run fired every live shot on an empty grid
     // before the old model's End sweep wrote the sidecars (D22).
-    SwingStoreFiringReader(const SessionRepository &sessions, RecordingRepository &recordings, bool writeSidecars = true)
+    //
+    // A TOOL'S ANALYSIS IN MEMORY (`analysisOf`; diag_uncertainty_report --run, the shot-ownership plan's phase 3): given a
+    // shot's swing folder, the analysis a sweep made of it, or none when the sweep did not reach it. Each shot is then
+    // read with that analysis in place of its stored one (SwingStore::LazyDocument::overrideAnalysis: no sidecar or
+    // summary block serves it, nothing is indexed), and a shot the sweep did not reach is not read at all (ok false), as
+    // the swept layout it replaces held only the shots the sweep reached. Only with writeSidecars false.
+    using AnalysisOf = std::function<std::optional<QJsonObject>(const QString &swingDir)>;
+    SwingStoreFiringReader(const SessionRepository &sessions, RecordingRepository &recordings, bool writeSidecars = true,
+                           AnalysisOf analysisOf = {})
         : m_sessions(sessions), m_recordings(recordings),
-          m_policy(writeSidecars ? SidecarPolicy::ParseAndWrite : SidecarPolicy::ParseNoWrite) {}
+          m_policy(writeSidecars && !analysisOf ? SidecarPolicy::ParseAndWrite : SidecarPolicy::ParseNoWrite),
+          m_analysisOf(std::move(analysisOf)) {}
 
     SidecarPolicy policy() const { return m_policy; }
 
@@ -82,6 +95,7 @@ private:
     const SessionRepository &m_sessions;
     RecordingRepository     &m_recordings;
     SidecarPolicy            m_policy = SidecarPolicy::ParseAndWrite;   // never CachedOnly
+    AnalysisOf               m_analysisOf;                               // a tool's analysis in memory; empty: the stored one
 };
 
 } // namespace pinpoint

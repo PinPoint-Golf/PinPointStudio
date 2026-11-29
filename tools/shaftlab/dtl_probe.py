@@ -7,7 +7,7 @@ sample, or feeds anything.  It measures six things on the dev swings and writes
 them down, so that Stage 2 can be built against numbers instead of guesses.
 
 Inputs (all pre-computed; this tool never runs swinglab_run):
-  <corpus>/<session>/<swing>/swing.json   two video streams, DTL (setup.perspective==1)
+  <corpus>/<session>/<swing> (document)  two video streams, DTL (setup.perspective==1)
                                           and face-on (perspective==2), each with
                                           frames.t_us on the SHARED window clock.
   <fo-runs>/<id>/result.json + trace.jsonl    the normal face-on analysis (pinned pose):
@@ -50,7 +50,7 @@ import numpy as np
 import cv2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from pp_swingdoc import load_swing as load_swing_doc, has_swing  # noqa: E402
+from pp_swingdoc import load_swing as load_swing_doc, has_swing, media  # noqa: E402
 
 # Rays leave the frame at P3 (the head reaches the top-left corner, design Sec 1.4);
 # off-frame samples are NaN by design and the nan-aware reductions are correct.
@@ -165,7 +165,7 @@ def pick_stream(doc, perspective, alias_needles):
         if s.get("setup", {}).get("perspective") == perspective:
             return s
     for s in video_streams(doc):
-        blob = (s.get("alias", "") + " " + s.get("file", "")).lower()
+        blob = s.get("alias", "").lower()
         if any(n in blob for n in alias_needles):
             return s
     return None
@@ -641,7 +641,7 @@ def probe_swing(S, do_scan=True, verbose=True):
         anch_want |= np.abs(t - t_impact) <= ANCHOR_WINDOW_US
     regime_rows = []          # table (v): (regime, channel, on|off, median, n)
     if do_scan and np.isfinite(L_D):
-        vpath = S["swing_dir"] / S["dtl_stream"]["file"]
+        vpath = media(S["swing_dir"], S["dtl_stream"])
         sc = DtlScan(vpath, dW, dH, S["dtl_ts"])
         if sc.build_plate():
             frames = sc._read_indices(fidx)

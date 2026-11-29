@@ -57,6 +57,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from pp_swingdoc import SwingDocError, truth as shot_truth  # noqa: E402
 from theta_psi_model import (  # noqa: E402  - the conventions live there, once
     F_MEASURED, F_WEDGE, PH_ADDRESS, PH_TAKEAWAY, PH_TOP, PH_IMPACT, PH_FINISH,
     arm_series, decide_lead_side, smooth_angle, wrap180, git_sha,
@@ -170,12 +172,12 @@ def load_swing(run_dir, corpus_root, args):
     name = Path(run_dir).name
     if "__" in name:
         session, swing = name.split("__", 1)
-        tj = Path(corpus_root) / session / swing / "truth.json"
-        if tj.exists():
-            try:
-                lab = (json.load(open(tj, encoding="utf-8")).get("shaft") or [])
-            except Exception:
-                lab = []
+        try:
+            tdoc = shot_truth(Path(corpus_root) / session / swing)
+        except SwingDocError:
+            tdoc = None
+        if tdoc is not None:
+            lab = (tdoc.get("shaft") or [])
             lab = [l for l in lab if "t_us" in l and "theta" in l]
             if len(lab) >= args.min_truth:
                 tt = np.array([l["t_us"] for l in lab], dtype=np.int64)

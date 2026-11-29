@@ -127,12 +127,6 @@ const QList<Exemption> &kExemptions()
           QStringLiteral("re-reduces a session's ledger under the current pack; regrade_ledger_new_needs_ini_test "
                          "drives it through cmake -P, so the studio PC excludes that test (studio-build.cmd TEXCL); "
                          "an opt-in settings path for the tool is #258's E2") },
-        { QStringLiteral("charts_series_dump"), Exemption::Tool, {}, testMode + rules + athletes + tail },
-        { QStringLiteral("day_readings_dump"), Exemption::Tool, {}, testMode + rules + tail },
-        { QStringLiteral("diag_rank_diff"), Exemption::Tool, {},
-          QStringLiteral("a by-hand tool comparing two packs over sessions; incidentally, it grades through this "
-                         "process's RuleData, which reads ") + rules + QStringLiteral(", and the session code it "
-                         "compiles brings AthleteStore, which reads the [athletes] records (reads only); no test runs it") },
         { QStringLiteral("diag_uncertainty_report"), Exemption::Tool, {},
           QStringLiteral("a by-hand tool applying the uncertainty gates to sessions; incidentally, it grades through "
                          "this process's RuleData, which reads ") + rules + QStringLiteral(", and the session code it "

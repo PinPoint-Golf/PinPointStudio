@@ -8,6 +8,12 @@
 > (`club_track_v3.py`, `dtl_*.py`, `fuse_*.py`, `fusion_geom.py`,
 > `plane_probe.py`, `robust_*.py`, `segment_*.py`, …). The current algorithms
 > are described in `docs/developer/shaft_tracker_developer_guide.md`.
+>
+> **Phase 3 (29 Nov 2026).** The shot-ownership plan retired the v3 iterations (`club_track_v3.py`,
+> `address_theta_v3.py`, `shift_stack_v3.py`, `montage_address_v32.py`, `montage_omega_v31.py`, the `run_v3*_corpus.py`
+> runners) and every `make_synth*.py`; they are in git history. Every script reads a shot through `tools/pp_swingdoc.py`,
+> and `--truth-out` writes `truth.json` through the Shot (`pp_swingdoc.set_truth` → `pps_truth` → `Shot::setMarkupTruth`:
+> whole, atomically, under the session's lock), never in place.
 
 The **validated reference implementation** for automated club markup, built
 lab-first with frame-by-frame visual adjudication. It must be proven here
@@ -41,10 +47,9 @@ video ─► prep_swing.py ─► clip + anchors.csv + skeleton.csv + clipmeta.j
 | `clubhead_scan.py` | stage-2 scan primitives (scene median, ray edge, run-end) + the H0 zeroth-order baseline tool |
 | `clubhead_measure.py` | stage-2 per-frame head measurement: gap-tolerant on-axis terminus, multi-width edge-pair, permanence veto, length-prior candidate scoring |
 | `clubhead_annotate.py` | **stage 2, the main tool**: arm-length plausibility floor, segmented 1-D KF + per-segment RTS, meas/pred/off tiers, flip check |
-| `stripe_annotate.py` | instrumented-club (retro-band) measurement: saturated blobs → collinear RANSAC near the grip anchor → known-ratio pattern match (clubs.json) → theta + px/mm scale + head extrapolation. Anchor tier (≥5 bands, or 4 tight + dark within-group gap) + temporal rescue; no tracker, misses are absent rows. `--truth-out` writes `<swingDir>/truth.json` (`source: "instrumented"`) — the auto-truth path. Scope: club-up phases where bands bloom into discrete saturated blobs; at address the (ring-lit) return only peaks marginally over saturation and fragments — address coverage needs a band/gap profile-correlation detector, not looser blob gates (adjudicated, see lab tape_20260705) |
+| `stripe_annotate.py` | instrumented-club (retro-band) measurement: saturated blobs → collinear RANSAC near the grip anchor → known-ratio pattern match (clubs.json) → theta + px/mm scale + head extrapolation. Anchor tier (≥5 bands, or 4 tight + dark within-group gap) + temporal rescue; no tracker, misses are absent rows. `--truth-out` writes the shot's truth through its Shot (`source: "instrumented"`; a truth of any other source is not replaced) — the auto-truth path. Scope: club-up phases where bands bloom into discrete saturated blobs; at address the (ring-lit) return only peaks marginally over saturation and fragments — address coverage needs a band/gap profile-correlation detector, not looser blob gates (adjudicated, see lab tape_20260705) |
 | `stripe_fusion.py` | **fusion successor to stripe_annotate for truth generation**: per-frame v1 band matcher + polarity-aware ridge (`E2`) + temporal guards. Emission rules are all adjudication-driven: motion-verified corroboration (matched blobs must travel with the hands — scene junk does not; no lone or static-period locks), impact-gap interp guard, forearm veto. Tiers: `band` (theta+s+head) and `ray` (theta-only). `--selftest` = synthetic gate (26 scenes, hard+easy regimes). Coverage: club-in-motion phases (~45–75% down, ~50% thru); address/holds are follow-up (band pattern not optically discrete there at this exposure) |
 | `score_truth.py` | numeric eval vs labels (`truth.json`, hand or instrumented): theta by kind; `--head` adds head px / length error + conf-honesty clauses |
-| `make_synth.py` | synthetic swing (theta + foreshortening profile + head blob + streak) with truth.json + contract-track output — the machinery accuracy gate |
 | `montage.py` | tile annotated frames for visual triage (zoom full-res before concluding anything) |
 | `render_combined.py` | stage-1 line + stage-2 head marker in one review video |
 
@@ -55,8 +60,7 @@ The hand-marked lab lives at `/mnt/swingdata/corpus/shaftlab/lab/tape_20260705/s
 The truth files -- `clipmeta.json`, `anchors.csv`, `skeleton.csv` -- are kept there.
 The FFV1 expansion `faceon_swing.avi` is **not**: 12 GB of it was deleted in the
 2026-09-09 share consolidation because nothing reads it except the corpus runners.
-Regenerate a clip before running `run_v3_corpus.py`, `run_v31_corpus.py`,
-`run_v32r1_corpus.py` or `montage_shaft_track.py`:
+Regenerate a clip before running `montage_shaft_track.py`:
 
 ```bash
 $P prep_swing.py /mnt/swingdata/corpus/swings/2026-07-05_Mark-Liversedge_Wrist_02/swing_0001 \
@@ -82,15 +86,6 @@ $P render_combined.py /tmp/s9/faceon_swing.mp4 \
     /tmp/s9/combined.mp4
 ```
 
-Synthetic self-check (no captures needed; hard accuracy gate):
-
-```bash
-$P make_synth.py --out-dir /tmp/synth
-$P clubhead_annotate.py /tmp/synth/swing_synth.mp4 --track /tmp/synth/synth_track.csv \
-    --fps-override 120 --lat-max 12 --out-dir /tmp/synth/head
-$P score_truth.py /tmp/synth/synth_track.csv /tmp/synth/clipmeta.json \
-    --head /tmp/synth/head/swing_synth_head.csv
-```
 
 ## Ground rules (non-negotiable, learned the hard way)
 

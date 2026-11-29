@@ -3343,6 +3343,11 @@ option(PINPOINT_BUILD_LM_REPAIR "Build the launch-monitor metric repair tool" OF
 if(PINPOINT_BUILD_LM_REPAIR)
     add_executable(lm_repair
         tools/launchmonitor/lm_repair.cpp
+        tools/entry/tool_entry.h tools/entry/tool_entry.cpp   # the tools' one entry (phase 3): through the swing's Shot
+        # …whose reader (the swing's document through its Shot) is the Recording loader's: its own source set, as the
+        # tests tree's PP_RECORDING_STORE_SOURCES (it decodes MP4s through OpenCV, which this tool never asks it to).
+        src/Stores/recording_loader.cpp src/Analysis/mp4_frame_reader.cpp src/Buffer/swing_window.cpp
+        src/LaunchMonitor/gcquad_csv_parser.cpp
         # SwingDocReader's session-directory helpers call SwingPaths::sanitise. The tool
         # never walks a library that way, but they are in the same translation unit.
         # NOT src/Core/pp_debug.cpp — it includes whisper.h and would pull ggml and FFmpeg
@@ -3352,8 +3357,8 @@ if(PINPOINT_BUILD_LM_REPAIR)
         # destructor, both defined here, so that object is never pulled in beside them.
     )
     target_include_directories(lm_repair PRIVATE
-        src/Buffer src/Stores src/LaunchMonitor src/Core)
-    target_link_libraries(lm_repair PRIVATE pp_stores Qt6::Core Qt6::Gui)
+        src/Buffer src/Stores src/LaunchMonitor src/Core ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(lm_repair PRIVATE pp_stores Qt6::Core Qt6::Gui ${OpenCV_LIBS})
     message(STATUS "Launch monitor tools: lm_repair enabled")
 endif()
 
@@ -3561,7 +3566,9 @@ if(PINPOINT_BUILD_TOOLS)
         )
     endfunction()
 
-    add_executable(swinglab_run tools/swinglab/src/swinglab_run.cpp ${_pinpoint_offline_sources})
+    # The tools' one entry (the shot-ownership plan's phase 3): the swing opened through its Athlete, Session and Shot.
+    add_executable(swinglab_run tools/swinglab/src/swinglab_run.cpp ${_pinpoint_offline_sources} tools/entry/tool_entry.h tools/entry/tool_entry.cpp)
+    target_compile_definitions(swinglab_run PRIVATE PP_TOOL_ENTRY_NORMS)   # the entry installs the norm slot's files
     # swinglab_run decodes through FFmpeg. On Windows that is OpenCV's plugin, and without
     # a copy beside the exe it falls back to Media Foundation, whose output differs, so a
     # sweep's numbers would change with no error to notice.
@@ -3575,6 +3582,31 @@ if(PINPOINT_BUILD_TOOLS)
     pinpoint_add_diagnostics_resources(swinglab_run)
     # The runner resolves the ViTPose model next to its own binary, same as the app.
     message(STATUS "SwingLab tools: swinglab_run enabled")
+    # The --out guard on the real binary (the shot-ownership plan's phase 3): an output folder that is the swing's folder,
+    # or inside it, is refused and the swing's document is untouched.
+    add_test(NAME swinglab_run_cli_test
+             COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:swinglab_run>
+                     -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/src/Diagnostics/tests/data/live_swings/lm_7iron/swing.json
+                     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/swinglab_run_cli_work
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/swinglab/tests/swinglab_run_cli_check.cmake)
+
+    # pps_swingdoc and pps_truth: the C++ backend every Python tool reaches a shot, session or athlete through
+    # (tools/pp_swingdoc.py; the shot-ownership plan's phase 3), built here too so the studio PC's Release tree holds them
+    # beside swinglab_run (studio-build.cmd tool; tone_ab_studio.cmd names them). The tools' one entry over the stores, with
+    # the Recording loader's own sources as lm_repair has them; pps_swingdoc also reads a shot's phase grid.
+    set(_pps_backend_sources
+        tools/entry/tool_entry.h tools/entry/tool_entry.cpp
+        src/Stores/recording_loader.cpp src/Analysis/mp4_frame_reader.cpp src/Buffer/swing_window.cpp
+        src/LaunchMonitor/gcquad_csv_parser.cpp)
+    add_executable(pps_swingdoc tools/swingdoc/pps_swingdoc.cpp ${_pps_backend_sources} src/Stores/recording_phase_grid.cpp)
+    target_compile_definitions(pps_swingdoc PRIVATE PP_TOOL_ENTRY_PHASE_GRID)
+    add_executable(pps_truth tools/swingdoc/pps_truth.cpp ${_pps_backend_sources})
+    foreach(_pps pps_swingdoc pps_truth)
+        target_include_directories(${_pps} PRIVATE src src/Buffer src/Stores src/LaunchMonitor src/Core ${OpenCV_INCLUDE_DIRS})
+        target_link_libraries(${_pps} PRIVATE pp_stores Qt6::Core Qt6::Gui ${OpenCV_LIBS})
+        set_target_properties(${_pps} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    endforeach()
+    message(STATUS "SwingLab tools: pps_swingdoc and pps_truth enabled")
 
     # RAM-vs-disk SwingWindow parity test — builds its fixture with the real
     # exporter, so it additionally compiles the Export encoder stack + FFmpeg.
@@ -3596,25 +3628,6 @@ if(PINPOINT_BUILD_TOOLS)
     add_test(NAME swing_window_parity COMMAND swing_window_parity_test)
     message(STATUS "SwingLab tools: swing_window_parity_test enabled")
 
-    # raw_reencode — re-encode a swing's face-on camera from its .raw at a chosen CRF, through the
-    # production SwingExporter (swing_storage_impl.md Phase 2, stage 4: the CRF 18/12 study). Same
-    # encoder stack as the parity test above; needs FFmpeg, or there is nothing to encode with.
-    if(FFMPEG_FOUND)
-        add_executable(raw_reencode
-            tools/swinglab/src/raw_reencode.cpp
-            ${_pinpoint_offline_sources}
-            src/Stores/swing_video_writer.cpp
-            src/Stores/sensor_stream_writer.cpp
-            src/Stores/capture_writers.cpp
-            src/Stores/video_encoder.cpp
-            src/Stores/ffmpeg_video_encoder.cpp
-        )
-        pinpoint_configure_offline_target(raw_reencode)
-        pinpoint_add_diagnostics_resources(raw_reencode)
-        target_compile_definitions(raw_reencode PRIVATE HAVE_FFMPEG)
-        target_link_libraries(raw_reencode PRIVATE PkgConfig::FFMPEG)
-        message(STATUS "SwingLab tools: raw_reencode enabled")
-    endif()
 endif()
 
 # The offscreen QML UI suite USED TO BE HERE, and was the only suite in the app build.

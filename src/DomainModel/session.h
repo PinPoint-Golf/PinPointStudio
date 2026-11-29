@@ -158,6 +158,24 @@ public:
     // deleted LATER, as trashShot's.
     WriteResult withdrawShot(const ShotRef &ref);
     WriteResult end();
+
+    // FOR THE TOOLS (the shot-ownership plan's phase 3), through the session's repository:
+    //   readDiagnostics()        its diagnostics.json as read (DiagnosticsRead: the envelope and its state); reads only. The
+    //                            Python tools read it only through pp_swingdoc, which asks this (the owner, 29 Nov 2026: Q8).
+    //   backupDiagnostics(tag)   diagnostics.json copied aside as diagnostics.json.<tag> before a regrade rewrites it
+    //                            (regrade_ledger; the owner, 29 Nov 2026); refused when that backup is already there.
+    DiagnosticsRead readDiagnostics() const;
+    //   copyTo(destAthleteFolder)   A TOOLS-ONLY COPY into a scratch library (parity_baseline, tone_ab; the owner, 29 Nov
+    //                            2026): the session's folder, file times kept, whole or as `options` says (only some shots,
+    //                            without the raw sidecars or ball baselines); refused into its own library or a swing
+    //                            folder. `sources`: every source file of what it carried, as read.
+    WriteResult     copyTo(const QString &destAthleteFolder, const SessionCopyOptions &options = {}, QString *copied = nullptr,
+                           QVector<FileStamp> *sources = nullptr) const;
+    //   readWorkOns(), readClubBaseline()   its summary (work_ons.json) and frozen club baseline (club_baseline.json) as
+    //                            stored, read only (athlete_dump's parity dump; the owner, 29 Nov 2026).
+    JsonFileRead    readWorkOns() const;
+    JsonFileRead    readClubBaseline() const;
+    WriteResult     backupDiagnostics(const QString &tag, QString *backupPath = nullptr);
     // The session's intent (refactor step 3.4b-i; above). `held`: the caller's value of each field the file does
     // not hold yet (J-33's fallback); the edited field is always the edit's.
     WriteResult setSessionIntent(const SessionIntentEdit &edit, const SessionInput &held = {});   // EVT-10
@@ -189,6 +207,9 @@ public:
     // SessionRepository::writeTrunkCeremony (the earlier one copied aside first; the result names both files). Synchronous,
     // on this thread; a failure says so and is logged. No event: nothing recomputes on it.
     TrunkCeremonyWrite saveTrunkCeremony(const QByteArray &bytes);
+    // Its read (SessionRepository::readTrunkCeremony): the session's ceremony, or one kept aside by its file name; reads
+    // only (swinglab_run --trunk-calib-from).
+    QByteArray readTrunkCeremony(const QString &fileName = {}, QString *why = nullptr) const;
 
     // THE ARCHIVE (LC-SESSION's `archive`; DEC-22, DEC-65; FILE-SESS-06, FILE-LIB-02; refactor step 3.8): the session
     // mirrored into `options.archiveRoot` and thinned to stubs in the library, in TWO HALVES so the copy (GBs) never runs

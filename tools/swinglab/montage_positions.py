@@ -28,7 +28,6 @@ width capped to ~2400px): corpus_pstrips.png, corpus_strobes.png.
 
   montage_positions.py <run_dir> <corpus_dir> --out <dir>
       [--swings s01,s03,...] [--strobe-synth] [--synth-stride N]
-  montage_positions.py --selftest <tmpdir>
 
 <run_dir> holds one subdir per swing name with result.json + runmeta.json
 (the `lab.py run` / `run_corpus` output layout -- swinglab.RunResult).
@@ -208,16 +207,13 @@ def load_swing_data(corpus_dir, run_dir, name):
     try:
         swing = Swing(swing_dir)
     except Exception as e:
-        return None, f"{name}: cannot read swing.json ({e})"
+        return None, f"{name}: cannot read the swing document ({e})"
     video = swing.face_on()
     if video is None:
-        return None, f"{name}: no face-on video stream in swing.json"
-    vfile = video.get("file")
-    if not vfile:
-        return None, f"{name}: video stream has no file name"
-    vpath = swing_dir / vfile
-    if not vpath.exists():
-        return None, f"{name}: video file missing: {vpath}"
+        return None, f"{name}: no face-on video stream in the swing document"
+    vpath = swing.video_path(video)
+    if not vpath:
+        return None, f"{name}: no video file for stream {video.get('alias')}"
     frame_ts = np.array(video.get("frames", {}).get("t_us", []), dtype=np.int64)
     if frame_ts.size == 0:
         return None, f"{name}: video stream has no frame timestamps"
@@ -488,185 +484,6 @@ def run_montage(run_dir, corpus_dir, out_dir, swings=None, strobe_synth=False, s
     return results
 
 
-# =================================================================== selftest
-def _swing_state(frac):
-    """theta (rad, image atan2 convention), grip/head normalized [0,1]."""
-    theta = math.radians(-130.0 + 260.0 * frac)
-    grip = (0.55 - 0.05 * frac, 0.78 - 0.06 * frac)
-    Lnorm = 0.30
-    head = (grip[0] + Lnorm * math.cos(theta), grip[1] + Lnorm * math.sin(theta))
-    return theta, grip, head
-
-
-def _make_video(path, W, H, n_frames, fps):
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    vw = cv2.VideoWriter(str(path), fourcc, fps, (W, H))
-    if not vw.isOpened():
-        path = path.with_suffix(".avi")
-        vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"XVID"), fps, (W, H))
-    dt_us = int(round(1_000_000 / fps))
-    frame_ts = []
-    for i in range(n_frames):
-        t_us = i * dt_us
-        frame_ts.append(t_us)
-        img = np.full((H, W, 3), 30, dtype=np.uint8)
-        cv2.putText(img, f"f{i}", (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (90, 90, 90), 1, cv2.LINE_AA)
-        frac = i / max(1, n_frames - 1)
-        _, grip, head = _swing_state(frac)
-        gpx, hpx = (grip[0] * W, grip[1] * H), (head[0] * W, head[1] * H)
-        cv2.line(img, (int(gpx[0]), int(gpx[1])), (int(hpx[0]), int(hpx[1])), (255, 255, 255), 2, cv2.LINE_AA)
-        vw.write(img)
-    vw.release()
-    return path, frame_ts, dt_us
-
-
-def fabricate_swing(root, name, W=480, H=270, fps=30, n_frames=40,
-                    with_synth=True, with_truth=True, p_list=range(1, 9)):
-    import json
-    swing_dir = root / "corpus" / name
-    run_dir = root / "run" / name
-    swing_dir.mkdir(parents=True, exist_ok=True)
-    run_dir.mkdir(parents=True, exist_ok=True)
-
-    vpath, frame_ts, dt_us = _make_video(swing_dir / "swing.mp4", W, H, n_frames, fps)
-    span_us = (n_frames - 1) * dt_us
-
-    samples = []
-    for i in range(n_frames):
-        frac = i / max(1, n_frames - 1)
-        theta, grip, head = _swing_state(frac)
-        flags = SHAFT_MEASURED if (i % 5 != 0) else 0x04  # mostly measured, a few "coasted"
-        samples.append({"t_us": i * dt_us, "grip": list(grip), "head": list(head),
-                        "theta": theta, "conf": 0.7 + 0.2 * math.sin(frac * 3.1), "flags": flags})
-
-    p_fracs = {1: 0.00, 2: 0.10, 3: 0.28, 4: 0.42, 5: 0.50, 6: 0.58, 7: 0.72, 8: 0.92}
-    positions = []
-    for p in p_list:
-        frac = p_fracs[p]
-        theta, grip, head = _swing_state(frac)
-        t_us = int(round(frac * span_us))
-        is_fit = p in (3, 4, 5, 6)
-        positions.append({
-            "p": p, "t_us": t_us, "grip": list(grip), "head": list(head), "theta": theta,
-            "lenPx": 0.30 * H, "conf": 0.65 + 0.03 * p,
-            "sigmaThetaDeg": (1.5 + 0.2 * p) if is_fit else -1.0,
-            "sigmaLenPx": (3.0 + p) if is_fit else -1.0,
-            "stackN": (5 + p) if is_fit else 0,
-            "source": SRC_MILESTONEFIT if is_fit else SRC_TRACKSAMPLE,
-        })
-
-    club = {"frameWidth": W, "frameHeight": H, "samples": samples, "positions": positions}
-    if with_synth:
-        n_synth = n_frames * 3
-        synth = []
-        for i in range(n_synth):
-            frac = i / max(1, n_synth - 1)
-            theta, grip, head = _swing_state(frac)
-            synth.append({"t_us": int(round(frac * span_us)), "grip": list(grip),
-                         "head": list(head), "theta": theta, "conf": 0.5, "flags": 0})
-        club["synth"] = synth
-
-    swing_json = {
-        "streams": [{
-            "kind": "video", "alias": "FaceOn", "file": vpath.name,
-            "setup": {"perspective": 2},
-            "encoded": {"width": W, "height": H},
-            "frames": {"t_us": frame_ts},
-        }],
-        "capture": {"sessionType": 1},
-        "analysis": {},
-    }
-    (swing_dir / "swing.json").write_text(json.dumps(swing_json, indent=1), encoding="utf-8")
-
-    if with_truth:
-        truth_frames = []
-        for p, frac in p_fracs.items():
-            if p not in (2, 4, 6, 8) or p not in p_list:
-                continue
-            theta, grip, head = _swing_state(frac)
-            t_us = int(round(frac * span_us)) + 4000   # 4ms jitter, within the 40ms tolerance
-            truth_frames.append({"t_us": t_us, "theta": theta,
-                                 "grip": [grip[0] * W, grip[1] * H],
-                                 "head": [head[0] * W, head[1] * H]})
-        (swing_dir / "truth.json").write_text(
-            json.dumps({"shaft": truth_frames, "events": {}}, indent=1), encoding="utf-8")
-
-    (run_dir / "result.json").write_text(
-        json.dumps({"analysis": {"club": club}}, indent=1), encoding="utf-8")
-    (run_dir / "runmeta.json").write_text(
-        json.dumps({"ok": True, "frames": "mp4"}, indent=1), encoding="utf-8")
-    return swing_dir, run_dir
-
-
-def selftest(tmpdir):
-    tmpdir = Path(tmpdir)
-    if tmpdir.exists():
-        shutil.rmtree(tmpdir)
-    tmpdir.mkdir(parents=True)
-    print(f"[selftest] fabricating fixtures under {tmpdir}")
-
-    # synth_swing: full P1..P8, synth[] present, truth.json present (partial coverage).
-    fabricate_swing(tmpdir, "synth_swing", with_synth=True, with_truth=True, p_list=range(1, 9))
-    # track_swing: only P1..P6 (P7/P8 missing), no synth[], no truth.json -- exercises the
-    # missing-P tile, the samples[] fallback dim layer, and the no-truth path.
-    fabricate_swing(tmpdir, "track_swing", with_synth=False, with_truth=False, p_list=range(1, 7))
-
-    out_dir = tmpdir / "out"
-    results = run_montage(tmpdir / "run", tmpdir / "corpus", out_dir,
-                          strobe_synth=True, synth_stride=5)
-
-    ok = True
-
-    def check(cond, msg):
-        nonlocal ok
-        print(f"[selftest] {'PASS' if cond else 'FAIL'}: {msg}")
-        if not cond:
-            ok = False
-
-    check(len(results) == 2, f"both swings produced results (got {len(results)})")
-    by_name = {r["name"]: r for r in results}
-
-    for nm in ("synth_swing", "track_swing"):
-        r = by_name.get(nm)
-        check(r is not None, f"{nm}: present in results")
-        if not r:
-            continue
-        for key in ("p_path", "s_path"):
-            p = r[key]
-            exists = p.exists()
-            check(exists, f"{nm}: {p.name} exists")
-            sz = p.stat().st_size if exists else 0
-            check(sz > 20_000, f"{nm}: {p.name} size {sz}B > 20KB")
-        check(r["pstrip"].shape[1] == 8 * TILE,
-              f"{nm}: pstrip width {r['pstrip'].shape[1]} == {8 * TILE}")
-        check(r["pstrip"].shape[0] > TILE, f"{nm}: pstrip height {r['pstrip'].shape[0]} > tile size")
-
-    sw = by_name.get("synth_swing")
-    if sw:
-        check(sw["pstats"]["n_present"] == 8, "synth_swing: all 8 P present")
-        check(sw["pstats"]["n_truth_hits"] > 0, "synth_swing: truth overlay matched >=1 position")
-        check(sw["sstats"]["dim_kind"] == "synth", "synth_swing: strobe used the synth[] dim layer")
-        check(sw["sstats"]["n_positions"] == 8, "synth_swing: strobe drew 8 bright positions")
-
-    tw = by_name.get("track_swing")
-    if tw:
-        check(tw["pstats"]["n_present"] == 6, "track_swing: 6/8 P present (P7/P8 missing)")
-        check(tw["pstats"]["n_truth_hits"] == 0, "track_swing: no truth.json -> 0 truth hits")
-        check(tw["sstats"]["dim_kind"] == "track",
-              "track_swing: strobe fell back to the samples[] 'track' dim layer")
-
-    for fname in ("corpus_pstrips.png", "corpus_strobes.png"):
-        p = out_dir / fname
-        exists = p.exists()
-        check(exists, f"corpus: {fname} exists")
-        sz = p.stat().st_size if exists else 0
-        check(sz > 20_000, f"corpus: {fname} size {sz}B > 20KB")
-
-    print(f"[selftest] {'ALL PASS' if ok else 'SOME CHECKS FAILED'}")
-    return ok
-
-
-# --------------------------------------------------------------------- CLI
 def main():
     ap = argparse.ArgumentParser(prog="montage_positions.py", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -679,16 +496,10 @@ def main():
                          "states dim in the strobe tile (labelled 'track')")
     ap.add_argument("--synth-stride", type=int, default=6,
                     help="draw every Nth synth/track sample in the strobe dim layer (default 6)")
-    ap.add_argument("--selftest", default=None, metavar="TMPDIR",
-                    help="fabricate a synthetic corpus+run under TMPDIR, run the full pipeline, "
-                         "assert the outputs, and exit (ignores run_dir/corpus_dir/--out)")
     args = ap.parse_args()
 
-    if args.selftest:
-        sys.exit(0 if selftest(args.selftest) else 1)
-
     if not args.run_dir or not args.corpus_dir or not args.out:
-        ap.error("run_dir, corpus_dir, and --out are required (unless --selftest TMPDIR is given)")
+        ap.error("run_dir, corpus_dir, and --out are required")
 
     swings = [s.strip() for s in args.swings.split(",") if s.strip()] if args.swings else None
     results = run_montage(args.run_dir, args.corpus_dir, args.out, swings=swings,

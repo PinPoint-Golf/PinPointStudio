@@ -814,6 +814,23 @@ static void analysisAndSummary()
               && now.rating == 3 && now.note == QStringLiteral("summary note") && now.club == QStringLiteral("8 IRON")
               && now.lmClubOverride == QStringLiteral("9 IRON") && now.lmExcluded);
 
+    // A DRY RUN (lm_repair's --dry-run, through the Shot since the shot-ownership plan's phase 3): it says it WOULD write,
+    // writes nothing, and raises no event: nothing was reanalysed.
+    rig.events.clear();
+    {
+        const int scoreBefore = rig.recordings->readSummary(ref).score;
+        analysis::SwingAnalysis dry;
+        dry.timeBase      = analysis::TimeBase::Window;
+        dry.score.overall = 41;
+        AnalysisOutcome wouldBe;
+        wouldBe.analysis = &dry;
+        PersistOptions probe;
+        probe.dryRun = true;
+        const WriteResult d = shot->applyAnalysis(wouldBe, probe);
+        check(QStringLiteral("C14j a dry run: would write (Written), writes nothing, raises no EVT-02"),
+              d.changed() && rig.events.isEmpty() && rig.recordings->readSummary(ref).score == scoreBefore);
+    }
+
     // applyAnalysis: an analysis written → EVT-02 once; the summary read again.
     rig.events.clear();
     analysis::SwingAnalysis fresh;

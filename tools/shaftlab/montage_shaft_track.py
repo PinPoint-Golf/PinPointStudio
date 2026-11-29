@@ -13,11 +13,13 @@ figure per row of the research doc's results table.
       [--suffix _on] [--truth-remap C:/PinPointStudio=/mnt/swingdata] \
       [--cols 5] [--label "v3.0-r1 (impact-only)"] [--out montage.png]
 """
-import argparse, csv, json, math, os
+import argparse, csv, json, math, os, sys
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import truth as shot_truth, SwingDocError  # noqa: E402
 from matplotlib.lines import Line2D
 
 import plot_shaft_track as P   # plot_swing + loaders live here (same dir)
@@ -52,18 +54,21 @@ def release_psi_viol(rows, phases_csv, top):
 
 
 def accuracy_vs_truth(rows, clipmeta, remap, lo, hi):
-    """Median |theta - theta_v2| over swing frames, if the swing's truth.json
+    """Median |theta - theta_v2| over swing frames, if the swing's markup truth
     (v2 fusion) is reachable. Returns (median_deg, n) or (None, 0)."""
     swingdir = clipmeta.get("swingDir", "")
     for a, b in remap:
         if swingdir.startswith(a):
             swingdir = b + swingdir[len(a):]
-    tj = os.path.join(swingdir, "truth.json")
-    if not os.path.exists(tj):
+    try:
+        tj = shot_truth(swingdir)
+    except SwingDocError:
+        tj = None
+    if tj is None:
         return None, 0
     tt = np.array(clipmeta["t_us"], float)
     truth = {int(np.argmin(np.abs(tt - e["t_us"]))): math.degrees(e["theta"]) % 360.0
-             for e in json.load(open(tj))["shaft"]}
+             for e in tj["shaft"]}
     th = {int(r["frame"]): float(r["theta_deg"]) for r in rows}
     errs = [wd(th[f], truth[f]) for f in truth if lo <= f <= hi and f in th]
     return (float(np.median(errs)), len(errs)) if errs else (None, 0)
@@ -106,7 +111,7 @@ def main():
     ap.add_argument("--out-root", required=True, help="dir holding sNN<suffix>/faceon_swing_v3.csv")
     ap.add_argument("--suffix", default="_on")
     ap.add_argument("--truth-remap", default="C:/PinPointStudio=/mnt/swingdata",
-                    help="FROM=TO prefix remap to reach each swing's truth.json")
+                    help="FROM=TO prefix remap to reach each swing's markup truth")
     ap.add_argument("--cols", type=int, default=3,
                     help="panels per row (3 keeps them legible; 12+ swings tile 4x3)")
     ap.add_argument("--label", default="")

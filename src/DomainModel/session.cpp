@@ -219,6 +219,49 @@ WriteResult Session::withdrawShot(const ShotRef &ref)
     return r;
 }
 
+DiagnosticsRead Session::readDiagnostics() const
+{
+    if (!m_sessions) {
+        DiagnosticsRead r;
+        r.state = DiagnosticsRead::State::Unopenable;
+        r.error = QStringLiteral("no session store");
+        return r;
+    }
+    return m_sessions->readDiagnostics(m_id);
+}
+
+QByteArray Session::readTrunkCeremony(const QString &fileName, QString *why) const
+{
+    if (!m_sessions) {
+        if (why) *why = QStringLiteral("no session repository");
+        return {};
+    }
+    return m_sessions->readTrunkCeremony(m_id, fileName, why);
+}
+
+JsonFileRead Session::readWorkOns() const
+{
+    return m_sessions ? m_sessions->readWorkOns(m_id) : JsonFileRead{};
+}
+
+JsonFileRead Session::readClubBaseline() const
+{
+    return m_sessions ? m_sessions->readClubBaseline(m_id) : JsonFileRead{};
+}
+
+WriteResult Session::copyTo(const QString &destAthleteFolder, const SessionCopyOptions &options, QString *copied,
+                            QVector<FileStamp> *sources) const
+{
+    if (!m_sessions) return { WriteResult::Status::Failed, QStringLiteral("no session repository") };
+    return m_sessions->copySessionTo(m_id, destAthleteFolder, options, copied, sources);
+}
+
+WriteResult Session::backupDiagnostics(const QString &tag, QString *backupPath)
+{
+    if (!m_sessions) return { WriteResult::Status::Failed, QStringLiteral("no session repository") };
+    return m_sessions->backupDiagnostics(m_id, tag, backupPath);
+}
+
 WriteResult Session::end()
 {
     return endSession(/*discardIfEmpty=*/true);

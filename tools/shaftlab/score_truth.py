@@ -8,8 +8,10 @@ Truth mapping: nearest clipmeta t_us, 30 ms tolerance (same for both modes).
 Head baseline caveat: single-swing numbers are development signals only —
 model/detector acceptance is corpus-gated (see docs/validation/).
 """
-import argparse, json, csv, math
+import argparse, json, csv, math, os, sys
 import numpy as np
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import truth as shot_truth  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('track'); ap.add_argument('clipmeta')
@@ -17,7 +19,7 @@ ap.add_argument('--head', default=None, help='stage-2 head CSV (from clubhead an
 args = ap.parse_args()
 
 meta = json.load(open(args.clipmeta))
-truth = json.load(open(f"{meta['swingDir']}/truth.json"))['shaft']
+truth = shot_truth(meta['swingDir'])['shaft']
 tt = np.array(meta['t_us'], float)
 th, kind = {}, {}
 for r in csv.DictReader(open(args.track)):

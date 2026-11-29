@@ -109,6 +109,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 #include <QVector>
 
@@ -233,12 +234,22 @@ struct ShotSummary {
     bool        lmExcluded = false;     // the launch monitor board's exclusion (review.excluded)
     QString     lmClubOverride;         // the board's club correction (review.clubOverride; "" = none)
     bool        legacyClubStub = false; // a stored "DRIVER" stub (J-106, interim): the board's one exception; never stored
+    QStringList devices;                // the summary's device tokens ("faceOn", "dtl", "hackmotion", "lm:gcquad"), as stored
 };
 
 // ── writeTruth, truth (FILE-SHOT-12) ─────────────────────────────────────────────────────────────
 // Which camera's ground truth: the markup tool's two sidecars (face-on pixel space and down-the-line
 // pixel space never cross; Gui/markup/markup_truth.h says why).
 enum class TruthView { FaceOn, DownTheLine };
+
+// WHEN A TRUTH ALREADY THERE MAY BE REPLACED (the trackers' --only-replace-source; the shot-ownership plan's phase 3):
+// checked by the store under the session's lock, in the same write, so no other writer lands between the check and the
+// write. onlySources false: always replaced. Otherwise an existing truth is replaced only when its meta.source is one
+// of `sources`; any other (a hand label, or one with no source) is kept, nothing is written, and keptExisting is set.
+struct TruthReplaceRule {
+    bool        onlySources = false;
+    QStringList sources;
+};
 
 // ── convert ──────────────────────────────────────────────────────────────────────────────────────
 struct ConversionResult {
@@ -324,7 +335,8 @@ public:
 
     // The markup truth (FILE-SHOT-12), written whole and atomically; `truth` reads it back ({} when the
     // shot has none, or it cannot be read).
-    virtual WriteResult writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json) = 0;
+    virtual WriteResult writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json,
+                                   const TruthReplaceRule &rule = {}, bool *keptExisting = nullptr) = 0;
     virtual QJsonObject truth(const ShotRef &shot, TruthView view) = 0;
 
     // A ONE-OFF MIGRATION (R-REC-1: the only other writes of a swing file are migrations Mark

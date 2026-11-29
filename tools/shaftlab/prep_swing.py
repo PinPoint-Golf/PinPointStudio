@@ -4,7 +4,7 @@ lead-forearm extension direction (elbow->grip, image deg). Usage: prep2.py <swin
 import json, sys, os, csv, math
 import numpy as np, cv2
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pp_swingdoc import load_swing, analysis_origin_us, window_time_us  # noqa: E402
+from pp_swingdoc import load_swing, media, SwingDocError, analysis_origin_us, window_time_us  # noqa: E402
 
 force_mp4 = '--mp4' in sys.argv
 bilinear = '--bilinear' in sys.argv
@@ -20,7 +20,11 @@ vt = np.array(face['frames']['t_us'], float)
 # app-decoded frames; clip goes out FFV1-lossless so no encode generation is
 # reintroduced between the sensor and the annotate tools.
 raw = face.get('raw')
-use_raw = bool(raw) and os.path.exists(f"{sw}/{raw['file']}") and not force_mp4
+try:
+    raw_path = media(sw, face, 'raw') if raw else None
+except SwingDocError:   # no raw sidecar for the stream: decode the mp4
+    raw_path = None
+use_raw = bool(raw_path) and os.path.exists(raw_path) and not force_mp4
 BAYER_EA = ({'BayerRG8': cv2.COLOR_BayerRGGB2BGR, 'BayerBG8': cv2.COLOR_BayerBGGR2BGR,
              'BayerGR8': cv2.COLOR_BayerGRBG2BGR, 'BayerGB8': cv2.COLOR_BayerGBRG2BGR}
             if bilinear else
@@ -58,7 +62,7 @@ ec = np.interp(vt[sub], prel, econf)
 def covered_frames():
     if use_raw:
         fb, stride, code = raw['frameBytes'], raw.get('stride', W), BAYER_EA.get(raw['pixelFormat'])
-        with open(f"{sw}/{raw['file']}", 'rb') as fh:
+        with open(raw_path, 'rb') as fh:
             fh.seek(n0 * fb)
             for _ in sub:
                 buf = fh.read(fb)
@@ -66,7 +70,7 @@ def covered_frames():
                 m = np.frombuffer(buf, np.uint8).reshape(H, stride)[:, :W]
                 yield cv2.cvtColor(m, code) if code else cv2.cvtColor(m, cv2.COLOR_GRAY2BGR)
     else:
-        cap = cv2.VideoCapture(f"{sw}/{face['file']}")
+        cap = cv2.VideoCapture(media(sw, face))
         i = 0
         while True:
             ok, frame = cap.read()

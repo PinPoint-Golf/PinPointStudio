@@ -1,4 +1,6 @@
-import json,glob,math,statistics as st,sys
+import json,glob,math,statistics as st,sys,os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))  # tools/
+from pp_swingdoc import truth  # noqa: E402
 ROOT=sys.argv[1] if len(sys.argv)>1 else '/mnt/swingdata/scratch/lean_rows_win'; C='/mnt/swingdata/corpus'
 def wrap(d): return (d+180.0)%360.0-180.0
 def lean_of_rad(th): return math.degrees(math.remainder(th-math.pi/2,2*math.pi))
@@ -66,7 +68,7 @@ for name,fn in METHODS.items():
     widths=[];steps=[];gaps=[];touch=0;nfr=0;lead_err=[];mid_err=[];trail_err=[]
     for id,(tr,cs) in swings.items():
         sess,sw=id.split('__')
-        T=json.load(open(f'{C}/swings/{sess}/{sw}/truth.json'))
+        T=truth(f'{C}/swings/{sess}/{sw}')
         marks={m['t_us']:m for m in (T.get('shaft') or [])}
         res={}
         for t in tr:

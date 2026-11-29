@@ -31,7 +31,7 @@ import argparse, bisect, collections, csv, glob, json, os, sys
 import numpy as np
 import cv2
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pp_swingdoc import load_swing as load_swing_doc, has_swing  # noqa: E402
+from pp_swingdoc import load_swing as load_swing_doc, has_swing, media  # noqa: E402
 
 # ── conditions ───────────────────────────────────────────────────────────────
 STEEL_CLUBS = {"7 IRON", "9 IRON", "GAP WEDGE", "GW", "PITCHING WEDGE", "SAND WEDGE",
@@ -151,7 +151,7 @@ def band_gaps(on, bg, bright, a, b):
 def load_swing(d):
     if not has_swing(d): return None
     j = load_swing_doc(d)
-    sts = [s for s in j.get("streams", []) if "Face" in (s.get("alias") or s.get("file") or "")]
+    sts = [s for s in j.get("streams", []) if "Face" in (s.get("alias") or "")]
     if not sts: return None
     st = sts[0]
     ts = st["frames"]["t_us"]
@@ -198,7 +198,7 @@ def probe_swing(d, date, corpus_club, writer):
     r = np.arange(4.0, rmax, 1.0); j0 = 90
     lo_t, hi_t = edges[0][1], edges[-1][2]
     i0 = max(0, bisect.bisect_left(ts, lo_t)); i1 = min(len(ts) - 1, bisect.bisect_right(ts, hi_t))
-    cap = cv2.VideoCapture(os.path.join(d, sw["st"]["file"]))
+    cap = cv2.VideoCapture(media(d, sw["st"]))
     n = 0; idx = 0
     while True:
         ok, frame = cap.read()

@@ -61,8 +61,9 @@ SwingPhaseGrid read(const QString &swingDir, SidecarPolicy policy, const PhaseGr
     PhaseGridConfig buildCfg = cfg;   // widened below to the union of millisecond spans
 
     // The cheap path.
+    // (Never for an overridden document: the sidecar holds the stored analysis's grid.)
     const QString sidePath = sidecarPath(swingDir);
-    if (QFile::exists(sidePath)) {
+    if (!(parsed && parsed->overridden()) && QFile::exists(sidePath)) {
         QFile sf(sidePath);
         if (sf.open(QIODevice::ReadOnly)) {
             bool ok = false;

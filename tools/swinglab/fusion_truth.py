@@ -48,6 +48,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from pp_swingdoc import SwingDocError, truth as shot_truth  # noqa: E402
 from theta_psi_model import (  # noqa: E402  - the conventions live there, once
     PH_ADDRESS, PH_TAKEAWAY, PH_TOP, PH_IMPACT, PH_FINISH,
     arm_series, decide_lead_side, smooth_angle, wrap180, git_sha,
@@ -341,7 +343,10 @@ def audit(lab_root, run_root, corpus_root, out_dir=None):
         lab_dir = found[key]
         session, swing = key.split("__", 1)
         rj = Path(run_root) / key / "result.json"
-        tj = Path(corpus_root) / session / swing / "truth.json"
+        try:
+            tdoc = shot_truth(Path(corpus_root) / session / swing)
+        except SwingDocError:
+            tdoc = None
 
         an = samples_t = None
         if rj.exists():
@@ -358,8 +363,8 @@ def audit(lab_root, run_root, corpus_root, out_dir=None):
 
         # --- A1: is truth.json this swing's band tier? ---------------------
         n_lab = head_dx = np.nan
-        if tj.exists():
-            lab = (json.load(open(tj, encoding="utf-8")).get("shaft") or [])
+        if tdoc is not None:
+            lab = (tdoc.get("shaft") or [])
             lab = [l for l in lab if "t_us" in l and "theta" in l]
             n_lab = len(lab)
             lt = np.asarray([l["t_us"] for l in lab], dtype=np.int64)

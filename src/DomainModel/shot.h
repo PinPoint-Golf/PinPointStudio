@@ -101,9 +101,11 @@
 #include "recording_repository.h"   // WriteResult, StreamArrival, TruthView, LabelCorrection
 #include "shot_command_values.h"    // LabelCorrectionNote, SaveLater
 #include "recording_source.h"   // RecordingSource (its own header: the analysis services take it alone)
+#include "recording_reader.h"   // SwingPhaseGrid, PhaseGridConfig, SidecarPolicy (phaseGrid)
 #include "../Vocabulary/Identity/identity.h"
 #include "../Vocabulary/Recording/recording.h"   // recording::ShotKind
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -229,15 +231,35 @@ public:
     bool captureInFlight() const;   // a half of the first write whose worker has not finished yet
     CaptureWait captureWait() const;   // the half last started, waitable after this Shot is gone (CaptureWait)
     // The markup truth (FILE-SHOT-12), written whole; no event (DEC-187: IM-S3-9).
-    WriteResult setMarkupTruth(TruthView view, const QJsonObject &truth);
+    // `rule`: when an existing truth may be replaced, checked by the store under the session's lock in the same write
+    // (TruthReplaceRule); `keptExisting` set when the rule kept the one there.
+    WriteResult setMarkupTruth(TruthView view, const QJsonObject &truth, const TruthReplaceRule &rule = {},
+                               bool *keptExisting = nullptr);
     // …and read back through the same repository, as it is stored NOW (OBJ-MARKUP-TRUTH: the Shot its one reader and
     // its one writer; refactor 5.7d). Nothing is kept: the truth has no event, so a truth written by any path is seen
     // at the next read. {} when there is none.
     QJsonObject markupTruth(TruthView view) const;
+    // THE DOCUMENT AS ITS PLAIN TREE, AS TEXT (FILE-SHOT-01; the shot-ownership plan's phase 3): compact JSON, the int /
+    // double distinction the file holds kept (RecordingReader::documentText). What a tool or pp_swingdoc.py reads of the
+    // shot's document: they read it only through its Shot. Read only, nothing kept. Empty, *error set, on no document.
+    QByteArray  documentText(QString *error = nullptr) const;
+    // Its document's stamp now (size and mtime; RecordingReader::documentStamp): what a tool compares to tell a rewrite.
+    // Read only. exists false when there is no document (or no reader).
+    DocumentStamp documentStamp() const;
+    // A STREAM'S MEDIA FILE, READ-ONLY, FOR THE PYTHON TOOLS ONLY (pps_swingdoc; the owner, 29 Nov 2026: Q7 — not a
+    // precedent for the app, which reaches media through the store; A13 fails on any other caller): `stream` one of its
+    // own streams, by camera (alias) or view (perspectiveName); `part` its video, raw sidecar or ball baseline, or the
+    // thumbnail (RecordingReader::mediaPath). Empty, *error set, otherwise.
+    QString     mediaPath(const QString &stream, MediaPart part, QString *error = nullptr) const;
+    // ITS PHASE GRID (FILE-SHOT-07), through its reader (RecordingReader::phaseGrid), for a tool: the Python tools read the
+    // grid only through pp_swingdoc (the owner, 29 Nov 2026: Q8). nullopt when the reader has no phase-grid door.
+    std::optional<analysis::SwingPhaseGrid> phaseGrid(const analysis::PhaseGridConfig &config = {},
+                                                      SidecarPolicy policy = SidecarPolicy::ParseNoWrite) const;
     // EVT-02 (refactor step 3.4b-ii; DEC-103): re-analysis's write-back through RecordingRepository::writeAnalysis —
     // the pass's analysis and verdicts (a verdict it could not reach withdrawn), or with no analysis a
     // launch-monitor-only shot's rows derived again; the repository's empty-document guard and `options` (Save pose
     // keypoints) as before. Made on the caller's thread (the GUI thread in the app, as the write-back always was).
+    // A dry run (PersistOptions::dryRun) writes nothing and raises no event: its Written means "would be".
     WriteResult applyAnalysis(const AnalysisOutcome &outcome, const PersistOptions &options = {});
 
     // ITS ASK NUMBER (refactor step 3.5-i; BRIEF.md §4.4 step 3): each ask of its findings or derived data takes the

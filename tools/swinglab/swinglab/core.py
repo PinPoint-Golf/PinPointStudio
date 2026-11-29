@@ -72,7 +72,7 @@ def ingest(corpus_root):
             "videos": len(vids), "raw": has_raw, "imus": len(imus),
             "impact": s.impact_us() is not None,
             "bindings": len(s.bindings()),
-            "truth": (d / "truth.json").exists(),
+            "truth": s.truth() is not None,
             # Markup capture conditions (scope/tempo/contact/club/shaft/lighting);
             # None when unlabelled. Filter/stratify the corpus on these (e.g. run
             # only scope=="full", or segment results by tempo).
@@ -138,15 +138,11 @@ def run_one(swing_dir, run_dir, params=None, trace=True, pose=None, binary=None,
         cmd += ["--params", str(params)]
     if trace:
         cmd += ["--trace"]
-    pose_file = Path(pose) if pose else swing_dir / "pose.json"
-    if pose_file.exists():
-        cmd += ["--pose", str(pose_file)]
-    # v3.4 (design §9.7): same auto-injection as pose.json above — a synthetic
-    # fixture's ball.json is picked up automatically, no extra CLI plumbing
-    # needed at the lab.py call sites.
-    ball_file = swing_dir / "ball.json"
-    if ball_file.exists():
-        cmd += ["--ball", str(ball_file)]
+    # An injected pose is the caller's own file, outside the swing folder (a pinned pose under corpus/pose2, say):
+    # nothing of a tool's lives in a swing folder, and swinglab_run refuses an input inside one. (The synthetic
+    # fixtures' pose.json and ball.json inside their swing dirs went with the synthetic corpus, phase 3.)
+    if pose:
+        cmd += ["--pose", str(Path(pose))]
     if session_type is not None:
         cmd += ["--session-type", str(int(session_type))]
     if impact_us is None:

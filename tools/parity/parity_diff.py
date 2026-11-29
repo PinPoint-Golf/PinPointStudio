@@ -96,7 +96,7 @@ class Diff:
         self.items = []        # (file, unit, field, where, kind, a, b, rel)
 
     def add(self, ctx, kind, a, b, rel=None):
-        self.items.append((ctx["file"], " / ".join(ctx["unit"]) or "(whole file)",
+        self.items.append((ctx["doc"], " / ".join(ctx["unit"]) or "(whole file)",
                            "".join(ctx["field"]) or "(root)", "".join(ctx["where"]) or "(root)",
                            kind, a, b, rel))
 
@@ -156,7 +156,7 @@ def unit_part(idk, k):
 
 
 def child(ctx, field, where=None, unit=None):
-    return {"file": ctx["file"], "field": ctx["field"] + [field], "where": ctx["where"] + [where or field],
+    return {"doc": ctx["doc"], "field": ctx["field"] + [field], "where": ctx["where"] + [where or field],
             "unit": ctx["unit"] + (unit or [])}
 
 
@@ -274,7 +274,7 @@ def self_test():
     bad = 0
     for name, a, b, want in cases:
         d = Diff(1e-9, 1e-12)
-        d.walk(a, b, {"file": "t", "field": [], "where": [], "unit": []})
+        d.walk(a, b, {"doc": "t", "field": [], "where": [], "unit": []})
         ok = len(d.items) == want
         bad += not ok
         print("%-4s %-28s expected %d, got %d" % ("ok" if ok else "FAIL", name, want, len(d.items)))
@@ -296,7 +296,13 @@ def self_test():
 
 
 def main():
-    if sys.argv[1:] == ["--self-test"]:
+    # --self-test alone runs the built-in cases; with run labels or any other option it is refused, so it can never
+    # become a real comparison of the share's run trees (parity_baseline_cli_test).
+    if "--self-test" in sys.argv[1:]:
+        if sys.argv[1:] != ["--self-test"]:
+            print("parity_diff: --self-test takes no labels and no other option (it checks the comparison rules and "
+                  "reads nothing)", file=sys.stderr)
+            return 2
         return self_test()
     return run(sys.argv[1:])
 
@@ -323,7 +329,7 @@ def run(argv, quiet=False):
     compared = 0
     for f in pc.CONTENT_FILES:
         pa, pb = os.path.join(da, f), os.path.join(db, f)
-        ctx = {"file": f, "field": [], "where": [], "unit": []}
+        ctx = {"doc": f, "field": [], "where": [], "unit": []}
         if not os.path.exists(pa) and not os.path.exists(pb):
             notes.append("`%s`: in neither run, not compared." % f)
             continue

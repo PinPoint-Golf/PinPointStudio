@@ -1,5 +1,8 @@
 # Stripe fusion — full-swing instrumented truth from a fixed environment
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `make_synth*.py`, `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Status: v2.0 as-built, 2026-07-05** (`tools/shaftlab/stripe_fusion.py`;
 adjudication record: lab `tape_20260705/RESULTS.md`). Deviations from this
 design, all corpus-adjudicated: the stacked still tier is CUT (the 2-1-3

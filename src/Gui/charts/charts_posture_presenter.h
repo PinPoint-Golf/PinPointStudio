@@ -246,8 +246,7 @@ QVariantMap reportPayloadOf(const PostureSessionReport &page);
 // document); one not summed up yet, or a newer build's, counted and said. Values only: no file is read.
 PostureAddressHistory postureHistoryFrom(const SessionNeighbours &neighbours, const pinpoint::analysis::SessionCameras &mine,
                                          const PostureEnv &env);
-// The report's page over a history already made (the parity tool's seam: tools/diagnostics/day_readings_dump.cpp sets the
-// history the old reader read beside the one from the summaries).
+// The report's page over a history already made (postureSessionReport's own second half).
 PostureSessionReport postureSessionReportOfHistory(const SessionSnapshot &snapshot, int patternMode, const QString &noun,
                                                    const PostureAddressHistory &history);
 

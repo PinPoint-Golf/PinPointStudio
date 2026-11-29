@@ -253,9 +253,12 @@ MEMBERS = {   # the family's members: the †-edge single faults of §7.3
 
 
 def load_ledgers(root):
-    """{pop: [{condition: state}]} from the regraded diagnostics.json under <root>/<library>/<session>/,
-    or from the committed extract posture_firing_*.csv when <root> holds one."""
-    import glob, json, os
+    """{pop: [{condition: state}]} from the regraded session ledgers under <root>/<library>/<session>/ (each read
+    through its Session: pp_swingdoc.session_diagnostics), or from the committed extract posture_firing_*.csv when
+    <root> holds one."""
+    import glob, os
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from pp_swingdoc import session_diagnostics
     fc = sorted(glob.glob(os.path.join(root, "posture_firing_*.csv")))
     if fc:
         out = {p: collections.OrderedDict() for p in GOLFERS}
@@ -267,8 +270,11 @@ def load_ledgers(root):
     out = {}
     for pop, lib in pops.items():
         shots = []
-        for f in sorted(glob.glob(os.path.join(root, lib, "*", "diagnostics.json"))):
-            led = json.load(open(f, encoding="utf-8"))["ledger"]
+        for sd in sorted(glob.glob(os.path.join(root, lib, "*", ""))):
+            diag = session_diagnostics(sd)
+            if diag is None:
+                continue
+            led = diag["ledger"]
             for sh in led["shots"]:
                 shots.append({r["conditionId"]: r["state"] for r in sh["rows"]})
         out[pop] = shots

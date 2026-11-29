@@ -1,5 +1,8 @@
 # PinPoint — Shaft Detection & Tracking: Technical Design
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `make_synth*.py`, `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Status:** Realized — and substantially extended — in the **exemplar**
 (`tools/shaftlab/shaft_annotate.py`, v6 working prototype, 2026-07-03). The
 **app C++** (`src/Analysis/shaft_tracker*`, the production ShaftTracker) is a

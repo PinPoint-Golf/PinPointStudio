@@ -39,10 +39,10 @@
 //             each kept result lands inside the shot's window, as live
 //
 // Not driven: QML (bindings, the ledger and carousel delegates), the Charts/Consistency SessionSeriesModel, the media
-// export and analysis (workers), the GPU. The documents are real cabin documents (copies; --fixtures), rotated.
+// export and analysis (workers), the GPU. The documents are real cabin documents (a fixture session's shots, read through their Shots; --fixtures), rotated.
 //
 //   cmake --build build/tests --target post_shot_bench -j 6
-//   post_shot_bench --fixtures <dir of swing.ppsw copies> --library <empty scratch dir> [--shots 40]
+//   post_shot_bench --fixtures <a fixture session folder> --library <empty scratch dir> [--shots 40]
 //                   [--view 1|0] [--cards 12] [--csv out.csv]
 //
 // The app since the stage panel's cut-over (refactor 3.7-a): the app's doors (appDiagnosticsDoors: the owner always
@@ -64,13 +64,10 @@
 #include "../../src/DomainModel/session.h"
 #include "../../src/DomainModel/session_diagnostics.h"
 #include "../../src/DomainModel/shot.h"
-#include "../../src/Stores/firing_reader_store.h"
-#include "../../src/Stores/recording_loader.h"
-#include "../../src/Stores/rule_data_install.h"
-#include "../../src/Stores/session_store.h"
-#include "../../src/Stores/swing_doc.h"
-#include "../../src/Stores/swing_store.h"
-#include "../../src/Stores/swing_store_repository.h"
+#include "../../src/DomainModel/rule_data.h"
+#include "../../src/DomainModel/tool_files_port.h"
+#include "../../src/Analysis/swing_analysis_detail.h"   // analysisDetailForDocument: the card's detail, pure
+#include "../entry/tool_entry.h"                        // the library and the fixtures, through the tools' one entry
 #include "../../src/Gui/diagnostics/diag_parallel_run.h"
 #include "../../src/Gui/diagnostics/session_diagnostics_adapter.h"
 #include "../../src/Gui/diagnostics/session_diagnostics_model.h"
@@ -82,9 +79,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QElapsedTimer>
-#include <QFile>
 #include <QFileInfo>
 #include <QJSEngine>
 #include <QJsonDocument>
@@ -140,7 +135,7 @@ lm::LaunchMonitorReading readingOf(const QJsonObject &block, int swing)
 }
 
 struct Fixture {
-    QString     ppsw;
+    QJsonObject document;   // the fixture shot's document, read through its Shot
     QJsonObject lmBlock;
 };
 
@@ -236,27 +231,37 @@ int main(int argc, char **argv)
 
     const int  kShots   = std::max(2, p.value(QStringLiteral("shots")).toInt());
     const QString library = QDir::cleanPath(p.value(QStringLiteral("library")));
-    if (library.isEmpty() || (QDir(library).exists() && !QDir(library).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden))) {
+    // THE TOOLS' ONE ENTRY (phase 3), twice: the fixtures READ through their Shots (a fixture SESSION's swings: --fixtures
+    // names a session folder), and the bench's own scratch library WRITTEN through the app's doors (main.cpp's
+    // appDiagnosticsDoors, on the entry's pool), its athlete made in it.
+    pinpoint::tools::ToolEntry fixturesEntry;
+    pinpoint::tools::ToolEntryOptions bo;
+    bo.write       = true;
+    bo.ruleData    = true;
+    bo.diagnostics = pinpoint::tools::ToolEntryOptions::Diagnostics::App;
+    pinpoint::tools::ToolEntry entry(bo);
+    const ToolFilesPort &files = entry.files();
+    if (library.isEmpty() || (files.inputExists(library, true)
+                              && (!files.inputFolders(library).isEmpty() || !files.inputFiles(library, { QStringLiteral("*"), QStringLiteral(".*") }).isEmpty()))) {
         std::fprintf(stderr, "post_shot_bench: --library must name an empty or new folder\n");
         return 2;
     }
     QList<Fixture> fixtures;
     {
-        QStringList found;
-        QDirIterator it(p.value(QStringLiteral("fixtures")), { QStringLiteral("swing.ppsw") }, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) found << it.next();
-        found.sort();
-        for (const QString &f : std::as_const(found)) {
-            const QJsonObject root = SwingStore::loadParts(QFileInfo(f).absolutePath(), {});
-            fixtures.push_back({ f, root.value(QStringLiteral("launchMonitor")).toObject() });
+        QString why;
+        Session *fs = fixturesEntry.session(p.value(QStringLiteral("fixtures")), &why);
+        for (Shot *fx : fs ? fs->shots() : QList<Shot *>()) {
+            const QJsonObject root = QJsonDocument::fromJson(fx->documentText()).object();
+            if (!root.isEmpty()) fixtures.push_back({ root, root.value(QStringLiteral("launchMonitor")).toObject() });
         }
+        if (!fs) std::fprintf(stderr, "post_shot_bench: --fixtures: %s\n", qPrintable(why));
     }
     if (fixtures.isEmpty()) {
-        std::fprintf(stderr, "post_shot_bench: no swing.ppsw under --fixtures\n");
+        std::fprintf(stderr, "post_shot_bench: no fixture shots: --fixtures names a session folder of swing_NNNN shots\n");
         return 2;
     }
 
-    RuleData &ruleData = installProcessRuleData();
+    RuleData &ruleData = *entry.ruleData();
     if (!ruleData.snapshot() || !ruleData.snapshot()->pack) {
         std::fprintf(stderr, "post_shot_bench: the shipped pack was not read (PINPOINT_CORE_PACK=%s)\n", qgetenv("PINPOINT_CORE_PACK").constData());
         return 1;
@@ -264,26 +269,15 @@ int main(int argc, char **argv)
     QJSEngine engine;   // the app's one engine (QmlPayload::setEngine): notify.js converts into it
     QmlPayload::setEngine(&engine);
 
-    // ── main.cpp's composition ──
-    QDir().mkpath(library + QLatin1Char('/') + kToken);
-    SessionStore store;
-    SwingStoreRecordingRepository recordings(store);
-    SwingStoreRecordingReader     reader(store);
-    std::unique_ptr<Athlete> athlete;
-    std::function<WorkTarget(const WorkAddress &)> lookup;
-    auto receiver = std::make_unique<WorkReceiver>([&lookup](const WorkAddress &a) { return lookup ? lookup(a) : WorkTarget{}; });
-    auto pool     = std::make_unique<WorkPool>();
-    athlete = std::make_unique<Athlete>(nullptr, &store, kAthlete);
-    AthleteRecord rec;
-    rec.name = QStringLiteral("Bench Golfer");
-    athlete->setStored(rec, library + QLatin1Char('/') + kToken, SessionOwner{ kAthlete, rec.name, library }, Athlete::Source::Library, false);
-    athlete->setShotDoors({ &recordings, std::shared_ptr<RecordingReader>(&reader, [](RecordingReader *) {}) });
-    lookup = [&athlete](const WorkAddress &a) {
-        return diagnosticsWorkTarget(athlete ? athlete->loadedSession(SessionId::fromString(a.owner)) : nullptr, a);
-    };
-    // The app's doors (3.7-a: main.cpp's appDiagnosticsDoors).
-    athlete->setDiagnosticsDoors(appDiagnosticsDoors(pool.get(), receiver.get(), &ruleData, store, recordings));
-    App appObject([&athlete] { return athlete.get(); });
+    // ── main.cpp's composition, through the entry: the athlete in the scratch library, the app's doors ──
+    QString athleteWhy;
+    Athlete *benchAthlete = entry.newAthlete(library, kToken, kAthlete.toString(), QStringLiteral("Bench Golfer"), &athleteWhy);
+    if (!benchAthlete) {
+        std::fprintf(stderr, "post_shot_bench: %s\n", qPrintable(athleteWhy));
+        return 2;
+    }
+    Athlete *athlete = benchAthlete;
+    App appObject([athlete] { return athlete; });
     SessionDiagnosticsModel::setShotCommands(&appObject);
     ShotListModel shotModel;   // the live carousel: a view of the session (refactor step 5.2; R-QML-5)
 
@@ -377,17 +371,19 @@ int main(int argc, char **argv)
         // now (no pool), and announced by its Session as it lands (EVT-01, timed as "evt01" inside the trace).
         PostShotTrace::begin(QStringLiteral("[PostShot] ") + shot->ref().toString(), sink, 60000);
         FirstDocument first;
-        first.wholeDocument = SwingStore::load(QFileInfo(fx.ppsw).absolutePath());
+        first.wholeDocument = fx.document;
         bool landed = false;
         WriteLater<DocumentWritten> now;
         now.done = [&landed](const DocumentWritten &w) { landed = w.result.ok(); };
         shot->recordFirstDocument(first, PersistOptions{}, now);
         if (!landed) { std::fprintf(stderr, "post_shot_bench: shot %d's first document not written\n", i); return 1; }
-        const PersistedShot built = SwingDocReader::readSwingJson(dir);   // stands for the worker's liveAnalysisDetail
+        // Stands for the worker's liveAnalysisDetail: the detail by the one projection, of the document as its Shot reads it.
+        const ShotSummary &built = shot->summary();
+        const QVariantMap builtDetail = analysisDetailForDocument(QJsonDocument::fromJson(shot->documentText()).object());
         {
             PostShotTrace::Scope join("join");
             QmlPayload detail;
-            detail.set(built.analysisDetail);
+            detail.set(builtDetail);
             {
                 PostShotTrace::Scope t("notify.js");
                 (void)detail.js();
@@ -407,7 +403,7 @@ int main(int argc, char **argv)
                 bool replaced = false;
                 {
                     PostShotTrace::Scope w("lm.write");
-                    const ForwardResult f = appObject.completeCapture(sessionFolderOf(dir), shot->ref(), readingOf(fx.lmBlock, i), {}, &replaced);
+                    const ForwardResult f = appObject.completeCapture(folder, shot->ref(), readingOf(fx.lmBlock, i), {}, &replaced);
                     if (!f.reached || !f.result.ok()) std::printf("  shot %d: the ball reading did not save: %s\n", i, qPrintable(f.result.error));
                 }
                 // the carousel's row follows the write's EVT-22 (step 5.2): no refresh of its own
@@ -422,7 +418,7 @@ int main(int argc, char **argv)
             {
                 PostShotTrace::Scope w("lm.write");
                 bool replaced = false;
-                const ForwardResult f = appObject.completeCapture(sessionFolderOf(pdir), prev->ref(), readingOf(pfx.lmBlock, i - 1), {}, &replaced);
+                const ForwardResult f = appObject.completeCapture(folder, prev->ref(), readingOf(pfx.lmBlock, i - 1), {}, &replaced);
                 if (!f.reached || !f.result.ok()) std::printf("  shot %d: the club data did not save: %s\n", i - 1, qPrintable(f.result.error));
             }
             // the live row follows the write's EVT-22 (step 5.2): the controller no longer refreshes it
@@ -450,7 +446,15 @@ int main(int argc, char **argv)
             if (reading) ++lateRowsWithReading;
         }
         if (p.isSet(QStringLiteral("gc"))) engine.collectGarbage();
-        diagBytes << QFileInfo(folder + QStringLiteral("/diagnostics.json")).size();
+        // The ledger's size as its Session reads it (the envelope, compact), not the file's on disk: a tool opens no
+        // session file itself (phase 3).
+        {
+            const DiagnosticsRead r = session->readDiagnostics();
+            diagBytes << (r.parsed() ? QJsonDocument(QJsonObject{ { QStringLiteral("session"), r.envelope.session },
+                                                                  { QStringLiteral("ledger"), r.envelope.ledger } })
+                                           .toJson(QJsonDocument::Compact).size()
+                                     : 0);
+        }
     }
 
     // ── the table: each step's ms per shot, and its growth ──
@@ -472,22 +476,21 @@ int main(int argc, char **argv)
     std::printf("  diagnostics.json: %lld bytes after shot 10, %lld after shot %d\n", (long long)diagBytes.value(9), (long long)diagBytes.last(), kShots);
 
     if (p.isSet(QStringLiteral("csv"))) {
-        QFile f(p.value(QStringLiteral("csv")));
-        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-            f.write("shot,diag_bytes");
-            for (const QString &path : std::as_const(paths)) f.write(("," + path).toUtf8());
-            f.write("\n");
-            for (int i = 0; i < perShot.size(); ++i) {
-                f.write(QByteArray::number(i + 1) + ',' + QByteArray::number(diagBytes.value(i)));
-                for (const QString &path : std::as_const(paths)) f.write("," + QByteArray::number(perShot[i].value(path).first, 'f', 2));
-                f.write("\n");
-            }
+        QByteArray f;
+        f += "shot,diag_bytes";
+        for (const QString &path : std::as_const(paths)) f += ("," + path).toUtf8();
+        f += "\n";
+        for (int i = 0; i < perShot.size(); ++i) {
+            f += QByteArray::number(i + 1) + ',' + QByteArray::number(diagBytes.value(i));
+            for (const QString &path : std::as_const(paths)) f += "," + QByteArray::number(perShot[i].value(path).first, 'f', 2);
+            f += "\n";
         }
+        QString werr;
+        if (!files.writeOutputFile(p.value(QStringLiteral("csv")), f, &werr))
+            std::fprintf(stderr, "post_shot_bench: --csv: %s\n", qPrintable(werr));
     }
 
     SessionDiagnosticsModel::setShotCommands(nullptr);
     session->end();
-    athlete.reset();
-    pool.reset();
-    return 0;
+    return 0;   // the entry lets the athlete go, then its pool
 }

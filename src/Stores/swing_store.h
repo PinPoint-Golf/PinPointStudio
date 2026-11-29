@@ -69,6 +69,12 @@ using pinpoint::sameDocumentStamp;
 // The whole document. Empty on no document or any read/parse failure; *error says which.
 QJsonObject load(const QString &swingDir, QString *error = nullptr);
 
+// THE WHOLE DOCUMENT AS ITS PLAIN TREE, AS TEXT (the shot-ownership plan's phase 3: Shot::documentText, for the tools and
+// pp_swingdoc.py): compact JSON in the interchange form `ppsw dump` prints, written by libppswing's own writer so the
+// int / double distinction the file holds survives (an integral double keeps its ".0"; QJsonDocument would drop it).
+// A JSON-era swing.json comes back as its bytes, unchanged. Empty on no document or a read failure; *error says which.
+QByteArray loadText(const QString &swingDir, QString *error = nullptr);
+
 // ONE FULL PARSE FOR SEVERAL READERS OF THE SAME SWING (issue #142). The phase-grid reader and
 // the summary reader each fall back to load() when their sidecar (or, for a swing.ppsw, its summary
 // block) cannot answer. A freshly filed JSON-era swing misses both sidecars: two full parses of a
@@ -96,6 +102,7 @@ public:
             const DocInfo before = info(m_dir);   // stamped BEFORE the read, as every sidecar guard is
             QJsonObject   r      = load(m_dir);
             if (!r.isEmpty()) {
+                if (m_overridden) r.insert(QStringLiteral("analysis"), m_analysis);
                 m_info   = before;
                 m_root   = std::move(r);
                 m_loaded = true;
@@ -104,6 +111,18 @@ public:
         return m_root;     // empty after a failed parse; the next call retries
     }
     bool           loaded() const   { return m_loaded; }
+
+    // A TOOL'S ANALYSIS IN MEMORY (diag_uncertainty_report --run; the shot-ownership plan's phase 3): root() is the
+    // document on disk with its `analysis` replaced by `analysis`, so a sweep's analysis is judged with the shot's own
+    // clock, capture, review and session. Nothing stored serves an overridden document (no phase-grid or summary
+    // sidecar, no summary block: they hold the stored analysis's numbers), and it is never indexed: stillCurrent() is false.
+    void overrideAnalysis(QJsonObject analysis)
+    {
+        m_analysis   = std::move(analysis);
+        m_overridden = true;
+        if (m_loaded) m_root.insert(QStringLiteral("analysis"), m_analysis);
+    }
+    bool           overridden() const { return m_overridden; }
     // The document's size and mtime as stamped just before the parse root() holds (empty if none).
     const DocInfo &parsedInfo() const { return m_info; }
     const QString &swingDir() const { return m_dir; }
@@ -121,7 +140,7 @@ public:
     // would otherwise index old content under the new document's guard. False when nothing parsed.
     bool stillCurrent() const
     {
-        if (!m_loaded) return false;
+        if (!m_loaded || m_overridden) return false;   // an overridden document is never the one on disk
         const DocInfo now = info(m_dir);
         return now.format == m_info.format && now.size == m_info.size && now.mtimeMs == m_info.mtimeMs;
     }
@@ -131,6 +150,8 @@ private:
     QJsonObject m_root;
     DocInfo     m_info;
     bool        m_loaded = false;
+    QJsonObject m_analysis;           // overrideAnalysis's
+    bool        m_overridden = false;
 };
 
 // Only the `summary` block, read from the root chunk of a swing.ppsw without decoding the rest.

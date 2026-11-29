@@ -582,8 +582,9 @@ two of its pools and its baseline authorities) and `regrade_ledger --engine old`
 `SessionDiagnosticsModel` is only the Session's thin adapter now. A folder no `Session` holds, including one whose file
 names another athlete id[^ja3], gets the empty adapter and is judged by nothing; the panel and the carousel say so. The
 golfer's edits through an adapter go to the Session's and the Shot's commands; when no Session is reached, nothing is
-written and the panel's notice says so. `regrade_ledger`, `diag_rank_diff`, `diag_uncertainty_report` and
-`post_shot_bench` run the session's owner; `measure_dump` reads each shot as the owner's firing reader does and builds its
+written and the panel's notice says so. `regrade_ledger`, `diag_uncertainty_report` and `post_shot_bench` run the
+session's owner, each opening the library through the tools' one entry (`tools/entry/tool_entry.h`, the shot-ownership
+plan's phase 3); `measure_dump` reads each shot as the owner's firing reader does and builds its
 readings as `fireFindings` does, with no cohort; the session report mock dumps the owner's thin adapter[^r53-tools].
 
 **The tools.** `regrade_ledger` re-judges each session through its own `SessionDiagnostics` (`--engine new`, the only
@@ -601,7 +602,11 @@ the tool says "club baseline not frozen: corpus run". It `--dump`s
 the parallel run's form P (`Gui/diagnostics/diag_parallel_run.h`, ids and numbers only); `tools/parity/parity_baseline.py`
 runs `--engine new` for the session half over session copies that carry their athlete folders' `athlete.json` (a copy of
 the settings as `--athletes-ini` only for a library not yet migrated: refactor 4-c), and `athlete_dump` for the athlete half.
-`diag_rank_diff` and `diag_uncertainty_report` read a session's owner and its `tool` adapter (`tools/diagnostics/owner_harness.h`).
+`diag_uncertainty_report` reads a session's owner, through the tools' one entry, and its `tool` adapter (`diag_rank_diff`
+and `owner_harness.h` were retired in phase 3, 29 Nov 2026). With `--run <root>` it judges a swinglab sweep's analyses
+(`<root>/<session>__<swing>/result.json`) in memory, each in place of the shot's stored one, and leaves out a shot the sweep
+did not reach (the entry's `analysisRun`; the firing reader's in-memory analysis): `diag_uncertainty_prep.py`'s swept
+copies of the documents are gone.
 
 ### `detect()` — `characteristic_engine.h`
 

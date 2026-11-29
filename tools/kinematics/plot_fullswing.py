@@ -13,10 +13,11 @@ bridge rejected) are gaps; samples outside the domain are drawn (masked only bec
 them). The chest's bridge, when there is one, is drawn dashed.
 
 usage: kinematics/plot_fullswing.py <out.png> <swing dir> [<swing dir> ...]
+       (a swing dir is a shot's folder, or a swinglab run dir holding its result.json)
 """
 import sys, os, math
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from pp_swingdoc import load_swing
+from pp_swingdoc import has_swing, load_document, load_swing
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -39,7 +40,8 @@ def segments(t, v, ok):
 
 
 def plot(ax, swing_dir, title):
-    a = load_swing(swing_dir)['analysis']
+    doc = load_swing(swing_dir) if has_swing(swing_dir) else load_document(os.path.join(swing_dir, 'result.json'))
+    a = doc['analysis']
     ks = a['kinematicSequence']
     imp = ks['impactUs']
     ph = {}

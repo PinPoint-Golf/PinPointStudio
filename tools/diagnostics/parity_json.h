@@ -14,11 +14,10 @@
 
 #pragma once
 
-#include "../../src/Core/atomic_write.h"
+#include "../../src/DomainModel/tool_files_port.h"   // the dump written, the content files read, through the tool's port
 
 #include <QByteArray>
 #include <QCryptographicHash>
-#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonDocument>
@@ -251,15 +250,28 @@ inline QByteArray toCanonicalJson(const QVariant &v)
 }
 
 // A JSON file on disk as a variant (null when absent or unreadable — the dump says so in `why`).
-inline QVariant readJsonFile(const QString &path, QString *why = nullptr)
+// A tool's own JSON file (a dump, a run's output), through its port. A session's or an athlete's file is read through its
+// owner instead (phase 3), and parsed with parseJson.
+inline QVariant parseJson(const QByteArray &bytes, QString *why = nullptr)
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
+    if (err.error != QJsonParseError::NoError) {
+        if (why) *why = QStringLiteral("unreadable: %1 at byte %2").arg(err.errorString()).arg(err.offset);
+        return QVariant();
+    }
+    return doc.toVariant();
+}
+
+inline QVariant readJsonFile(const pinpoint::ToolFilesPort &files, const QString &path, QString *why = nullptr)
+{
+    const auto bytes = files.readInput(path);
+    if (!bytes) {
         if (why) *why = QStringLiteral("absent");
         return QVariant();
     }
     QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+    const QJsonDocument doc = QJsonDocument::fromJson(*bytes, &err);
     if (err.error != QJsonParseError::NoError) {
         if (why) *why = QStringLiteral("unreadable: %1 at byte %2").arg(err.errorString()).arg(err.offset);
         return QVariant();
@@ -290,26 +302,21 @@ inline QStringList missingContent()
     return out;
 }
 
-inline QVariantMap contentHashes()
+inline QVariantMap contentHashes(const pinpoint::ToolFilesPort &files)
 {
     QVariantMap out;
     for (const QString &var : contentVariables()) {
-        QFile f(qEnvironmentVariable(var.toLatin1().constData()));
-        out.insert(var, f.open(QIODevice::ReadOnly)
-                            ? QString::fromLatin1(QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha1).toHex())
-                            : QString());
+        const auto bytes = files.readInput(qEnvironmentVariable(var.toLatin1().constData()));
+        out.insert(var, bytes ? QString::fromLatin1(QCryptographicHash::hash(*bytes, QCryptographicHash::Sha1).toHex())
+                              : QString());
     }
     return out;
 }
 
-// Atomic (src/Core/atomic_write.h), into a folder that must already be there.
-inline bool writeFile(const QString &path, const QByteArray &bytes, QString *why)
+// Written whole and atomically through the tool's port (never into a swing folder).
+inline bool writeFile(const pinpoint::ToolFilesPort &files, const QString &path, const QByteArray &bytes, QString *why)
 {
-    const pinpoint::AtomicWriteResult w =
-        pinpoint::atomicWrite(path, bytes, pinpoint::AtomicWriteOptions::intoExistingFolder());
-    if (!w.ok && why)
-        *why = w.detail.isEmpty() ? w.error : w.detail;
-    return w.ok;
+    return files.writeOutputFile(path, bytes, why);
 }
 
 } // namespace parity

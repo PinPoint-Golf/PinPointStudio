@@ -2,7 +2,7 @@
 """Club delivery chart, the evidence (club_delivery_chart_design.md §2, Appendix A).
 
 Reads every swing under a library root (one folder per golfer) and writes one row per swing: the swing
-plane curve and the hand plane at P1..P7 (from swing_phasegrid.json, the app's own sampler), the
+plane curve and the hand plane at P1..P7 (from the shot's phase grid, pp_swingdoc.phase_grid: the app's own sampler), the
 transition readings, the impact readings, the launch monitor's numbers, and the shoulder line at
 address (from the swing document: the down-the-line ball and the trail shoulder). Then:
 
@@ -13,10 +13,10 @@ address (from the swing document: the down-the-line ball and the trail shoulder)
 The committed CSV was extracted from the library on 29 Oct 2026, after the ball-finder and hand-plane
 sweep (4827699c, a412aed3). Needs numpy and tools/pp_swingdoc.py.
 """
-import csv, glob, json, math, os, statistics, sys, collections
+import csv, math, os, statistics, sys, collections
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pp_swingdoc import load_swing   # noqa: E402
+from pp_swingdoc import load_swing, find_swing_dirs, phase_grid   # noqa: E402
 
 GOLFERS = ("Mark-Liversedge", "Nick-Henn", "Jess-Ratcliffe", "Chris-Marriott", "Paddy-Marriott")
 POSITIONS = [("P1", 0), ("P2", 12), ("P3", 8), ("P4", 2), ("P5", 13), ("P6", 9), ("P7", 5)]
@@ -75,10 +75,10 @@ def extract(root, out):
         w = csv.writer(fh)
         w.writerow(cols)
         for g in GOLFERS:
-            for f in sorted(glob.glob(f"{root}/{g}/*/swing_*/swing_phasegrid.json")):
-                sd = os.path.dirname(f)
-                with open(f) as jf:
-                    pg = json.load(jf)
+            for sd in (find_swing_dirs(f"{root}/{g}") if os.path.isdir(f"{root}/{g}") else []):
+                pg = phase_grid(sd)
+                if pg is None:
+                    continue
                 M = {m["key"]: {x["phase"]: x["value"] for x in m["values"] if x.get("value") is not None}
                      for m in pg.get("metrics", [])}
                 try:

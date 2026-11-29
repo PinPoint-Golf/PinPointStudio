@@ -1,17 +1,17 @@
 # Minimal hand-labelling tool (Tier-3 truth): step frames, click grip then
-# head; writes/updates truth.json next to swing.json. Needs a display and the
+# head; writes/updates the shot's markup truth through its Shot (pp_swingdoc
+# truth / set_truth). Needs a display and the
 # full opencv-python (not headless).
 #
 #   keys: SPACE next labelled frame slot · a/d step one frame · u undo click
 #         1..6 mark P-position at the current frame (1=ADR 2=TKW 3=TOP
 #         4=IMP 5=REL 6=FIN) · q save+quit
 
-import json
-from pathlib import Path
+import sys
 
 import numpy as np
 
-from . import Swing, save_json
+from . import Swing, SwingDocError, pp_swingdoc
 
 EVENT_KEYS = {ord("1"): "address_s", ord("2"): "takeaway_s", ord("3"): "top_s",
               ord("4"): "impact_s", ord("5"): "release_s", ord("6"): "finish_s"}
@@ -24,12 +24,15 @@ def label(swing_dir, every_n=20):
     if not video:
         print("no video stream")
         return
-    cap = cv2.VideoCapture(str(swing.path / video["file"]))
+    vpath = swing.video_path(video)
+    if not vpath:
+        print("no video file for the face-on stream")
+        return
+    cap = cv2.VideoCapture(vpath)
     t_us = video["frames"]["t_us"]
     t0 = t_us[0]
 
-    truth_path = swing.path / "truth.json"
-    truth = json.load(open(truth_path)) if truth_path.exists() else {}
+    truth = swing.truth() or {}
     shaft = {f["t_us"]: f for f in truth.get("shaft", [])}
     events = truth.get("events", {})
     events["t0_us"] = t0
@@ -90,6 +93,9 @@ def label(swing_dir, every_n=20):
     cv2.destroyAllWindows()
     truth["shaft"] = sorted(shaft.values(), key=lambda f: f["t_us"])
     truth["events"] = events
-    save_json(truth_path, truth)
-    print(f"[label] {truth_path}: {len(shaft)} shaft frames, "
+    try:
+        pp_swingdoc.set_truth(swing.path, truth)
+    except SwingDocError as e:
+        sys.exit(f"[label] {swing.path}: truth not written: {e}")
+    print(f"[label] {swing.path}: {len(shaft)} shaft frames, "
           f"{len([k for k in events if k.endswith('_s')])} events")

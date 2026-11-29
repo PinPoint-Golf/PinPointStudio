@@ -586,7 +586,7 @@ the document's integrity blocks on every write.
 **Not a shot:** SwingLab's research outputs (its `result.json` and `--doc-blocks` scratch) are written
 by the same writer into its own output folder through `SwingStoreRecordingRepository::writeOutsideLibrary`
 (by path; not on the interface; never a library folder). `SwingStore::save` / `writeFile` stay public
-for tools writing outside the library (`raw_reencode`) and for tests' fixtures; no production writer of
+for tools writing outside the library (a tool's output folder, `src/Stores/tool_files.h`) and for tests' fixtures; no production writer of
 a library swing calls them past the door.
 
 ### Capture provenance (additive, 2026-06)

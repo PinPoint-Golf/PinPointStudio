@@ -1,5 +1,8 @@
 # ShaftTracker — Implementation Plan (face-on club detection + replay overlay)
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `club_track_v3.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 > **Status:** **S0–S4 IMPLEMENTED** (as-built notes inline per stage) · S5 (hardware
 > verification) pending · **Dates:** planned 2026-06-10, built 2026-06-10/11 ·
 > **Grounded against:** `main` @ `474a6ba`

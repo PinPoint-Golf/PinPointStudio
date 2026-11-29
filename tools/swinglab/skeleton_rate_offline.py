@@ -37,7 +37,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
-from pp_swingdoc import load_swing                                  # noqa: E402
+from pp_swingdoc import load_swing, session_diagnostics             # noqa: E402
 from span_pair_offline import local_fits, place_peak, DERIV_WINDOW_MS  # noqa: E402  the shipped placement, replicated
 
 J = {n: i for i, n in enumerate(['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'HeadTop_End',
@@ -145,10 +145,9 @@ def corr(a, b):
 
 
 def sequence_order_findings(session_dir):
-    p = os.path.join(session_dir, 'diagnostics.json')
-    if not os.path.exists(p):
+    D = session_diagnostics(session_dir)
+    if D is None:
         return {}
-    D = json.load(open(p, encoding='utf-8'))
     out = {}
     def walk(o, shot=None):
         if isinstance(o, dict):
@@ -347,7 +346,7 @@ def main():
                         for k, v in extra['series'].items()} | {'lo': extra['lo'], 'imp': extra['imp']}
     so = sequence_order_findings(a.session)
     if so:
-        print('sequence_order entries in diagnostics.json:', json.dumps(so)[:3000])
+        print('sequence_order entries in the session diagnostics:', json.dumps(so)[:3000])
     keys = []
     for r in rows:
         for k in r:

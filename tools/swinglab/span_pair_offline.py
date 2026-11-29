@@ -298,7 +298,7 @@ def analyse(rec, keep_series=False):
     session, swing = rec['session'], rec['swing']
     name = f'{session}__{swing}'
     (FW, FH), (DW, DH) = frame_dims(session, swing)
-    ph = sto.anchors(f'{SW}/{session}/{swing}/swing_phasegrid.json')
+    ph = sto.anchors(f'{SW}/{session}/{swing}')
     if not all(k in ph for k in (0, 2, 5, 7)):
         return None
     t_addr, t_top, t_imp, t_fin = ph[0], ph[2], ph[5], ph[7]
@@ -817,7 +817,7 @@ if __name__ == '__main__':
         row, series = res
         rows.append(row)
         if series:
-            ph = sto.anchors(f"{SW}/{rec['session']}/{rec['swing']}/swing_phasegrid.json")
+            ph = sto.anchors(f"{SW}/{rec['session']}/{rec['swing']}")
             outs = [os.path.join(a.figdir, f'07_ks_pair_{name}.png')]
             if a.desktop:
                 outs.append(os.path.join(a.desktop, f'07_ks_pair_{name}.png'))

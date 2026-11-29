@@ -25,7 +25,7 @@
 //
 //   loadSwingFolder(dir)      the folder → the Recording (loadRecording) → the job (SwingDiskLoader::fromRecording)
 //   reanalyzeSwingDir(dir)    the same, then the re-analysis (reanalyzeLoaded): the rules and the result of
-//                             reanalyzeShot, for a folder (swing_window_parity_test, raw_reencode, the parity
+//                             reanalyzeShot, for a folder (swing_window_parity_test, the parity
 //                             digest's doc-blocks reference)
 //
 // The app never calls these: its re-analysis reads each shot through the Shot's RecordingSource.

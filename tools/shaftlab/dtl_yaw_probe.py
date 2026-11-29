@@ -17,12 +17,24 @@ lengths the scene's own scale allows:  f = D / (cm per px),  D = camera-to-golfe
 
     dtl_yaw_probe.py <session-dir> [--cm-per-px 0.27] [--save DIR]
 
-Reads DTL.mp4 of each swing, takes a median of the first frames (the address hold), finds
+Reads the DTL video of each swing (through pp_swingdoc's media), takes a median of the first frames (the address hold), finds
 the stick as the longest thin bright near-vertical line on the mat below the hands.
 """
 import argparse, math, os, sys
 import cv2
 import numpy as np
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import find_swing_dirs, media, SwingDocError  # noqa: E402
+
+
+def dtl_video(swing_dir):
+    """The swing's DTL video: the "DTL" stream, or "Down-the-Line" (the 11 June naming); None when it has neither."""
+    for alias in ("DTL", "Down-the-Line"):
+        try:
+            return media(swing_dir, alias)
+        except SwingDocError:
+            pass
+    return None
 
 
 def address_plate(path, n=20):
@@ -46,7 +58,7 @@ def find_stick(g):
     lines = cv2.HoughLinesP(bw, 1, np.pi / 720, threshold=40, minLineLength=int(0.08 * H), maxLineGap=12)
     best = None
     if lines is None: return None
-    for x1, y1, x2, y2 in lines[:, 0]:
+    for x1, y1, x2, y2 in lines.reshape(-1, 4):   # (N,1,4) in OpenCV 4, (N,4) in 5
         ang = math.degrees(math.atan2(abs(x2 - x1), abs(y2 - y1)))   # from vertical
         L = math.hypot(x2 - x1, y2 - y1)
         if ang < 25 and (best is None or L > best[0]):
@@ -72,10 +84,10 @@ def main():
     ap.add_argument("session"); ap.add_argument("--cm-per-px", type=float, default=0.27); ap.add_argument("--save")
     a = ap.parse_args()
     rows = []
-    for sw in sorted(os.listdir(a.session)):
-        v = os.path.join(a.session, sw, "DTL.mp4")
-        if not os.path.isfile(v): v = os.path.join(a.session, sw, "Down-the-Line.mp4")   # the 11 June naming
-        if not os.path.isfile(v): continue
+    for sd in find_swing_dirs(a.session):
+        sw = os.path.basename(sd)
+        v = dtl_video(sd)
+        if not v or not os.path.isfile(v): continue
         g = address_plate(v)
         if g is None: continue
         H, W = g.shape

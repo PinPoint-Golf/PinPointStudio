@@ -3,7 +3,7 @@
 say when they are intersected, before a line of C++ is written.
 
 Reads `analysis.club` (face-on) and `analysis.clubDtl` (down-the-line) from each
-swing.json under a session folder. No video, no tracker, no pose: only what the
+swing's document under a session folder. No video, no tracker, no pose: only what the
 two trackers already published.
 
 THE FUSION IS TWO PLANES, NOT TWO LENGTHS.  A published image angle says the shaft
@@ -35,7 +35,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pp_swingdoc import load_swing, has_swing  # noqa: E402
+from pp_swingdoc import load_swing, find_swing_dirs  # noqa: E402
 
 MEASURED, COASTED, HEAD_PROJ, SYNTH, IMPLAUS = 0x01, 0x04, 0x10, 0x100, 0x200
 
@@ -127,7 +127,7 @@ def plane_fit(U):
 
 def run_swing(path, dcam, rows):
     club, dtl, phases = load(path)
-    name = os.path.basename(os.path.dirname(path))
+    name = os.path.basename(path)
     if not club or not dtl or not club.get("valid"):
         return {"swing": name, "skip": "no club / clubDtl"}
     t, th, meas, head, ln = fo_interp(club["samples"])
@@ -217,10 +217,8 @@ def main():
     a = ap.parse_args()
     dcam = dtl_camera(a.yaw, a.pitch)
     rows, summ = [], []
-    for s in sorted(os.listdir(a.session)):
-        p = os.path.join(a.session, s, "swing.json")
-        if has_swing(p):
-            summ.append(run_swing(p, dcam, rows))
+    for p in find_swing_dirs(a.session):
+        summ.append(run_swing(p, dcam, rows))
     keys = ["swing", "nDtlPub", "nJoint", "nFoUnmeasured", "signDisagree", "illCond", "n_rhoF", "rhoF_med",
             "rhoF_p90abs", "n_rhoD", "rhoD_med", "rhoD_p90abs", "n_back", "incl_back", "azim_back", "oop_rms_back",
             "n_down", "incl_down", "azim_down", "oop_rms_down", "oop_p90_down", "w3_p50", "w3_max", "jumps>25deg"]

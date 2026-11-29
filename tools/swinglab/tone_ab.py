@@ -26,6 +26,9 @@ import random
 import statistics
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from pp_swingdoc import SwingDocError, truth as shot_truth  # noqa: E402
+
 BODY = list(range(17))
 TOP_JOINTS = list(range(5, 13))
 DROP = 0.3
@@ -822,10 +825,15 @@ def compare(root, out):
     truths = {}
     for r in man:
         p = os.path.join(root, "truth", r["id"] + ".json")      # kept beside the digests
-        if not os.path.exists(p):
-            p = os.path.join(root, "in", r["session"], r["swing"], "truth.json")
         if os.path.exists(p):
             truths[r["id"]] = json.load(open(p))
+            continue
+        try:                                                    # else the input copy's, through its Shot
+            t = shot_truth(os.path.join(root, "in", r["session"], r["swing"]))
+        except SwingDocError:
+            t = None
+        if t is not None:
+            truths[r["id"]] = t
     dg = load_digests(root)
     dark, light = strata_split(strata, "torsoMedianLuma"), strata_split(strata, "sceneMedianLuma")
     srows = []

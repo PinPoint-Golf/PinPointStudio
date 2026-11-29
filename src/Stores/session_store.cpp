@@ -17,6 +17,7 @@
  */
 
 #include "session_store.h"
+#include "tool_files.h"   // the tools-only copy (copySessionTo)
 
 #include "session_diagnostics_io.h"   // the diagnostics files' file work (J-42)
 #include "session_report_io.h"        // the report's records and stills' file work (step 5.6a)
@@ -32,6 +33,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -206,7 +208,7 @@ SessionStore::FileState SessionStore::readFile(const QString &folder, SessionInd
     out.endedAtUtc     = parseUtc(o.value(QStringLiteral("endedAt")));
     out.endInferred    = out.endedAtUtc.isValid() && o.value(QStringLiteral("endInferred")).toBool();
     out.hasSessionFile = true;
-    out.readOnly       = version > 1;
+    out.readOnly       = version > 1 || m_tool.readOnly;   // a newer build's file, or a tool's read (ToolAccess)
     out.archived       = QFileInfo::exists(SessionFiles::archiveMarker(folder));
     file = o;
     return FileState::Read;
@@ -234,7 +236,7 @@ SessionIndexEntry SessionStore::readFolder(const QString &folder, const AthleteI
     e.status         = SessionStatus::Ended;
     e.hasSessionFile = false;
     // A session file that cannot be read is kept as it is for someone to look at: never overwritten.
-    e.readOnly       = state == FileState::Unreadable;
+    e.readOnly       = state == FileState::Unreadable || m_tool.readOnly;
     e.archived       = QFileInfo::exists(SessionFiles::archiveMarker(folder));
     return e;
 }
@@ -384,6 +386,14 @@ SessionId SessionStore::openFolder(const QString &folder, const AthleteId &legac
     const SessionIndexEntry e = readFolder(folder, legacyAthlete, file, false);
     if (e.identity.isNull())
         return {};
+    // A TOOL IS NOT HANDED A SESSION IN PROGRESS (ToolAccess::refuseInProgress), to read or to write.
+    m_refusal.clear();
+    if (m_tool.refuseInProgress && e.status == SessionStatus::InProgress) {
+        m_refusal = QStringLiteral("%1 is in progress (its session.json says so: it is being recorded here or on another "
+                                   "computer) - a tool neither reads nor writes it. A session a crash left open can be "
+                                   "passed with --allow-in-progress (D11).").arg(QDir::cleanPath(folder));
+        return {};
+    }
     hold(e, file);
     return e.id();
 }
@@ -524,6 +534,22 @@ QString SessionStore::inProgressRefusal(const QString &sessionFolder)
     return QStringLiteral("%1 is in progress (its session.json says so: it is being recorded here or on another "
                           "computer) - not written. A session a crash left open can be passed with "
                           "--allow-in-progress (D11).").arg(QDir::cleanPath(sessionFolder));
+}
+
+WriteResult SessionStore::copySessionTo(const SessionId &id, const QString &destAthleteFolder, const SessionCopyOptions &options,
+                                        QString *copied, QVector<FileStamp> *sources)
+{
+    if (copied) copied->clear();
+    if (!m_isTool) return failed(QStringLiteral("A session is copied only by a tool, into a scratch library."));
+    if (m_tool.readOnly) return failed(QStringLiteral("this tool reads only: nothing is copied"));
+    const QString folder = heldFolder(id);
+    if (folder.isEmpty()) return failed(QStringLiteral("That session is not known."));
+    const QString library = QFileInfo(QFileInfo(folder).absolutePath()).absolutePath();   // <library>/<athlete>/<session>
+    const QString to = QDir(destAthleteFolder).filePath(QFileInfo(folder).fileName());
+    QString why;
+    if (!ToolFiles::copyTree(folder, to, library, &why, options, sources)) return failed(why);
+    if (copied) *copied = QDir::cleanPath(to);
+    return { WriteResult::Status::Written, {} };
 }
 
 QString SessionStore::sessionFolderOfSwing(const QString &swingFolder)
@@ -1162,6 +1188,16 @@ WriteResult SessionStore::writeSessionInput(const SessionId &id, const SessionIn
     return session_diagnostics_io::writeSessionInput(folder, input);
 }
 
+namespace {
+// A session in a folder of several golfers' sessions: athletes.json there, and no athlete.json.
+bool inGolferList(const QString &sessionFolder)
+{
+    const QString athleteDir = QFileInfo(sessionFolder).absolutePath();
+    return QFileInfo::exists(QDir(athleteDir).filePath(QStringLiteral("athletes.json")))
+        && !QFileInfo::exists(AthleteFiles::athleteFile(athleteDir));
+}
+} // namespace
+
 JsonFileRead SessionStore::readClubBaseline(const SessionId &id)
 {
     const QString folder = heldFolder(id);
@@ -1170,7 +1206,14 @@ JsonFileRead SessionStore::readClubBaseline(const SessionId &id)
         r.error = kNotHeld;
         return r;
     }
-    return session_diagnostics_io::readClubBaseline(folder);
+    JsonFileRead r = session_diagnostics_io::readClubBaseline(folder);
+    if (m_tool.closeGolferListBaselines && !r.exists && inGolferList(folder)) {
+        // None frozen: read as there but not usable, so nothing is computed or frozen in its place.
+        r.exists = true;
+        r.ok     = false;
+        r.error  = QStringLiteral("club baseline not frozen: corpus run");
+    }
+    return r;
 }
 
 WriteResult SessionStore::writeClubBaseline(const SessionId &id, const QJsonObject &root)
@@ -1178,6 +1221,8 @@ WriteResult SessionStore::writeClubBaseline(const SessionId &id, const QJsonObje
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
         return failed(kNotHeld);
+    if (m_tool.closeGolferListBaselines && inGolferList(folder))
+        return failed(QStringLiteral("club baseline not frozen: corpus run"));
     return session_diagnostics_io::writeClubBaseline(folder, root);
 }
 
@@ -1254,6 +1299,8 @@ WriteResult SessionStore::migrateReport(const SessionId &id, bool *migrated)
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
         return failed(kNotHeld);
+    if (m_isTool)   // FILE-SESS-13's split is the app's, when it opens the session: never a tool's, reading or writing
+        return { WriteResult::Status::Unchanged, {} };
     return session_report_io::migrate(folder, migrated);
 }
 
@@ -1284,6 +1331,32 @@ WriteResult SessionStore::placeReportPdf(const SessionId &id, const QString &pri
 }
 
 // ── The trunk calibration's raw recording (FILE-SESS-11; platform refactor C-14, #380) ──────────────────────────────
+
+QByteArray SessionStore::readTrunkCeremony(const SessionId &id, const QString &fileName, QString *why)
+{
+    const QString folder = heldFolder(id);
+    if (folder.isEmpty()) {
+        if (why) *why = kNotHeld;
+        return {};
+    }
+    // Only the ceremony, or one kept aside as writeTrunkCeremony names them (trunk_ceremony_<n>.json, n >= 2).
+    const QString name = fileName.isEmpty() ? SessionFiles::trunkCeremonyFileName() : fileName;
+    bool known = name == SessionFiles::trunkCeremonyFileName();
+    static const QRegularExpression aside(QStringLiteral("^trunk_ceremony_([0-9]+)\\.json$"));
+    if (const QRegularExpressionMatch m = aside.match(name); !known && m.hasMatch())
+        known = m.captured(1).toInt() >= 2 && SessionFiles::trunkCeremonyAsideFileName(m.captured(1).toInt()) == name;
+    if (!known) {
+        if (why) *why = QStringLiteral("%1 is not a trunk calibration recording of a session (trunk_ceremony.json, or "
+                                       "trunk_ceremony_<n>.json kept aside)").arg(name);
+        return {};
+    }
+    QFile f(QDir(folder).filePath(name));
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (why) *why = QStringLiteral("the session %1 has no %2").arg(folder, name);
+        return {};
+    }
+    return f.readAll();
+}
 
 TrunkCeremonyWrite SessionStore::writeTrunkCeremony(const SessionId &id, const QByteArray &bytes)
 {

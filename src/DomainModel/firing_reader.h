@@ -36,6 +36,7 @@
 //
 // Domain model ring (src/DomainModel): names no store type.
 
+#include "recording_reader.h"                         // DocumentStamp
 #include "recording_repository.h"                     // ShotReview
 #include "../Diagnostics/engine/fire_findings.h"      // FiringReadings
 #include "../Diagnostics/derived/session_day_readings.h"         // SessionCameras (refactor 5.5d)
@@ -49,18 +50,7 @@
 
 namespace pinpoint {
 
-// The swing document's size and mtime, taken BEFORE the read (a re-analysis that rewrites the document after it
-// leaves a stamp that no longer matches, so the next load asks the shot again). exists false: no document yet.
-struct DocumentStamp {
-    bool   exists  = false;
-    qint64 size    = 0;
-    qint64 mtimeMs = 0;
-    friend bool operator==(const DocumentStamp &a, const DocumentStamp &b)
-    {
-        return a.exists == b.exists && a.size == b.size && a.mtimeMs == b.mtimeMs;
-    }
-    friend bool operator!=(const DocumentStamp &a, const DocumentStamp &b) { return !(a == b); }
-};
+// DocumentStamp (the swing document's size and mtime) is recording_reader.h's: the Shot hands it out too.
 
 // One shot's readings as a firing job reads them. ok false: nothing was read (`error` says why) and nothing is
 // computed from it.

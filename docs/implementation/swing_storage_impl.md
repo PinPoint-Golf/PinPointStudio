@@ -1,5 +1,8 @@
 # Swing storage: compact JSON, raw-vs-mp4, and the `.ppsw` binary format
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `raw_reencode`, `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 *Session record, 22 Sept 2026. It covers steps 1–4 of the storage roadmap below. The format and library live in the sister repository **libppswing** (`github.com/PinPoint-Golf/libppswing`). Raw data behind this doc:*
 - *`swing_storage/ppsw_corpus.csv`: the corpus conversion;*
 - *`swing_storage/raw_vs_mp4*.csv`: the re-analysis comparison.*
@@ -459,7 +462,7 @@ Add the "Phase 2 plan" section to `swing_storage_impl.md`: the decisions, stages
 
 ### Stage 2: Python tools
 
-`tools/pp_swingdoc.py` finds libppswing's pure-Python reader in the sibling checkout and provides `load_swing`, `has_swing`, `document_path` and `find_swing_dirs`. A `<dir>/swing.json` path whose swing has been converted resolves to the `swing.ppsw`, so call sites that build that path keep working.
+`tools/pp_swingdoc.py` finds libppswing's pure-Python reader in the sibling checkout and provides `load_swing`, `has_swing`, `document_path` and `find_swing_dirs`. (Since the shot-ownership plan's phase 3, 29 Nov 2026, it is a client of the C++ backend `pps_swingdoc`, which reads through the `Shot`; `document_path` is gone.) A `<dir>/swing.json` path whose swing has been converted resolves to the `swing.ppsw`, so call sites that build that path keep working.
 - **21 scripts moved to it:** swinglab (`lab.py ingest`, `Swing`, discovery), metrics, shaftlab, balllab and impactlab.
 - **Smoke-tested** on a mixed tree (one `.ppsw` swing, one JSON). `series_noise.py` and `hip_accel_reference.py` produce rows byte-identical to a control run on the original JSON.
 - **Left alone:** the three writers of synthetic test documents.

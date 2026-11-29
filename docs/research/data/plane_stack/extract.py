@@ -16,7 +16,7 @@ Grader sampling (src/Diagnostics/measures/measure_sample.cpp buildPhaseGrid + se
 import sys, os, json, math, glob, gc
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "tools"))
-from pp_swingdoc import load_swing
+from pp_swingdoc import load_swing, session_diagnostics
 
 ROOT = "/mnt/swingdata"
 ATHLETES = ["Mark-Liversedge", "Nick-Henn", "Jess-Ratcliffe", "Chris-Marriott", "Paddy-Marriott"]
@@ -215,10 +215,9 @@ def dtl_top(d, an, lad, right_handed):
 
 
 def ledger_rows(sess_dir):
-    p = os.path.join(sess_dir, "diagnostics.json")
-    if not os.path.exists(p):
+    d = session_diagnostics(sess_dir)   # the session's diagnostics, read through its Session (pp_swingdoc)
+    if not d:
         return {}, {}
-    d = json.load(open(p))
     dirs = {str(k): os.path.basename(v) for k, v in (d.get("session", {}).get("swingDirs") or {}).items()}
     out = {}
     for sh in d["ledger"]["shots"]:

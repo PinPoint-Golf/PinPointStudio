@@ -23,15 +23,14 @@
 // NOT A TEST and not registered with ctest; measure_dump_test drives the same core.
 
 #include "measure_dump_core.h"
-#include "../../src/Stores/rule_data_install.h"
+#include "../entry/tool_entry.h"                     // the shots, through the tools' one entry (phase 3)
 #include "../../src/DomainModel/rule_data.h"   // the packs and norms: RuleData's snapshot (refactor step 3.2)
+#include "../../src/DomainModel/shot.h"
+#include "../../src/DomainModel/tool_files_port.h"
 
-#include "Core/atomic_write.h"
 #include "Diagnostics/content/pack_provider.h"
 
 #include <QCoreApplication>
-#include <QDir>
-#include <QFile>
 #include <QFileInfo>
 
 #include <cmath>
@@ -41,8 +40,10 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     // The packs and norms: this process's one RuleData, over the files the PINPOINT_CORE_* seams name
-    // (refactor step 3.2). Made here, on the main thread, before anything grades.
-    pinpoint::installProcessRuleData();
+    // (refactor step 3.2), made by the entry on the main thread before anything grades. It READS ONLY.
+    pinpoint::tools::ToolEntryOptions eo;
+    eo.ruleData = true;
+    pinpoint::tools::ToolEntry entry(eo);
 
     measure_dump::Options opt;
     QString     outPath;
@@ -72,10 +73,11 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    // Read-only on the library: the output may not land inside any directory being read.
+    // Read-only on the library: the output may not land inside any directory being read (nor in any swing folder: the
+    // port's own guard).
     const QString outAbs = QFileInfo(outPath).absoluteFilePath();
     for (const QString &d : dirs) {
-        const QString abs = QDir(d).absolutePath() + QLatin1Char('/');
+        const QString abs = QFileInfo(d).absoluteFilePath() + QLatin1Char('/');
         if (outAbs.startsWith(abs)) {
             std::fprintf(stderr, "measure_dump: --out %s is inside %s - refusing to write into a session\n",
                          qPrintable(outAbs), qPrintable(abs));
@@ -93,36 +95,35 @@ int main(int argc, char **argv)
     }
     const pinpoint::analysis::GradePolicy policy = pinpoint::analysis::gradePolicyByName(opt.policy);
 
-    // Atomic (src/Core/atomic_write.h), streamed row by row; text mode as before, into a folder that
-    // must already be there.
-    pinpoint::AtomicWriteOptions csv = pinpoint::AtomicWriteOptions::intoExistingFolder();
-    csv.text = true;
-    pinpoint::AtomicFile out(outPath, csv);
-    if (!out.open().ok) {
-        std::fprintf(stderr, "measure_dump: cannot write %s\n", qPrintable(outPath));
-        return 2;
-    }
-    out.write(measure_dump::csvColumns().join(QLatin1Char(',')).toUtf8() + '\n');
+    // Written whole and atomically through the tool's port when every row is in (the --out guard included).
+    QByteArray out;
+    out += measure_dump::csvColumns().join(QLatin1Char(',')).toUtf8() + '\n';
 
     int failures = 0;
     long total = 0;
     for (const QString &raw : dirs) {
-        const QString dir = QDir(raw).absolutePath();
-        if (!QDir(dir).exists()) {
+        const QString dir = QFileInfo(raw).absoluteFilePath();
+        if (!entry.files().inputExists(dir, /*folder=*/true)) {
             std::printf("%-48s SKIP  no such directory\n", qPrintable(QFileInfo(dir).fileName()));
             ++failures;
             continue;
         }
-        const QStringList swings = measure_dump::swingDirsOf(dir);
+        QString why;
+        const QList<pinpoint::Shot *> swings = measure_dump::shotsOf(entry, dir, &why);
+        if (swings.isEmpty()) {
+            std::printf("%-48s SKIP  %s\n", qPrintable(QFileInfo(dir).fileName()), qPrintable(why));
+            ++failures;
+            continue;
+        }
         // A single swing directory reads under its parent as the session.
-        const QString sessionDir = (swings.size() == 1 && swings.first() == dir)
+        const QString sessionDir = (swings.size() == 1 && swings.first()->folder() == dir)
                                        ? QFileInfo(dir).absolutePath() : dir;
         long rows = 0, valued = 0;
-        for (const QString &sw : swings) {
+        for (pinpoint::Shot *sw : swings) {
             const std::vector<measure_dump::Row> rs =
-                measure_dump::readSwing(sessionDir, sw, pack, norms, ids, policy);
+                measure_dump::readSwing(*sw, sessionDir, pack, norms, ids, policy);
             for (const measure_dump::Row &r : rs) {
-                out.write(measure_dump::csvLine(r).toUtf8() + '\n');
+                out += measure_dump::csvLine(r).toUtf8() + '\n';
                 ++rows;
                 if (std::isfinite(r.value)) ++valued;
             }
@@ -131,8 +132,9 @@ int main(int argc, char **argv)
         std::printf("%-48s swings %3lld  rows %6ld  with value %6ld\n", qPrintable(QFileInfo(dir).fileName()),
                     static_cast<long long>(swings.size()), rows, valued);
     }
-    if (!out.commit().ok) {
-        std::fprintf(stderr, "measure_dump: failed to write %s\n", qPrintable(outPath));
+    QString werr;
+    if (!entry.files().writeOutputFile(outPath, out, &werr)) {
+        std::fprintf(stderr, "measure_dump: failed to write %s: %s\n", qPrintable(outPath), qPrintable(werr));
         return 2;
     }
     std::printf("measure_dump: %ld rows, %lld measures -> %s\n", total, static_cast<long long>(ids.size()),

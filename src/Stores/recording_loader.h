@@ -75,6 +75,13 @@ public:
     explicit SwingStoreRecordingReader(SessionRepository &sessions) : m_sessions(&sessions) {}
 
     LoadedRecording load(const ShotRef &shot, const RecordingLoadOptions &options = {}) override;
+    // The document as text, by SwingStore::loadText (libppswing's own JSON writer; a swing.json's bytes as they are).
+    QByteArray documentText(const ShotRef &shot, QString *error = nullptr) override;
+    // The document's size and mtime (SwingStore::info, the firing read's stamp).
+    DocumentStamp documentStamp(const ShotRef &shot) override;
+    // A stream's media file, by the name its stream entry gives (the video, raw sidecar, ball baseline; the thumbnail):
+    // Python tools only.
+    QString mediaPath(const ShotRef &shot, const QString &stream, MediaPart part, QString *error = nullptr) override;
 
 protected:
     SessionRepository &sessions() const { return *m_sessions; }

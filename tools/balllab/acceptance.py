@@ -21,14 +21,15 @@ Usage:
   python acceptance.py [--root DIR] [--limit N] [--session SUBSTR] [--verbose]
   default root: $BALLLAB_ROOT, else /mnt/swingdata/corpus/swings  (studio: C:\\PinPointStudio\\corpus\\swings)
 """
-import argparse, glob, json, os, sys
+import argparse, os, sys
+from collections import defaultdict
 import numpy as np
 import cv2
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ball_state_machine import BallTracker, dog, robust_noise
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pp_swingdoc import load_swing  # noqa: E402
+from pp_swingdoc import find_swing_dirs, load_swing, media, truth, SwingDocError  # noqa: E402
 
 SAT_THRESH   = 250     # luma >= this is clipped (§6)
 SAT_WARN     = 0.25    # satFrac above this -> exposure warning; launch untrusted
@@ -43,10 +44,11 @@ def band(w, h):
     return (100, 620, 890, h - 2)
 
 
-def read_faceon(swing_json):
+def read_faceon(swing_dir):
     """Face-on stream geometry + impact, selecting by setup.perspective==2 (else 'face',
-    else first) — MUST match markup_truth::readFaceOn; these captures carry a DTL stream too."""
-    j = load_swing(swing_json)
+    else first) — MUST match markup_truth::readFaceOn; these captures carry a DTL stream too.
+    "video": the stream's video as the Shot hands it out (pp_swingdoc.media), None when it has none."""
+    j = load_swing(swing_dir)
     vids = [s for s in j.get("streams", []) if s.get("kind") == "video"]
     fo = next((s for s in vids if s.get("setup", {}).get("perspective", -1) == 2), None)
     if fo is None:
@@ -55,17 +57,22 @@ def read_faceon(swing_json):
         return None
     src = fo.get("source", {})
     t_us = [int(t) for t in fo.get("frames", {}).get("t_us", [])]
+    try:
+        video = media(swing_dir, fo)
+    except SwingDocError:
+        video = None
     return {
         "W": int(src.get("width", 0)), "H": int(src.get("height", 0)),
-        "t_us": t_us, "file": fo.get("file", "Face-On.mp4"),
+        "t_us": t_us, "video": video,
         "impactUs": j.get("capture", {}).get("impactUs"),
     }
 
 
-def read_ball(truth_json):
-    if not os.path.exists(truth_json):
+def read_ball(swing_dir):
+    t = truth(swing_dir)
+    if t is None:
         return None
-    b = json.load(open(truth_json)).get("ball")
+    b = t.get("ball")
     return (float(b[0]), float(b[1])) if isinstance(b, list) and len(b) == 2 else None
 
 
@@ -77,9 +84,9 @@ def frame_index_for_us(t_us, us):
 
 
 def process_swing(swing_dir, roi_norm=None):
-    fo = read_faceon(os.path.join(swing_dir, "swing.json"))
-    ball = read_ball(os.path.join(swing_dir, "truth.json"))
-    vp = os.path.join(swing_dir, fo["file"]) if fo else None
+    fo = read_faceon(swing_dir)
+    ball = read_ball(swing_dir)
+    vp = fo["video"] if fo else None
     if not fo or not vp or not os.path.exists(vp):
         return {"skip": "no face-on"}
 
@@ -160,6 +167,31 @@ def process_swing(swing_dir, roi_norm=None):
     return res
 
 
+def session_roi(swings, no_roi=False):
+    """Per-session hitting-area ROI proxy from each session's labelled ball CLUSTER (the aggregate spot a user would
+    frame, not any single swing's own label): the live detector uses the user-drawn ROI, which the corpus does not
+    record. Returns roi_for(swing) -> (x0, y0, x1, y1) normalised, or None (no_roi, or no labelled ball in its session).
+    gen_parity_ref.py uses this one too."""
+    if no_roi:
+        return lambda sw: None
+    sess_pts = defaultdict(list)
+    for sw in swings:
+        b = read_ball(sw)
+        if not b:
+            continue
+        fo = read_faceon(sw)
+        if fo and fo["W"] and fo["H"]:
+            sess_pts[os.path.dirname(sw)].append((b[0] / fo["W"], b[1] / fo["H"]))
+
+    def roi_for(sw):
+        pts = sess_pts.get(os.path.dirname(sw))
+        if not pts:
+            return None
+        nx = float(np.median([p[0] for p in pts])); ny = float(np.median([p[1] for p in pts]))
+        return (nx - 0.06, ny - 0.07, nx + 0.06, 1.0)   # ±77px x, from just above the cluster to floor
+    return roi_for
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.environ.get("BALLLAB_ROOT", "/mnt/swingdata/corpus/swings"))
@@ -170,7 +202,7 @@ def main():
                     help="use the loose band instead of the per-session hitting-area ROI proxy")
     a = ap.parse_args()
 
-    all_swings = sorted(glob.glob(os.path.join(a.root, "2026-*", "swing_*")))
+    all_swings = find_swing_dirs(a.root)   # every shot under the root, through pp_swingdoc (sorted)
     swings = list(all_swings)
     if a.session:
         swings = [s for s in swings if a.session in s]
@@ -179,28 +211,7 @@ def main():
     if not swings:
         print(f"no swings under {a.root}", file=sys.stderr); sys.exit(2)
 
-    # Per-session hitting-area ROI proxy from the session's labelled ball CLUSTER
-    # (the aggregate spot a user would frame — not any single swing's own label).
-    # The live detector uses the user-drawn ROI; the corpus does not record it.
-    from collections import defaultdict
-    sess_pts = defaultdict(list)
-    if not a.no_roi:
-        for sw in all_swings:
-            b = read_ball(os.path.join(sw, "truth.json"))
-            if not b:
-                continue
-            fo = read_faceon(os.path.join(sw, "swing.json"))
-            if fo and fo["W"] and fo["H"]:
-                sess_pts[os.path.dirname(sw)].append((b[0] / fo["W"], b[1] / fo["H"]))
-
-    def roi_for(sw):
-        if a.no_roi:
-            return None
-        pts = sess_pts.get(os.path.dirname(sw))
-        if not pts:
-            return None
-        nx = float(np.median([p[0] for p in pts])); ny = float(np.median([p[1] for p in pts]))
-        return (nx - 0.06, ny - 0.07, nx + 0.06, 1.0)   # ±77px x, from just above the cluster to floor
+    roi_for = session_roi(all_swings, a.no_roi)
 
     print(f"root={a.root}  swings={len(swings)}  search={'loose band' if a.no_roi else 'per-session ROI'}\n")
     hdr = f"{'swing':46s} {'sat':>5} {'lock':>5} {'fi':>4} {'lidx':>4} {'dF':>3} {'posErr':>7}"

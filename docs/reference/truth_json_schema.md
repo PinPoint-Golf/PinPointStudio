@@ -9,7 +9,7 @@ There are **two variants** with overlapping but distinct shapes:
 | Variant | Producer | `meta.source` | Blocks | Purpose |
 |---|---|---|---|---|
 | **Markup / human** (Tier-3) | `tools/swinglab/swinglab/label.py`, the in-app markup lab (`src/Gui/markup/`) | *absent* | `shaft`, `events`, `ball`, `meta` | Hand-labelled ground truth. The primary validation truth `score.py` reads. |
-| **Instrumented / auto** | `tools/shaftlab/{club_track_v3,stripe_annotate,stripe_fusion}.py --truth-out` | `"instrumented"` | `meta`, `shaft` | Auto-generated from a **taped** (retro-band) club — only ratio-verified frames. No `events`. |
+| **Instrumented / auto** | `tools/shaftlab/{stripe_annotate,stripe_fusion}.py --truth-out`, written through the Shot (`pps_truth`) | `"instrumented"` | `meta`, `shaft` | Auto-generated from a **taped** (retro-band) club — only ratio-verified frames. No `events`. |
 
 The instrumented writer **refuses to overwrite** a truth.json whose `meta.source` is not `"instrumented"` — so hand markup is never clobbered by an auto run.
 
@@ -20,7 +20,7 @@ The instrumented writer **refuses to overwrite** a truth.json whose `meta.source
 | Markup read/write (C++, byte-compatible with `label.py`) | `src/Gui/markup/markup_truth.{h,cpp}` (`TruthDoc`, `toJson`, `writeTruth`, `readTruth`) |
 | Markup writer (Python, the byte oracle) | `tools/swinglab/swinglab/label.py` |
 | Validation reader / scorer | `tools/swinglab/score.py` (Tier-3) |
-| Instrumented writers | `tools/shaftlab/{club_track_v3,stripe_annotate,stripe_fusion}.py` (`--truth-out`) |
+| Instrumented writers | `tools/shaftlab/{stripe_annotate,stripe_fusion}.py` (`--truth-out`), through `pp_swingdoc.set_truth` → `pps_truth` → `Shot::setMarkupTruth` |
 | Enums (Phase) + P-system mapping | `src/Vocabulary/Analysis/swing_analysis.h`, `markup_truth.h` |
 
 ## Conventions
@@ -118,7 +118,7 @@ Free-form strings for corpus filtering/segmentation; **unset fields are omitted*
 
 ## Variant 2 — instrumented / auto truth
 
-Written by `club_track_v3.py --truth-out` (or `stripe_annotate.py` / `stripe_fusion.py`) from a **taped** club: only ratio-verified `band`/`ray` frames are emitted (`pred`/`recon` are excluded — honesty by construction). No `events` block. Example (`2026-07-05_…_Wrist_02/swing_0002`):
+Written by `stripe_annotate.py` / `stripe_fusion.py` `--truth-out` (`club_track_v3.py`, the first such writer, was retired in phase 3) from a **taped** club: only ratio-verified `band`/`ray` frames are emitted (`pred`/`recon` are excluded — honesty by construction). No `events` block. Example (`2026-07-05_…_Wrist_02/swing_0002`):
 
 ```json
 {
@@ -136,7 +136,7 @@ Written by `club_track_v3.py --truth-out` (or `stripe_annotate.py` / `stripe_fus
 |---|---|---|
 | `club` | str | Club record name. |
 | `source` | `"instrumented"` | Marks it auto-generated — the overwrite guard keys on this. |
-| `tool` | str | Generating tool: `club_track_v3` / `stripe_annotate` / `stripe_fusion`. |
+| `tool` | str | Generating tool: `stripe_annotate` / `stripe_fusion` (older files: `club_track_v3`). |
 | `n` | int | Emitted entry count. |
 
 ### `shaft[]`

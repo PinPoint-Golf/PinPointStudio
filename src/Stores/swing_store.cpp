@@ -253,6 +253,30 @@ QJsonObject load(const QString &swingDir, QString *error)
     return {};
 }
 
+QByteArray loadText(const QString &swingDir, QString *error)
+{
+    const DocInfo d = info(swingDir);
+    if (d.format == Format::Json) {
+        QFile f(d.path);
+        if (!f.open(QIODevice::ReadOnly)) {
+            if (error) *error = QStringLiteral("cannot read %1: %2").arg(d.path, f.errorString());
+            return {};
+        }
+        return f.readAll();
+    }
+    if (d.format == Format::Ppsw) {
+        try {
+            const std::string s = ppsw::toJson(ppsw::toPlain(ppsw::Reader::open(nativePath(d.path)).loadAll()));
+            return QByteArray(s.data(), qsizetype(s.size()));
+        } catch (const std::exception &e) {
+            if (error) *error = QStringLiteral("cannot read %1: %2").arg(d.path, QString::fromUtf8(e.what()));
+            return {};
+        }
+    }
+    if (error) *error = QStringLiteral("no swing document in %1").arg(swingDir);
+    return {};
+}
+
 QJsonObject loadSummaryBlock(const QString &swingDir, QJsonObject *heads)
 {
     const QString path = ppswPath(swingDir);

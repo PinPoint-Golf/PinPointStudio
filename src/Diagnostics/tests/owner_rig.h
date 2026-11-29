@@ -81,8 +81,8 @@ struct ViewRig {
     pinpoint::Athlete                                       *athlete = nullptr;
     std::unique_ptr<pinpoint::App>                           app;
 
-    // `athleteId`: the athlete the folder's sessions name (a parity copy's athlete.json, refactor 5.5a's
-    // charts_series_dump); empty, a new one (the suites' own folders).
+    // `athleteId`: the athlete the folder's sessions name (a parity copy's athlete.json); empty, a new one (the suites'
+    // own folders).
     explicit ViewRig(const QString &dir, const QString &athleteId = QString()) : athleteDir(QDir::cleanPath(dir))
     {
         using namespace pinpoint;

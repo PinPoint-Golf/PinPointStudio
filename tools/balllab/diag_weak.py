@@ -2,12 +2,12 @@
 """Why don't the weak-contrast (07-03) swings lock? Report, at the human ball spot,
 the novelty N the tracker would see during address vs k_appear=5, whether is_blob
 passes there, and what the global top peak is instead."""
-import sys, os, json, glob
+import sys, os
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ball_state_machine import dog, robust_noise, is_blob, _at_spot, K_APPEAR
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pp_swingdoc import load_swing  # noqa: E402
+from pp_swingdoc import load_swing, media, truth  # noqa: E402
 
 ROOT = os.environ.get("BALLLAB_ROOT", "/mnt/swingdata/corpus/swings")
 PICKS = ["2026-07-03_Mark-Liversedge_Wrist_01/swing_0002",
@@ -24,10 +24,10 @@ for sw in PICKS:
     W, H = fojson["source"]["width"], fojson["source"]["height"]
     t_us = [int(t) for t in fojson["frames"]["t_us"]]
     impactUs = j["capture"]["impactUs"]
-    ball = json.load(open(os.path.join(d, "truth.json")))["ball"]
+    ball = truth(d)["ball"]
     tnx, tny = ball[0] / W, ball[1] / H
 
-    cap = cv2.VideoCapture(os.path.join(d, "Face-On.mp4"))
+    cap = cv2.VideoCapture(media(d, fojson))
     mw = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)); mh = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     x0, x1, y0, y1 = band(mw, mh); bw, bh = x1 - x0, y1 - y0
     r_hat = 9.5 * (mw / 1280.0)

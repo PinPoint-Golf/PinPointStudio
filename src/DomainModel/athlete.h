@@ -145,6 +145,10 @@ struct DiagnosticsDoors {
     bool                                synchronous     = false;
     int                                 writeDebounceMs = 1500;
     bool                                rebuild         = false;
+    // THE ATHLETE LEVEL FROM NOTHING (athlete_dump --fresh; the owner, 29 Nov 2026): the athlete level reads none of its
+    // stored themes or tendencies (the summary and each scoped choice), and deletes nothing. Its own door, not `rebuild`'s:
+    // a regrade fires every shot again and still reads a current athlete cache back.
+    bool                                freshAthleteLevel = false;
     // With `persist`, the session summary (work_ons.json) is written too (refactor 3.7-a; true in the app too since the
     // catch-up's cut-over, 3.7-e: the owner is that file's one writer). A live session's waits for its End
     // (SessionDiagnostics::summaryWaits). False only where a caller wants no summary at all (a tool's in-memory run).
@@ -293,6 +297,9 @@ public:
     SessionId   todaysSession(const QString &type) const;
     Session    *resumeSession(const SessionId &id, const QString &type, WriteResult *result = nullptr);
     WriteResult trashSession(const SessionId &id, QString *where = nullptr);
+    // A TOOLS-ONLY COPY into a scratch library (parity_baseline; the owner, 29 Nov 2026): its record (athlete.json), and with
+    // `allFiles` the other plain files of its folder, file times kept (AthleteRepository::copyRecordTo).
+    WriteResult copyRecordTo(const QString &destAthleteFolder, bool allFiles, QStringList *copied = nullptr) const;
     // THE MOVE TO A GOLFER (information_model.md §5.11, R-UNASSIGNED-4; DEC-198; J-67): the session's folder goes into
     // `to`'s folder, keeping its name and SessionId; only session.json's athleteId is rewritten (the swing headers keep
     // what capture recorded: R-REC-1). Refused while it is in progress (P3), archived, locked or read-only. Its Session

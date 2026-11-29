@@ -34,7 +34,8 @@ def contact_sheet(run_dir, swing_dir, out_png):
     phases = sorted(an.get("phases", []), key=lambda p: p["t_us"])
 
     video = swing.face_on()
-    cap = cv2.VideoCapture(str(swing.path / video["file"])) if video else None
+    vpath = swing.video_path(video) if video else None
+    cap = cv2.VideoCapture(vpath) if vpath else None
     frame_ts = np.array(video["frames"]["t_us"], dtype=np.int64) if video else None
     Wpx = club.get("frameWidth") or video["encoded"]["width"]
     Hpx = club.get("frameHeight") or video["encoded"]["height"]

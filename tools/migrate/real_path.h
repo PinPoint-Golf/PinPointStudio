@@ -23,41 +23,18 @@
 //
 // On Windows QFileInfo::canonicalFilePath does not follow a directory junction: a junction under scratch to the
 // live library resolved to its own spelling, so pps_migrate_step2 took it for scratch and wrote through it
-// (migrate_step2_test H0-H3 on the studio PC, 25 Nov 2026). There the file system's own final path is used
-// (std::filesystem::canonical, which follows symlinks and junctions alike), its \\?\ prefix taken off. Elsewhere
-// QFileInfo::canonicalFilePath, as before.
+// (migrate_step2_test H0-H3 on the studio PC, 25 Nov 2026). The resolver is the Stores' own
+// (pinpoint::resolvedRealPath, Stores/tool_files.h), the one every tool's guard compares with; this header only names
+// it for the migrations, which step 3.0 deletes.
 //
 // An empty string when the path is not there (or cannot be resolved): the caller decides, never this.
 
-#include <QDir>
-#include <QFileInfo>
-#include <QString>
+#include "../../src/Stores/tool_files.h"
 
-#include <filesystem>
-#include <system_error>
+#include <QString>
 
 namespace pinpoint::migrate {
 
-// The file system's final path for `path` (compiled on every platform, used on Windows).
-inline QString finalPathOf(const QString &path)
-{
-    std::error_code ec;
-    const std::filesystem::path in(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toStdU16String());
-    const std::filesystem::path out = std::filesystem::canonical(in, ec);
-    if (ec) return QString();
-    QString s = QDir::fromNativeSeparators(QString::fromStdU16String(out.u16string()));
-    if (s.startsWith(QStringLiteral("//?/UNC/"))) s = QStringLiteral("//") + s.mid(8);   // \\?\UNC\server\share
-    else if (s.startsWith(QStringLiteral("//?/"))) s = s.mid(4);                       // \\?\C:\…
-    return s.isEmpty() ? QString() : QDir::cleanPath(s);
-}
-
-inline QString realPath(const QString &path)
-{
-#ifdef Q_OS_WIN
-    return finalPathOf(path);
-#else
-    return QFileInfo(path).canonicalFilePath();
-#endif
-}
+inline QString realPath(const QString &path) { return pinpoint::resolvedRealPath(path); }
 
 } // namespace pinpoint::migrate

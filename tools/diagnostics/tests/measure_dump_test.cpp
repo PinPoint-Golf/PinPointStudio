@@ -18,10 +18,12 @@
 //
 // No ids are pinned: the pack is being authored as this test is written.
 
-#include "measure_dump_core.h"
-#include "../../src/Stores/phase_grid_store.h"   // the phase grid's file door (P-3)
-#include "../../src/Stores/rule_data_install.h"
-#include "../../src/DomainModel/rule_data.h"   // the packs and norms: RuleData's snapshot (refactor step 3.2)
+#include "../measure_dump_core.h"
+#include "../../entry/tool_entry.h"   // the fixtures opened as shots (phase 3)
+#include "../../../src/DomainModel/shot.h"
+#include "../../../src/Stores/phase_grid_store.h"   // the phase grid's file door (P-3)
+#include "../../../src/Stores/rule_data_install.h"
+#include "../../../src/DomainModel/rule_data.h"   // the packs and norms: RuleData's snapshot (refactor step 3.2)
 
 #include "Diagnostics/engine/fire_findings.h"
 #include "Diagnostics/engine/norm_measure_source.h"
@@ -41,7 +43,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include "../../src/Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "../../../src/Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
 
 using namespace pinpoint::analysis;
 
@@ -91,6 +93,13 @@ int main(int argc, char **argv)
     // The packs and norms: this process's one RuleData, over the files the PINPOINT_CORE_* seams name
     // (refactor step 3.2). Made here, on the main thread, before anything grades.
     pinpoint::installProcessRuleData();
+    pinpoint::tools::ToolEntry entry;   // reads only: the fixtures are opened as Athlete, Session and Shot
+    // One swing's rows through its Shot (none when the folder is not a shot).
+    const auto rowsOf = [&entry](const QString &session, const QString &swing, const auto &pack, const auto &norms,
+                                 const QStringList &ids, const auto &policy) {
+        pinpoint::Shot *shot = entry.shot(swing);
+        return shot ? measure_dump::readSwing(*shot, session, pack, norms, ids, policy) : std::vector<measure_dump::Row>{};
+    };
     if (qEnvironmentVariableIsEmpty("PINPOINT_CORE_PACK")) {
         std::printf("measure_dump_test: PINPOINT_CORE_PACK unset - run through ctest\n");
         return 1;
@@ -117,7 +126,8 @@ int main(int argc, char **argv)
     check(ids.size() > 50, "the whole pack is selected by default");
 
     const QMap<QString, QByteArray> before = snapshot(sessA);
-    const QStringList swingsA = measure_dump::swingDirsOf(sessA);
+    QStringList swingsA;
+    for (pinpoint::Shot *shot : measure_dump::shotsOf(entry, sessA)) swingsA << shot->folder();
     check(swingsA.size() == 2, "both swing directories listed");
 
     std::printf("\n1-2. the dump agrees with the session owner's reader\n");
@@ -126,7 +136,7 @@ int main(int argc, char **argv)
     bool spotDone = false;
     for (int s = 0; s < swingsA.size(); ++s) {
         const std::vector<measure_dump::Row> rows =
-            measure_dump::readSwing(sessA, swingsA.at(s), pack, norms, ids, policy);
+            rowsOf(sessA, swingsA.at(s), pack, norms, ids, policy);
         QMap<QString, const measure_dump::Row *> byId;
         for (const measure_dump::Row &r : rows) byId.insert(r.measure, &r);
 
@@ -229,7 +239,7 @@ int main(int argc, char **argv)
     check(measure_dump::csvNumber(0.0) == QLatin1String("0"), "csvNumber(0) is 0 - a real zero stays");
     {
         const std::vector<measure_dump::Row> rows =
-            measure_dump::readSwing(sessA, swingsA.at(1), pack, norms, ids, policy);
+            rowsOf(sessA, swingsA.at(1), pack, norms, ids, policy);
         const int valueCol = measure_dump::csvColumns().indexOf(QStringLiteral("value"));
         const int zCol     = measure_dump::csvColumns().indexOf(QStringLiteral("z"));
         int missing = 0, badCells = 0, nanText = 0;
@@ -282,7 +292,7 @@ int main(int argc, char **argv)
         check(wrote, "a swing with a face-on lead elbow staged");
         const QString id = QStringLiteral("m_leadElbowFoldAfterImpact");
         const QMap<QString, QByteArray> beforeC = snapshot(sessC);
-        const std::vector<measure_dump::Row> rows = measure_dump::readSwing(sessC, swingC, pack, norms, { id }, policy);
+        const std::vector<measure_dump::Row> rows = rowsOf(sessC, swingC, pack, norms, { id }, policy);
         const measure_dump::Row *row = nullptr;
         for (const measure_dump::Row &r : rows)
             if (r.measure == id) row = &r;

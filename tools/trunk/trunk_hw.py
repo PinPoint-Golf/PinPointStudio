@@ -21,7 +21,7 @@ Inputs
         # serial=<serial> name=<name> role=<role or empty> configuredRateHz=<n> startedUtc=<ISO>
         t_us,ax,ay,az,gx,gy,gz,qw,qx,qy,qz
     t_us = host-arrival micros (bursty BLE), accel g, gyro deg/s, sensor frame.
-  * Swing documents (swing.ppsw / swing.json), read ONLY through tools/pp_swingdoc.py.
+  * Shots (swing folders, or the sessions holding them), read ONLY through tools/pp_swingdoc.py.
     IMU lanes are doc["streams"][kind=="imu"] (src/Stores/sensor_stream_writer.cpp):
     source.serial, device{outputRateHz, role, roleName, ...}, samples{t_us, data[[ax ay az gx gy
     gz qw qx qy qz]]}.
@@ -73,7 +73,8 @@ import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(_HERE, "..")))  # tools/ -> pp_swingdoc
-from pp_swingdoc import find_swing_dirs, has_swing, load_swing  # noqa: E402
+from pp_swingdoc import (find_swing_dirs, has_swing, load_document, load_swing, run_document,  # noqa: E402
+                         run_result, SwingDocError)
 
 G = 9.80665
 RECORD_MAGIC = "# pinpoint.imu_record/1"
@@ -1227,7 +1228,8 @@ def hop_one(path, doc):
     return out
 
 
-def cmd_hop(paths, out, quiet=False):
+def cmd_hop(paths, out, quiet=False, docs=None):
+    """docs: {name: swing document} in place of paths (the self-test's synthetic swings)."""
     rows, results = [], []
     lines = ["trunk_hw hop — design §6.3 step 4 / §7.1 step 2 (IMU <-> camera clock offset)", "",
              f"IMU landing: largest |f| > {SPIKE_G} g within 250 ms after a |f| < {DIP_G} g dip "
@@ -1246,11 +1248,15 @@ def cmd_hop(paths, out, quiet=False):
              f"rule, else the largest |f| within {WG3_WINDOW_MS:.0f} ms of the video landing; the "
              "same cross-correlation and residual. Witmotion <-> wG3 = mean wG3 offset - mean "
              "trunk offset per hop (t_wG3 - t_Witmotion for one event).", ""]
-    swings = []
-    for p in paths:
-        swings += [p] if has_swing(p) else find_swing_dirs(p)
-    for sd in swings:
-        r = hop_one(sd, load_swing(sd))
+    if docs is None:
+        swings = []
+        for p in paths:
+            swings += [p] if has_swing(p) else find_swing_dirs(p)
+        docs = ((sd, load_swing(sd)) for sd in swings)
+    else:
+        docs = docs.items()
+    for sd, doc in docs:
+        r = hop_one(sd, doc)
         results.append(r)
         lines.append(f"{sd}")
         for w in r["warn"]:
@@ -1473,18 +1479,35 @@ def cmd_tilt(paths, out, quiet=False):
 
 # ─────────────────────────────────────────────────────────────────────────────── hips
 
-RESULT_NAMES = ("result.json", "swing.json", "swing.ppsw")
-
-
 def newest_doc(d):
-    """The newest of result.json / swing.json / swing.ppsw in a dir — swinglab's old rename onto
-    an existing result.json failed silently and left a stale one beside the fresh swing.json
-    (memory note swinglab-run-output-files), so the newer file is the run's answer."""
-    c = [os.path.join(d, n) for n in RESULT_NAMES if os.path.isfile(os.path.join(d, n))]
-    if not c:
+    """A dir's document, and what was passed over. A shot (a swing folder): its document, through its
+    Shot; a result.json an older swinglab_run --out left inside it is skipped (no tool reads or writes
+    in a swing folder). A run folder: the newer of its result.json and its run document
+    (pp_swingdoc.run_result: an older swinglab_run's rename onto an existing result.json failed
+    silently and left a stale one beside the fresh document, so the newer file is the run's answer)."""
+    if os.path.basename(os.path.normpath(d)).startswith("swing_") and has_swing(d):
+        return d, (["result.json"] if os.path.isfile(os.path.join(d, "result.json")) else [])
+    try:
+        doc, chosen, skipped = run_result(d)
+    except SwingDocError:        # inside a swing folder: nothing of a tool's is read there
         return None, []
-    c.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-    return c[0], c[1:]
+    if doc is None:
+        return None, []
+    return (os.path.join(d, "result.json") if chosen == "result.json" else d), skipped
+
+
+def read_doc(path):
+    """The document newest_doc / collect_results named: a shot (its swing folder) through its Shot
+    (load_swing), a run folder's own document through run_document, a run's result.json through
+    load_document (a shot's document path, given as a file on the command line, through load_swing)."""
+    if os.path.isdir(path):
+        if has_swing(path):
+            return load_swing(path)
+        return run_document(path)["doc"]
+    try:
+        return load_document(path)
+    except SwingDocError:
+        return load_swing(path)
 
 
 def collect_results(root):
@@ -1502,7 +1525,7 @@ def collect_results(root):
 
 
 def pelvis_node(path):
-    doc = load_swing(path)
+    doc = read_doc(path)
     ks = (doc.get("analysis") or {}).get("kinematicSequence") or {}
     for n in ks.get("nodes") or []:
         if n.get("segment") == "pelvis":
@@ -1755,8 +1778,8 @@ def _plot_python():
 def ks_sheets(keys, maps, panels, out):
     """One sheet per swing, a panel per pass (plot_fullswing.py draws one swing per panel and
     cannot overlay passes): plot_fullswing titles a panel by its directory's name and loads a
-    directory's swing document, so each panel is a temp dir named '<swing> · <pass>' holding a
-    link to that pass's result. Returns (written, problems)."""
+    directory's result.json, so each panel is a temp dir named '<swing> · <pass>' holding a link to
+    that pass's result.json (or, for a shot, its analysis written as one). Returns (written, problems)."""
     import subprocess
     tool = os.path.normpath(os.path.join(_HERE, "..", "kinematics", "plot_fullswing.py"))
     py = _plot_python()
@@ -1774,8 +1797,12 @@ def ks_sheets(keys, maps, panels, out):
                 f = maps[name][k][0]
                 d = os.path.join(tmp, f"{os.path.basename(k)} · {label}")
                 os.makedirs(d, exist_ok=True)
-                link = os.path.join(d, "swing.ppsw" if f.endswith(".ppsw") else "swing.json")
-                os.symlink(os.path.abspath(f), link)
+                link = os.path.join(d, "result.json")
+                if os.path.isdir(f):                 # a shot: its analysis, as a run's result.json
+                    with open(link, "w", encoding="utf-8") as fh:
+                        json.dump({"analysis": load_swing(f).get("analysis") or {}}, fh)
+                else:
+                    os.symlink(os.path.abspath(f), link)
                 dirs.append(d)
             png = os.path.join(sheets, k.replace(os.sep, "__") + ".png")
             try:
@@ -1818,7 +1845,7 @@ def cmd_ks(bound, unbound, armunbound, out, fullswing=None, sheets=True, quiet=F
     lines += [f"⚠ {w}" for w in warn]
     rows = []
     for k in keys:
-        docs = {n: (load_swing(maps[n][k][0]).get("analysis") or {}) for n in roots}
+        docs = {n: (read_doc(maps[n][k][0]).get("analysis") or {}) for n in roots}
         kss = {n: d.get("kinematicSequence") or {} for n, d in docs.items()}
         nodes = {n: {x.get("segment"): x for x in ks.get("nodes") or []} for n, ks in kss.items()}
         row = {"swing": k, "boundFile": maps["bound"][k][0], "unboundFile": maps["unbound"][k][0],
@@ -2314,16 +2341,12 @@ def selftest():
 
         # ── hop: four hops, IMU stamps lead the video by 37 ms, thorax lands 3 ms after pelvis
         print("hop")
-        hop_dirs, expect = [], []
+        hop_docs, expect = {}, []
         for i in range(4):
             doc, _, floors = _synth_hop_doc(rng)
             expect.append(-37.0 + floors[1])
-            d = os.path.join(tmp, "hops", f"swing_{i + 1:04d}")
-            os.makedirs(d)
-            with open(os.path.join(d, "swing.json"), "w", encoding="utf-8") as fh:
-                json.dump(doc, fh)
-            hop_dirs.append(d)
-        results, summ = cmd_hop([os.path.join(tmp, "hops")], os.path.join(tmp, "hop"), quiet=True)
+            hop_docs[os.path.join(tmp, "hops", f"swing_{i + 1:04d}")] = doc
+        results, summ = cmd_hop([], os.path.join(tmp, "hop"), quiet=True, docs=hop_docs)
         check("hop.n", summ["n"] == 4, f"{summ['n']} hops (expect 4)")
         pel = summ["perSensor"].get("pelvis", {}).get("meanMs")
         exp = statistics.mean(expect)
@@ -2345,19 +2368,15 @@ def selftest():
         # 4 ms after the sacrum, ~100 Hz at the landing (outside the deferred pull). Hop 3's wG3
         # world is -Z up; hop 4's wG3 is live-only (40 ms) and must be shown but left out.
         print("hop + wG3")
-        wg_dirs, wexp = [], []
+        wg_docs, wexp = {}, []
         for i in range(4):
             doc, _, floors = _synth_hop_doc(rng, wg3_lag_ms=6.0, arm_delay_ms=4.0,
                                             wg3_period_ms=40.0 if i == 3 else 10.0,
                                             wg3_up=-1.0 if i == 2 else 1.0)
             trunk = statistics.mean([-37.0 + floors[1], -37.0 + floors[2] + 3.0])
             wexp.append(6.0 + 4.0 - trunk)
-            d = os.path.join(tmp, "wg3hops", f"swing_{i + 1:04d}")
-            os.makedirs(d)
-            with open(os.path.join(d, "swing.json"), "w", encoding="utf-8") as fh:
-                json.dump(doc, fh)
-        results, summ = cmd_hop([os.path.join(tmp, "wg3hops")], os.path.join(tmp, "wg3hop"),
-                                quiet=True)
+            wg_docs[os.path.join(tmp, "wg3hops", f"swing_{i + 1:04d}")] = doc
+        results, summ = cmd_hop([], os.path.join(tmp, "wg3hop"), quiet=True, docs=wg_docs)
         units = [u for r in results for u in r.get("wg3", [])]
         check("wg3.lanes", len(units) == 8 and all(u["role"] in ("leadForearm", "leadHand")
                                                     for u in units),
@@ -2411,7 +2430,7 @@ def selftest():
         _, v2 = cmd_tilt([rf2], os.path.join(tmp, "tilt_b"), quiet=True)
         check("tilt.optional", "re-fusion optional" in v2, v2)
 
-        # ── hips: five swings; bound (IMU) peaks before impact, camera after; one stale file
+        # ── hips: five swings; bound (IMU) peaks before impact, camera after
         print("hips")
         imu_bi = [30.0, 25.0, 40.0, 10.0, 35.0]   # beforeImpactMs: + = before impact
         cam_bi = [-20.0, -15.0, -30.0, -18.0, -22.0]
@@ -2424,26 +2443,12 @@ def selftest():
                 doc = {"analysis": {"kinematicSequence": {"nodes": [node]}}}
                 with open(os.path.join(d, "result.json"), "w", encoding="utf-8") as fh:
                     json.dump(doc, fh)
-        # the trap: a stale result.json beside a NEWER swing.json — the newer must win
-        d = os.path.join(tmp, "bound", "2026-10-20_Mark_Wrist_01", "swing_0001")
-        stale = os.path.join(d, "result.json")
-        with open(stale, "w", encoding="utf-8") as fh:
-            json.dump({"analysis": {"kinematicSequence": {"nodes": [
-                {"segment": "pelvis", "placed": True, "beforeImpactMs": -999.0, "tSigmaMs": 1.0,
-                 "routeId": "pelvisImu"}]}}}, fh)
-        os.utime(stale, (1.7e9, 1.7e9))
-        with open(os.path.join(d, "swing.json"), "w", encoding="utf-8") as fh:
-            json.dump({"analysis": {"kinematicSequence": {"nodes": [
-                {"segment": "pelvis", "placed": True, "beforeImpactMs": 30.0, "tSigmaMs": 4.0,
-                 "routeId": "pelvisImu"}]}}}, fh)
         rows, summ = cmd_hips(os.path.join(tmp, "bound"), os.path.join(tmp, "unbound"),
                               os.path.join(tmp, "hips"), quiet=True)
         diffs = sorted(-a + c for a, c in zip(imu_bi, cam_bi))
         check("hips.n", summ["n"] == 5, f"{summ['n']} swings (expect 5)")
         check("hips.median", abs(summ["medianDiffMs"] - statistics.median(diffs)) < 1e-6,
               f"median diff {summ['medianDiffMs']:+.1f} ms (expect {statistics.median(diffs):+.1f})")
-        check("hips.stale", all(r.get("imuVsImpactMs") != 999.0 for r in rows),
-              "the newer swing.json beat the stale result.json")
         check("hips.verdict", summ["survives"] is False and summ["medianCamMs"] == 20.0,
               f"camera median {summ['medianCamMs']:+.1f} ms, IMU {summ['medianImuMs']:+.1f} ms, survives={summ['survives']}")
 

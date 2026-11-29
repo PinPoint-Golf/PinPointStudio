@@ -541,6 +541,11 @@ SwingSummary SwingDocReader::readSwingSummary(const QString &swingDir, SidecarPo
     if (!doc.exists())
         return s;                       // no document at all — nothing to summarise
 
+    // A tool's analysis in memory (LazyDocument::overrideAnalysis): never a stored summary, which holds the stored
+    // analysis's numbers; derived from the overridden document, and written nowhere.
+    if (parsed && parsed->overridden())
+        return summaryFromRoot(parsed->root(), swingDir);
+
     if (doc.format == SwingStore::Format::Ppsw) {
         // Fast path: the document's own summary block, from its root chunk alone.
         QJsonObject heads;

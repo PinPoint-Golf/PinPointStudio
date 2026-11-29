@@ -17,6 +17,7 @@
  */
 
 #include "athlete_store.h"
+#include "tool_files.h"   // the tools-only copy (copyRecordTo)
 
 #include "athlete_files.h"
 #include "session_store.h"
@@ -205,6 +206,10 @@ Athlete *AthleteStore::unassigned(bool create, WriteResult *result)
     const bool hasFile = a && !m_files.value(id).isEmpty();
     if (!create || hasFile)
         return a;
+    if (m_readOnly) {
+        if (result) *result = failed(QStringLiteral("this tool reads only: nothing is written"));
+        return a;
+    }
     // The record, written at the first write (J-67): only its id and its name (R-UNASSIGNED-2) — no sex or date of birth
     // (so no norm cohort: R-UNASSIGNED-5), no bag.
     const Found base   = unassignedFound({}, false);
@@ -288,7 +293,7 @@ Athlete *AthleteStore::hold(const Found &f)
         m_settingsKey.insert(f.id, f.settingsKey);
         m_files.remove(f.id);
     }
-    a->setStored(f.record, f.folder, f.owner, f.source, f.readOnly);
+    a->setStored(f.record, f.folder, f.owner, f.source, f.readOnly || m_readOnly);
     a->setOtherFolders(f.otherFolders);
     return a;
 }
@@ -393,6 +398,10 @@ WriteResult AthleteStore::writeSettings(const QString &key, const AthleteRecord 
 AthleteCreateResult AthleteStore::create(const AthleteRecord &record)
 {
     AthleteCreateResult out;
+    if (m_readOnly) {
+        out.result = failed(QStringLiteral("this tool reads only: nothing is written"));
+        return out;
+    }
     if (record.name.trimmed().isEmpty()) {
         out.result = failed(QStringLiteral("An athlete needs a name."));
         return out;
@@ -490,6 +499,10 @@ bool AthleteStore::trashPath(const QString &path, const QString &athleteDir, QSt
 AthleteRemoval AthleteStore::trash(const AthleteId &id)
 {
     AthleteRemoval out;
+    if (m_readOnly) {
+        out.result = failed(QStringLiteral("this tool reads only: nothing is written"));
+        return out;
+    }
     if (isUnassigned(id)) {   // its sessions are moved to golfers, never deleted with it
         out.result = failed(QStringLiteral("The Unassigned sessions are not deleted as an athlete; move or trash each session."));
         return out;
@@ -602,8 +615,33 @@ WriteResult AthleteStore::appendTuningLog(const QString &logFile, const QByteArr
     return w.ok ? written() : failed(w.detail.isEmpty() ? w.error : w.error + QStringLiteral(" (") + w.detail + QLatin1Char(')'));
 }
 
+WriteResult AthleteStore::copyRecordTo(const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
+                                       QStringList *copied)
+{
+    if (!m_isTool) return failed(QStringLiteral("An athlete's record is copied only by a tool, into a scratch library."));
+    if (m_readOnly) return failed(QStringLiteral("this tool reads only: nothing is copied"));
+    const QString from = athlete.folder();
+    if (from.isEmpty() || !QFileInfo::exists(AthleteFiles::athleteFile(from)))
+        return failed(QStringLiteral("The athlete has no athlete.json to copy."));
+    const QString library = QFileInfo(from).absolutePath();
+    QStringList names{ AthleteFiles::athleteFileName() };
+    if (allFiles)
+        for (const QString &n : QDir(from).entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name))
+            if (n != AthleteFiles::athleteFileName() && !n.startsWith(QLatin1Char('.')) && !QFileInfo(QDir(from).filePath(n)).isSymLink())
+                names << n;
+    QDir().mkpath(destAthleteFolder);
+    for (const QString &n : names) {
+        QString why;
+        if (!ToolFiles::copyFile(QDir(from).filePath(n), QDir(destAthleteFolder).filePath(n), library, &why)) return failed(why);
+        if (copied) *copied << QDir(destAthleteFolder).filePath(n);
+    }
+    return { WriteResult::Status::Written, {} };
+}
+
 WriteResult AthleteStore::appendTuningLine(const Athlete &athlete, const QByteArray &line)
 {
+    if (m_readOnly)
+        return failed(QStringLiteral("this tool reads only: nothing is written"));
     if (athlete.folder().isEmpty())
         return failed(QStringLiteral("The athlete has no folder for its tuning log."));
     return appendTuningLog(AthleteFiles::tuningLogFile(athlete.folder()), line, lockWait());
@@ -629,6 +667,8 @@ JsonFileRead AthleteStore::readCache(const Athlete &athlete, Cache which, const 
 
 WriteResult AthleteStore::writeCache(const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys)
 {
+    if (m_readOnly)
+        return failed(QStringLiteral("this tool reads only: nothing is written"));
     if (athlete.folder().isEmpty())
         return failed(QStringLiteral("The athlete has no folder for its derived files."));
     QString why;

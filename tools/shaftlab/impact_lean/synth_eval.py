@@ -1,4 +1,6 @@
 import json,math,statistics as st,sys,glob,os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))  # tools/
+from pp_swingdoc import truth  # noqa: E402
 C='/mnt/swingdata/corpus'
 roots=sys.argv[1:]
 def wrap(d): return (d+180)%360-180
@@ -16,7 +18,7 @@ for root in roots:
         id=os.path.basename(d.rstrip('/')); sess,sw=id.split('__')
         try: A=json.load(open(d+'result.json'))['analysis']
         except Exception: continue
-        T=json.load(open(f'{C}/swings/{sess}/{sw}/truth.json')); ev=T.get('events',{})
+        T=truth(f'{C}/swings/{sess}/{sw}'); ev=T.get('events',{})
         sy=A['club'].get('synth',[])
         if len(sy)<3: continue
         ts=[s['t_us'] for s in sy]; th=[math.degrees(s['theta']) for s in sy]

@@ -1,5 +1,8 @@
 # SwingLab — an offline analysis lab for real-swing development (proposal)
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `lab.py synth`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 > **Status:** L1–L5 IMPLEMENTED (validated end-to-end on a synthetic corpus —
 > real-data missions await the clean recording session) · **Date:** 2026-06-11
 >

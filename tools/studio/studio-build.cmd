@@ -53,7 +53,7 @@ rem FIRST RUN AFTER THE COMMIT THAT ADDS "build": the cabin's older copy refuses
 rem so pull by hand first (git pull --ff-only in the checkout), or let build_times.sh's wrapper, which pulls first.
 rem "release" is the Release link check with nothing installed (platform refactor B2.1, #424): the same idle guard
 rem as "build" (exit 10), the same patch handling and restore, then in build\Release-Installer cmake . (log
-rem release_cmake.log) and jom -j16 or "jobs N" of PinPointStudio and swinglab_run only (release_build.log; exit 5
+rem release_cmake.log) and jom -j16 or "jobs N" of PinPointStudio, swinglab_run, pps_swingdoc and pps_truth only (release_build.log; exit 5
 rem on a configure or build failure), with "release:" lines in tests_summary.log. Nothing is copied over the
 rem installed app and no installer is made, so the studio's own PinPoint Studio is never touched. The tree keeps
 rem the exe it built (a patched one with a patch), so a later "deploy" would copy that one: run "app" or "both"
@@ -61,7 +61,8 @@ rem before a deploy. tools/method/cabin_run.sh runs it as: cabin_run.sh <worktre
 rem Defaults: both, pull. Pulls origin/main fast-forward (refuses on a dirty tree) and builds in
 rem build\Release-Installer, the studio's one Release tree: the app (cmake . first so the embedded
 rem sha is HEAD's), copied over the installed PinPointStudio.exe so the Start menu runs it, and
-rem swinglab_run, which runs in place beside that tree's DLLs and models. "deploy" only copies the
+rem swinglab_run, pps_swingdoc and pps_truth (the Python tools' backend, tools/pp_swingdoc.py), which run in place
+rem beside that tree's DLLs and models. "deploy" only copies the
 rem app over, for when the build finished while PinPoint Studio was open. The studio's other tree
 rem is build\tests-vs18 (Debug, the unit-test suites). A full app build is about 2 minutes: poll the
 rem log after 60 s, never wait out a watchdog. Logs: C:\PinPointStudio\scratch\studio-build\
@@ -151,7 +152,7 @@ call :say tests: start %DATE% %TIME%
 rem The build mode takes no settings snapshot, so it needs neither APPDATA nor TEMP.
 if "%WHAT%"=="build" call :say tests: build only - build\tests-vs18 is built, and no ctest pass is run
 if "%WHAT%"=="build" goto busyguard
-if "%WHAT%"=="release" call :say release: the Release link check - PinPointStudio and swinglab_run are built in build\Release-Installer, nothing is deployed or installed
+if "%WHAT%"=="release" call :say release: the Release link check - PinPointStudio, swinglab_run, pps_swingdoc and pps_truth are built in build\Release-Installer, nothing is deployed or installed
 if "%WHAT%"=="release" goto busyguard
 if not defined APPDATA ( call :say tests: REFUSED - APPDATA is not set, so the real-store check cannot see & exit /b 10 )
 if not defined TEMP ( call :say tests: REFUSED - TEMP is not set, so the settings cannot be copied first & exit /b 10 )
@@ -228,11 +229,11 @@ if "%WHAT%"=="deploy" goto done
 :tool
 echo tool: jom %TIME%
 cd /d "%RI%"
-jom -j8 swinglab_run > "%LOGS%\tool_build.log" 2>&1
+jom -j8 swinglab_run pps_swingdoc pps_truth > "%LOGS%\tool_build.log" 2>&1
 set RC=%ERRORLEVEL%
 echo tool: build exit %RC% %TIME%
 if not "%RC%"=="0" ( type "%LOGS%\tool_build.log" | findstr /i "error" & set "EXITRC=6" & goto fail )
-echo tool: %RI%\swinglab_run.exe
+echo tool: %RI%\swinglab_run.exe %RI%\pps_swingdoc.exe %RI%\pps_truth.exe
 goto done
 :migrate
 echo migrate: jom pps_migrate_step2 %TIME%
@@ -312,8 +313,8 @@ cd /d "%RI%"
 C:\Qt\Tools\CMake_64\bin\cmake.exe . > "%LOGS%\release_cmake.log" 2>&1
 set RC=%ERRORLEVEL%
 if not "%RC%"=="0" ( call :say release: cmake FAILED, exit %RC%, see release_cmake.log & type "%LOGS%\release_cmake.log" | findstr /i "error" & set "EXITRC=5" & goto fail )
-call :say release: PinPointStudio and swinglab_run; jom -j%TJ% %TIME%
-jom -j%TJ% PinPointStudio swinglab_run > "%LOGS%\release_build.log" 2>&1
+call :say release: PinPointStudio, swinglab_run, pps_swingdoc and pps_truth; jom -j%TJ% %TIME%
+jom -j%TJ% PinPointStudio swinglab_run pps_swingdoc pps_truth > "%LOGS%\release_build.log" 2>&1
 set RC=%ERRORLEVEL%
 call :say release: build exit %RC% %TIME%
 if not "%RC%"=="0" ( type "%LOGS%\release_build.log" | findstr /i /c:": error" /c:": fatal error" & set "EXITRC=5" & goto fail )

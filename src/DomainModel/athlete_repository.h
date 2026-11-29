@@ -115,6 +115,17 @@ public:
     // made file-safe by the caller (clubScopeFileKey); none: every club's.
     virtual JsonFileRead readCache(const Athlete &athlete, Cache which, const QStringList &keys = {}) = 0;
     virtual WriteResult  writeCache(const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys = {}) = 0;
+
+    // A TOOLS-ONLY COPY INTO A SCRATCH LIBRARY (the owner, 29 Nov 2026; parity_baseline): the athlete's record
+    // (athlete.json) copied into `destAthleteFolder`, and with `allFiles` every other plain file directly in its folder
+    // (its caches), each file's modification time kept. Refused into the library it came from, into a swing folder, or over
+    // a file already there. The source is only read.
+    virtual WriteResult copyRecordTo(const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
+                                     QStringList *copied = nullptr)
+    {
+        Q_UNUSED(athlete); Q_UNUSED(destAthleteFolder); Q_UNUSED(allFiles); Q_UNUSED(copied);
+        return { WriteResult::Status::Failed, QStringLiteral("This library cannot copy an athlete's record.") };
+    }
 };
 
 } // namespace pinpoint

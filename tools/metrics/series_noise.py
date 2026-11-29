@@ -11,8 +11,8 @@ Nothing here derives a product number. It measures what we ship today so the des
 definition of done (design doc section 7) has a before to be judged against.
 
 stdlib only, deliberately: it has to run on the Mac, on GOLFSIMPC and over the SMB share
-with no environment to set up. Every swing.json is opened exactly once (the share is SMB
-and the files run to tens of MB).
+with no environment to set up. Every shot's document is read exactly once, through
+tools/pp_swingdoc (the share is SMB and the documents run to tens of MB).
 
 Usage:
     series_noise.py ROOT [--keys k1,k2,...] [--out CSV] [--only SUBSTR]
@@ -27,9 +27,6 @@ import math
 import os
 import sys
 
-SWING_DOC_NAMES = ("swing.json", "swing.ppsw")
-
-
 def _swingdoc():
     """tools/pp_swingdoc, imported on first use so a result.json run stays stdlib-only."""
     tools_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -40,25 +37,33 @@ def _swingdoc():
 
 
 def read_document(path):
-    """The document at path: a swing document (swing.json or swing.ppsw) via pp_swingdoc, anything
-    else (result.json) as plain JSON."""
-    if os.path.basename(path) in SWING_DOC_NAMES:
+    """The document at path: a shot (its swing folder, as find_documents gives it) via pp_swingdoc,
+    anything else (a run root's result.json) as plain JSON."""
+    if os.path.isdir(path):
         return _swingdoc().load_swing(path)
     with open(path, "r", encoding="utf-8") as fh:
         return json.load(fh)
 
 
-def find_documents(root, name, only=None):
-    """Every `name` document under root, sorted. name == swing.json finds swing dirs holding
-    either swing.json or swing.ppsw and returns the file actually present."""
+def swing_dir_of(path):
+    """The swing's folder for a find_documents path: the shot's folder itself, or the folder of a
+    run root's result.json."""
+    return path if os.path.isdir(path) else os.path.dirname(path)
+
+
+def find_documents(root, name=None, only=None):
+    """Every document under root, sorted. name None, or a shot's document's name: the shots under
+    root (pp_swingdoc's find_swing_dirs: root a swing folder, a session, an athlete folder or a
+    library root), each returned as its swing folder. Otherwise every file called `name` (a run
+    root's result.json), found by walking root."""
+    sd = _swingdoc()
+    if name is None or sd.is_document_name(name):
+        paths = [os.path.abspath(root)] if sd.has_swing(root) else sd.find_swing_dirs(root)
+        return sorted(p for p in paths if only is None or only in p)
     paths = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-        if name in SWING_DOC_NAMES:
-            if not any(n in filenames for n in SWING_DOC_NAMES):
-                continue
-            p = _swingdoc().document_path(dirpath)
-        elif name in filenames:
+        if name in filenames:
             p = os.path.join(dirpath, name)
         else:
             continue
@@ -437,8 +442,8 @@ def analyse_swing(path, root, keys):
     addr_t = ptimes.get(PHASE_ADDRESS)
     imp_t = ptimes.get(PHASE_IMPACT)
 
-    swing_dir = os.path.relpath(os.path.dirname(path), root)
-    session = os.path.basename(os.path.dirname(os.path.dirname(path)))
+    swing_dir = os.path.relpath(swing_dir_of(path), root)
+    session = os.path.basename(os.path.dirname(swing_dir_of(path)))
 
     spans = {}
     if pose:
@@ -545,7 +550,7 @@ def print_summary(rows, absent_counts, keys, swings, out=sys.stderr):
 
     hdr = (f"{'key':<20} {'n':>4} {'absent':>6} {'p95 jit':>9} {'p95 addr':>9} {'PK all':>9} "
            f"{'PK addr':>9} {'PK dom':>9} {'<gate@P':>8}")
-    print(f"\n{len(swings)} swing.json read", file=out)
+    print(f"\n{len(swings)} documents read", file=out)
     print(hdr, file=out)
     print("-" * len(hdr), file=out)
     for key in keys:
@@ -571,14 +576,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", metavar="ROOT",
-                    help="directory walked recursively for swing.json / swing.ppsw")
+                    help="a swing, session, athlete folder or library root (its shots), or a "
+                         "swinglab run root with --file result.json")
     ap.add_argument("--keys", default=",".join(DEFAULT_KEYS),
                     help="comma-separated metric keys (default: the lower-body and body-line set)")
     ap.add_argument("--out", default=None, help="CSV path (default: stdout)")
     ap.add_argument("--only", default=None, help="only swings whose path contains this substring")
-    ap.add_argument("--file", default="swing.json",
-                    help="document file name to read (swing.json also reads swing.ppsw; "
-                         "swinglab run roots hold result.json)")
+    ap.add_argument("--file", default=None,
+                    help="a tool's own document file name to read under ROOT (swinglab run roots "
+                         "hold result.json); default: the shots under ROOT")
     args = ap.parse_args(argv)
 
     keys = [k.strip() for k in args.keys.split(",") if k.strip()]

@@ -6,7 +6,7 @@
 #   tools/swinglab/tone_ab.sh unlock                drop it, only while the token is ours
 #   tools/swinglab/tone_ab.sh preflight             0 idle; 20 BUSY (PinPoint Studio, Foresight, FSX, GSPro);
 #                                                   24 a jom/ctest/studio-build or scratch .cmd runs; 22 ssh failed
-#   tools/swinglab/tone_ab.sh tools                 copy the runner (tone_ab_run.py, tone_ab_studio.cmd) to _tools/
+#   tools/swinglab/tone_ab.sh tools                 copy the runner (tone_ab_run.py, tone_ab_studio.cmd, pp_swingdoc.py) to _tools/
 #   tools/swinglab/tone_ab.sh launch <phase>        launch tone_ab_studio.cmd <phase> detached on the studio PC
 #   tools/swinglab/tone_ab.sh wait <phase> [max_s]  poll <phase>.rc.txt every 60 s, echoing new console lines
 #
@@ -115,7 +115,9 @@ preflight() {
 
 tools_copy() {
     mkdir -p $ROOT/_tools
-    cp $HERE/tone_ab_run.py $HERE/tone_ab_studio.cmd $ROOT/_tools/ && say "copied the runner to $ROOT/_tools"
+    # the runner, and the bridge it reads every shot through (tools/pp_swingdoc.py, beside it; its backend is the Release
+    # tree's pps_swingdoc.exe, which tone_ab_studio.cmd names)
+    cp $HERE/tone_ab_run.py $HERE/tone_ab_studio.cmd $HERE/../pp_swingdoc.py $ROOT/_tools/ && say "copied the runner to $ROOT/_tools"
 }
 
 launch() {

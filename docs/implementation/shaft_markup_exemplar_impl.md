@@ -1,5 +1,8 @@
 # Shaft Markup Exemplar — Implementation & Usage (stage 1 v6 + stage 2 H2)
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `make_synth*.py`, `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 The Python exemplar in **`tools/shaftlab/`** (renamed from `tools/markup/`,
 2026-07-04) is the working reference for automated club markup: it must be
 proven here (visually + numerically) before any C++ port goes near the app.

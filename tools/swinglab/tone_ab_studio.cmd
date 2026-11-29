@@ -3,7 +3,8 @@ rem tone_ab_studio.cmd - #183's analysis A/B on the studio PC. ASCII ONLY and CR
 rem tools\studio\studio-build.cmd: cmd misreads a batch file with multi-byte characters.
 rem   tone_ab_studio.cmd one^|corpus^|digest^|strata ^<share^> ^<repo^> ^<python^> ^<qt-bin^> [^<one-id^>]
 rem     share   the share's root as the studio PC sees it; the run's root is ^<share^>\scratch\i183-ab
-rem     repo    the studio PC's checkout, whose build\Release-Installer holds swinglab_run.exe
+rem     repo    the studio PC's checkout, whose build\Release-Installer holds swinglab_run.exe and pps_swingdoc.exe
+rem             (the backend tools\pp_swingdoc.py, copied beside the runner, reads every shot through)
 rem     python  the swinglab venv's python.exe;  qt-bin  Qt's bin folder (its DLLs go on PATH)
 rem     one-id  phase one only: the manifest id of the one-swing step's swing
 rem Nothing private is a default: tools/swinglab/tone_ab.sh passes all of them from its environment.
@@ -23,6 +24,8 @@ set ROOT=%SHARE%\scratch\i183-ab
 set REPO=%~3
 set RI=%REPO%\build\Release-Installer
 set EXE=%RI%\swinglab_run.exe
+set PP_SWINGDOC_BIN=%RI%\pps_swingdoc.exe
+set PP_TRUTH_BIN=%RI%\pps_truth.exe
 set PY=%~4
 set QTBIN=%~5
 set ONEARG=
@@ -33,6 +36,7 @@ if exist "%ROOT%\%PHASE%.rc.txt" del /f /q "%ROOT%\%PHASE%.rc.txt"
 git -C "%REPO%" log -1 --oneline >>"%LOG%" 2>&1
 git -C "%REPO%" status --short >>"%LOG%" 2>&1
 for %%F in ("%EXE%") do >>"%LOG%" echo swinglab_run.exe %%~tF %%~zF bytes
+for %%F in ("%PP_SWINGDOC_BIN%") do >>"%LOG%" echo pps_swingdoc.exe %%~tF %%~zF bytes
 set "PATH=%QTBIN%;%RI%;%PATH%"
 cd /d "%RI%"
 "%PY%" -I -X utf8 "%~dp0tone_ab_run.py" --phase %PHASE% --share "%SHARE%" --root "%ROOT%" --exe "%EXE%" %ONEARG% >>"%LOG%" 2>&1

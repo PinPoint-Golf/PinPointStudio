@@ -28,7 +28,7 @@
 //   swinglab_run <swing_dir> --out <run_dir> [--params p.json] [--trace]
 //                [--session-type 1] [--face-on Face] [--impact-us N] [--pose p.json]
 //                [--bind <index>=<role> ...] [--ignore-role <role[,role...]>]
-//                [--trunk-calib-from <standTallSwingDir | trunk_ceremony.json>] [--dtl [--dtl-pose p.json]]
+//                [--trunk-calib-from <standTallSwingDir | sessionDir | trunk_ceremony.json>] [--dtl [--dtl-pose p.json]]
 //                [--bands <csv mm>] [--club-length-mm N] [--hosel-mm N]
 //                [--shaft-length-mm N] [--hands-end-mm N] [--height-m N]
 //                [--tone-curve <exponent>]   (#183's A/B: the display tone curve on every decoded frame)
@@ -57,10 +57,9 @@
 #include "../../../src/Skeleton3d/skeleton3d_pool.h"
 
 #include <QCommandLineParser>
-#include <QCoreApplication>
 #include <QDir>
+#include <QCoreApplication>
 #include <QElapsedTimer>
-#include <QFile>
 #include <QFileInfo>
 #include <QThreadPool>
 #include <opencv2/imgproc.hpp>
@@ -89,7 +88,6 @@
 #include "imu_sample.h"
 #include "format_descriptor.h"
 
-#include "../../../src/Core/atomic_write.h"   // result.json and --dag, written whole
 #include "../../../src/Core/PpMessageLog.h"   // echo the pipeline's own log to stderr
 #include "../../../src/Core/pp_debug.h"      // ppInfo / ppWarn
 #include "../../../src/IMU/imu_calibration.h" // solveTrunkSegment (--trunk-calib-from)
@@ -98,7 +96,6 @@
 #include "../../../src/Analysis/shot_analyzer.h"
 #include "../../../src/Analysis/analysis_pipeline.h"   // analysisGraphJson (--dag)
 #include "../../../src/Analysis/swing_reanalyzer.h"
-#include "../../../src/Stores/rule_data_store.h"   // the norm slot's assembly with no RuleData (refactor step 7.1)
 #include "../../../src/Ball/ball_runner.h"
 #include "../../../src/IMU/imu_vision_fuser.h"
 #include "../../../src/Timeline/phase_segmenter.h"
@@ -108,13 +105,13 @@
 #include "../../../src/Club/dtl_face_on_witness.h"      // buildFaceOnWitness — the app's witness
 #include "../../../src/Club/dtl_shaft_json.h"           // dtlShaftTrackToJson — club_dtl.json == analysis.clubDtl
 #include "../../../src/Club/dtl_shaft_config.h"         // the resolved scalars echoed into club_dtl.json
-#include "../../../src/Stores/swing_doc.h"
-#include "../../../src/Stores/swing_store.h"
-#include "../../../src/Stores/swing_store_repository.h"      // the one door to the swing files
-#include "../../../src/Stores/session_store.h"               // what names the swing's ShotRef (step 2.4)
 #include "../../../src/Analysis/reanalyse_and_persist.h"     // the one re-analysis write-back
+#include "../../../src/Analysis/swing_analysis_detail.h"     // applyImuIntegrity, applyCaptureIntegrity (pure JSON)
+#include "../../../src/DomainModel/session.h"
+#include "../../../src/DomainModel/shot.h"                   // the swing, opened through its Shot (phase 3)
+#include "../../../src/DomainModel/tool_files_port.h"        // the tool's own inputs and outputs (no file I/O here)
+#include "../../entry/tool_entry.h"                          // the tools' one entry to the library
 #include "../../../src/Analysis/analysis_service.h"          // the run + the integrity verdicts (step 1.5)
-#include "../../../src/Stores/recording_loader.h"            // SwingStoreRecordingReader — the reading door
 #include "../../../src/IMU/orientation_filter.h"     // MadgwickFilter (header-only)
 #include "../../../src/IMU/orientation_refuser.h"    // refuseOrientation / refuseOrientationAdaptive / parity
 #include "../../../src/Vocabulary/Analysis/analysis_tuning.h"   // tuning::apply (filter.* keys)
@@ -127,12 +124,22 @@ namespace {
 
 // An injected track file (--pose, --dtl-pose, --ball), read by the tool that names it: the stages take its
 // content (P11, refactor step 7.2). nullopt = it could not be opened, which gives an empty track, as before.
+// THE TOOL'S OWN FILES (src/DomainModel/tool_files_port.h; the shot-ownership plan's phase 3): its inputs and its outputs,
+// through the entry's port — this file does no file I/O. Set in main().
+const pinpoint::ToolFilesPort *g_files = nullptr;
+std::unique_ptr<pinpoint::ToolOutputPort> g_out;   // the --out folder (refused when it is a swing folder or inside one)
+
+std::optional<QByteArray> readInput(const QString &path)
+{
+    return g_files ? g_files->readInput(path) : std::nullopt;
+}
+
 std::optional<QJsonObject> readInjectedTrack(const QString &path)
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
+    const auto bytes = readInput(path);
+    if (!bytes)
         return std::nullopt;
-    return QJsonDocument::fromJson(f.readAll()).object();
+    return QJsonDocument::fromJson(*bytes).object();
 }
 
 // Flatten {"shaft": {"ridgeKernelPx": 11}} and/or {"shaft.ridgeKernelPx": 11}
@@ -437,12 +444,10 @@ int runRefusionParity(const SwingWindow &window,
                   "swing was captured with the Madgwick default filter; a large disagreement "
                   "means an ESKF capture or a schema gap (the corpus-1 E1 gate catches the "
                   "latter before bulk capture)." } };
-    QFile of(outDir + "/refusion.json");
-    if (of.open(QIODevice::WriteOnly))
-        of.write(QJsonDocument(doc).toJson());
-    else
-        std::fprintf(stderr, "[refuse] cannot write refusion.json: %s\n",
-                     of.errorString().toUtf8().constData());
+    Q_UNUSED(outDir)
+    QString werr;
+    if (!g_out || !g_out->write(QStringLiteral("refusion.json"), QJsonDocument(doc).toJson(), &werr))
+        std::fprintf(stderr, "[refuse] cannot write refusion.json: %s\n", werr.toUtf8().constData());
 
     if (nChecked == 0) {
         std::fprintf(stderr, "[refuse] no IMU sources in the window to re-fuse (check capture)\n");
@@ -590,7 +595,6 @@ StillestWindow stillestWindow(const StandTallLane &L, double spanS)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    pinpoint::analysis::installNormFileFactory();   // the norm slot reads the shipped and user norms (no RuleData)
 
     // The pipeline explains itself through ppInfo/ppWarn/ppError, and those go to
     // PpMessageLog — which only the GUI drains. Unset, this tool discards every
@@ -641,7 +645,8 @@ int main(int argc, char **argv)
         "another role. Echoed into runmeta.json as `ignoredRoles`.", "role[,role...]");
     QCommandLineOption optTrunkCalib("trunk-calib-from",
         "Replay the trunk stand-tall solve (imu_frame_contract.md section 5, solveTrunkSegment) "
-        "from a session's trunk_ceremony.json (the standTall step's last 2.0 s per sensor, ending "
+        "from a session's trunk_ceremony.json, read through its Session (give the session folder, or the "
+        "ceremony file in it; a loose copy outside any session is read as it is) (the standTall step's last 2.0 s per sensor, ending "
         "where the live solve's window ended, so the replay equals the live A/M) or from another "
         "recorded shot in which the golfer stood tall (in each of its IMU lanes the stillest 2.0 s "
         "window, least peak |gyro|). Either window is summarised and solved, and the result "
@@ -649,7 +654,7 @@ int main(int argc, char **argv)
         "matched by sensor serial — applied after --bind and --ignore-role, before analysis. A "
         "failed solve or an unmatched serial warns and leaves the binding as recorded. The "
         "per-sensor record goes to result.json and runmeta.json as `trunkCalibration`.",
-        "standTallSwingDir|trunk_ceremony.json");
+        "standTallSwingDir|sessionDir|trunk_ceremony.json");
     QCommandLineOption optDtl("dtl",
         "Run the down-the-line shaft tracker (dtl_shaft_tracker_design.md) beside the "
         "production analysis: pose the DTL stream, build the face-on witness from this "
@@ -730,8 +735,8 @@ int main(int argc, char **argv)
         "--out only: also put into result.json the `summary` block and this pass's `imuIntegrity` / "
         "`captureIntegrity` verdicts, as a write-back of this analysis would store them. The verdicts "
         "are reached as reanalyzeShot reaches them; the source document, carrying them and this "
-        "analysis, goes through the production writer (RecordingRepository::create) into <run>/doc (no pose) and the three "
-        "blocks are read back from it; <run>/doc is then removed. Unset, result.json is unchanged. "
+        "analysis, goes through the production writer into a scratch folder of <run> (no pose) and the three "
+        "blocks are read back from it; the scratch is then removed. Unset, result.json is unchanged. "
         "For the refactor's parity baseline (tools/parity/).");
     cli.addOptions({ optOut, optParams, optTrace, optSession, optFaceOn, optImpact, optPose, optForce, optFullWindow,
                      optBall, optRefuse, optRefuseBeta, optWriteBack, optBind, optIgnoreRole, optTrunkCalib,
@@ -740,25 +745,35 @@ int main(int argc, char **argv)
                      optCalib, optPool, optPoolPrefix, optPoolOut, optDag, optDocBlocks, optLive, optTone });
     cli.process(app);
 
+    // THE TOOLS' ONE ENTRY (tools/entry/tool_entry.h; the shot-ownership plan's phase 3): the swing is opened through its
+    // Athlete, Session and Shot, and every read and write is the Shot's; the tool's own files go through its port. --out
+    // READS ONLY (every store refuses every write); --write-back writes through Shot::applyAnalysis. A session in progress
+    // is refused, to read and to write, unless --allow-in-progress (D11: DEC-158).
+    pinpoint::tools::ToolEntryOptions entryOptions;
+    entryOptions.write           = cli.isSet(optWriteBack);
+    entryOptions.allowInProgress = cli.isSet(optLive);
+    entryOptions.normFiles       = true;   // the norm slot reads the shipped and user norms (no RuleData; step 7.1)
+    pinpoint::tools::ToolEntry entry(entryOptions);
+    g_files = &entry.files();
+
     // ── Pool mode ────────────────────────────────────────────────────────────
     if (cli.isSet(optPool)) {
-        const QDir root(cli.value(optPool));
         const QString prefix = cli.value(optPoolPrefix);
         std::vector<std::pair<QString, QJsonObject>> swings;
-        for (const QString &d : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-            if (!prefix.isEmpty() && !d.startsWith(prefix)) continue;
-            QFile f(root.filePath(d + QStringLiteral("/result.json")));
-            if (!f.open(QIODevice::ReadOnly)) continue;
-            const QJsonObject res = QJsonDocument::fromJson(f.readAll()).object();
+        for (const QString &dir : g_files->inputFolders(cli.value(optPool))) {   // a run tree: one result.json per swing
+            if (!prefix.isEmpty() && !QFileInfo(dir).fileName().startsWith(prefix)) continue;
+            const auto bytes = readInput(dir + QStringLiteral("/result.json"));
+            if (!bytes) continue;
+            const QJsonObject res = QJsonDocument::fromJson(*bytes).object();
             const QString src = res.value(QStringLiteral("source")).toObject().value(QStringLiteral("swingDir")).toString();
             swings.push_back({ QFileInfo(src).fileName(),
                                res.value(QStringLiteral("analysis")).toObject().value(QStringLiteral("skeleton3d")).toObject() });
         }
         auto pool = pinpoint::skeleton3d::poolSkeletons(swings);
         pool.stageVersion = pinpoint::analysis::kSkeleton3DStageVersion;
-        QFile out(cli.value(optPoolOut));
-        if (!out.open(QIODevice::WriteOnly)) return fail(QStringLiteral("--pool-out: cannot write"));
-        out.write(QJsonDocument(pinpoint::skeleton3d::sessionPoolToJson(pool)).toJson());
+        QString werr;
+        if (!g_files->writeOutputFile(cli.value(optPoolOut), QJsonDocument(pinpoint::skeleton3d::sessionPoolToJson(pool)).toJson(), &werr))
+            return fail(QStringLiteral("--pool-out: cannot write (%1)").arg(werr));
         std::fprintf(stderr, "[swinglab] pool: %d swings, %zu camera epoch(s), valid %d %s\n", pool.nSwings, pool.epochs.size(),
                      int(pool.valid), qPrintable(pool.reason));
         return pool.valid ? 0 : 1;
@@ -767,26 +782,29 @@ int main(int argc, char **argv)
     if (cli.positionalArguments().isEmpty() || (!cli.isSet(optOut) && !cli.isSet(optWriteBack)))
         return fail("usage: swinglab_run <swing_dir> --out <run_dir> [--params f] [--trace]\n"
                     "                    [--bind <index>=<role> ...] [--ignore-role <role[,role...]>]\n"
-                    "                    [--trunk-calib-from <standTallSwingDir | trunk_ceremony.json>]\n"
+                    "                    [--trunk-calib-from <standTallSwingDir | sessionDir | trunk_ceremony.json>]\n"
                     "       swinglab_run <swing_dir> --write-back");
     const QString swingDir = cli.positionalArguments().first();
 
-    // THE TOOL'S EDGE (DEC-90): the folder it was given becomes the shot's ShotRef here, once; every
-    // read and write below is keyed by it. Over a session reader of its own (a corpus or library
-    // session without a session file: D3's id from the athlete who owns its folder, by its athlete.json,
-    // else the athlete the swing records; J-39; confirmed by Mark, 15 Nov 2026).
-    pinpoint::SessionStore                  sessions;
-    pinpoint::SwingStoreRecordingRepository repo(sessions);   // the composition root's one door
-    pinpoint::SwingStoreRecordingReader     recordingReader(sessions);
-    const pinpoint::ShotRef shot = repo.shotOfFolder(swingDir);
-    // How the shot is read (refactor step 3.4b-ii): a RecordingSource, the value a Shot hands out in the app, made
-    // here over this tool's own reader (not owned: it lives on this stack frame).
-    const pinpoint::RecordingSource source(
-        shot, std::shared_ptr<pinpoint::RecordingReader>(&recordingReader, [](pinpoint::RecordingReader *) {}));
-    if (shot.isNull())
-        return fail(QStringLiteral("%1 is not a swing folder of a session this tool can name (a swing_NNNN "
-                                   "folder whose session has a session.json, or whose owner or swing records its athlete)")
-                        .arg(swingDir));
+    // THE TOOL'S EDGE (DEC-90): the folder it was given becomes the swing's Shot here, once, through the entry (its
+    // Athlete, its Session: a corpus or library session without a session file included); every read and write below
+    // is the Shot's. A session in progress is refused here (D11), unless --allow-in-progress.
+    QString openWhy;
+    pinpoint::Shot *shot = entry.shot(swingDir, &openWhy);
+    if (!shot)
+        return fail(openWhy);
+    // How the shot is read (refactor step 3.4b-ii): the RecordingSource its Shot hands out.
+    const pinpoint::RecordingSource source = shot->recordingSource();
+    // The swing's document, read once through its Shot when a provenance echo needs it (nothing else reads it).
+    QJsonObject docRootCache;
+    bool        docRootRead = false;
+    const auto docRoot = [&]() -> const QJsonObject & {
+        if (!docRootRead) {
+            docRootCache = QJsonDocument::fromJson(shot->documentText()).object();
+            docRootRead  = true;
+        }
+        return docRootCache;
+    };
 
     // ── Write-back mode: the in-app re-analysis, headless ────────────────────
     // The in-app ReanalysisController's ONE write-back (reanalyse_and_persist.h):
@@ -803,10 +821,7 @@ int main(int argc, char **argv)
         if (cli.isSet(optTone))
             return fail(QStringLiteral("--tone-curve with --write-back is refused: a curved analysis is never written "
                                        "into a swing document (use --out)"));
-        // A SESSION IN PROGRESS IS NOT WRITTEN BY A TOOL (D11: DEC-158; H-14). --out never writes the source.
-        if (!cli.isSet(optLive)
-            && pinpoint::SessionStore::fileSaysInProgress(pinpoint::SessionStore::sessionFolderOfSwing(swingDir)))
-            return fail(pinpoint::SessionStore::inProgressRefusal(pinpoint::SessionStore::sessionFolderOfSwing(swingDir)));
+        // A SESSION IN PROGRESS IS NOT WRITTEN BY A TOOL (D11: DEC-158; H-14): the entry refused it above.
         pinpoint::PersistOptions persist;
         ReanalyzeOptions ropts;
         ropts.forceRerun = cli.isSet(optForce);
@@ -820,10 +835,10 @@ int main(int argc, char **argv)
         // made by something other than the production defaults. For putting a candidate change in
         // front of the app on one swing (back the document up first); never for a library pass.
         if (cli.isSet(optParams)) {
-            QFile pf(cli.value(optParams));
-            if (!pf.open(QIODevice::ReadOnly))
+            const auto pf = readInput(cli.value(optParams));
+            if (!pf)
                 return fail("cannot open params file");
-            ropts.tuningOverrides = flattenParams(QJsonDocument::fromJson(pf.readAll()).object());
+            ropts.tuningOverrides = flattenParams(QJsonDocument::fromJson(*pf).object());
             if (ropts.tuningOverrides.contains(QStringLiteral("decode.toneExponent")))
                 return fail(QStringLiteral("--params carrying decode.toneExponent with --write-back is refused: a curved "
                                            "analysis is never written into a swing document (use --out)"));
@@ -833,12 +848,11 @@ int main(int argc, char **argv)
         // --pooled: run on a QThreadPool thread as the app's ReanalysisController does
         // (QtConcurrent::run), not the main thread — the pool's threads have the platform
         // default stack (512 KiB on macOS against the main thread's 8 MiB).
-        // The write-back is this tool's repository (a tool: R-REC-3); in the app it is the Shot's applyAnalysis.
-        const AnalysisWrite writeBack = [&repo, shot](const pinpoint::AnalysisOutcome &o,
-                                                      const pinpoint::PersistOptions &opt) {
-            return repo.writeAnalysis(shot, o, opt);
+        // The write-back is the Shot's own (Shot::applyAnalysis, EVT-02), as in the app (R-REC-3; phase 3).
+        const AnalysisWrite writeBack = [shot](const pinpoint::AnalysisOutcome &o, const pinpoint::PersistOptions &opt) {
+            return shot->applyAnalysis(o, opt);
         };
-        const bool deviceOnly = repo.isDeviceOnly(shot);
+        const bool deviceOnly = shot->documentIsDeviceOnly();
         PersistedReanalysis r;
         if (cli.isSet(optPooled)) {
             // PINPOINT_SWINGLAB_CVBUSY=1: another thread keeps OpenCV's parallel_for_ busy
@@ -875,17 +889,22 @@ int main(int argc, char **argv)
         return 0;
     }
     const QString outDir   = cli.value(optOut);
-    QDir().mkpath(outDir);
+    // THE --out GUARD (the shot-ownership plan's phase 3): an output folder that is a swing folder, or inside one, is
+    // refused before anything runs. Before, --out <the swing's own folder> rewrote its document and then removed it.
+    QString outWhy;
+    g_out = g_files->openOutput(outDir, &outWhy);
+    if (!g_out)
+        return fail(QStringLiteral("refused: --out %1: %2").arg(outDir, outWhy));
 
     QElapsedTimer wall;
     wall.start();
 
     QVariantMap tuning;
     if (cli.isSet(optParams)) {
-        QFile pf(cli.value(optParams));
-        if (!pf.open(QIODevice::ReadOnly))
+        const auto pf = readInput(cli.value(optParams));
+        if (!pf)
             return fail("cannot open params file");
-        tuning = flattenParams(QJsonDocument::fromJson(pf.readAll()).object());
+        tuning = flattenParams(QJsonDocument::fromJson(*pf).object());
     }
     // --tone-curve: the decode.toneExponent key the MP4 readers read (recording_loader.cpp). It wins over the
     // same key in --params. The loader refuses a value it can't use; this refuses one early, with the flag's name.
@@ -1004,22 +1023,41 @@ int main(int argc, char **argv)
     QJsonObject trunkCalib;
     if (cli.isSet(optTrunkCalib)) {
         const QString stDir = cli.value(optTrunkCalib);
-        // A file is a ceremony (trunk_ceremony.json); a directory is a stand-tall shot.
-        const bool fromCeremony = QFileInfo(stDir).isFile();
+        // A stand-tall SHOT (a swing folder): its document through its Shot. Otherwise a CEREMONY: a session folder (its
+        // trunk_ceremony.json) or a session's own ceremony file (trunk_ceremony.json, or trunk_ceremony_<n>.json kept
+        // aside), each through its Session (Session::readTrunkCeremony); or a loose copy outside any session, the tool's
+        // own input.
+        const bool fromCeremony = !g_files->insideShotFolder(stDir);
         std::vector<StandTallLane> lanes;
         trunk_ceremony_file::Ceremony ceremony;
         if (fromCeremony) {
-            QFile f(stDir);
-            QString cErr;
-            if (!f.open(QIODevice::ReadOnly))
-                return fail(QStringLiteral("--trunk-calib-from %1: cannot open (%2)").arg(stDir, f.errorString()));
-            if (!trunk_ceremony_file::fromJson(f.readAll(), &ceremony, &cErr))
+            QString cErr, rErr;
+            std::optional<QByteArray> bytes;
+            const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(stDir));
+            const bool sessionFolder = g_files->inputExists(stDir, /*folder=*/true);
+            if (sessionFolder || g_files->isSessionFile(stDir)) {
+                const QString sessionDir = sessionFolder ? clean : clean.section(QLatin1Char('/'), 0, -2);
+                const QString fileName   = sessionFolder ? QString() : clean.section(QLatin1Char('/'), -1, -1);
+                pinpoint::Session *ses = entry.session(sessionDir, &rErr);
+                if (ses) {
+                    const QByteArray b = ses->readTrunkCeremony(fileName, &rErr);
+                    if (!b.isEmpty()) bytes = b;
+                    entry.release(ses);
+                }
+            } else {
+                bytes = g_files->readInput(stDir, &rErr);
+            }
+            if (!bytes)
+                return fail(QStringLiteral("--trunk-calib-from %1: cannot open (%2)").arg(stDir, rErr));
+            if (!trunk_ceremony_file::fromJson(*bytes, &ceremony, &cErr))
                 return fail(QStringLiteral("--trunk-calib-from %1: not a trunk ceremony (%2)").arg(stDir, cErr));
             if (!trunk_ceremony_file::lastStep(ceremony, trunk_ceremony_file::stepStandTall()))
                 ppWarn() << qPrintable(QStringLiteral("[swinglab] trunk-calib: %1 has no standTall step").arg(stDir));
         } else {
+            // The stand-tall shot through its own Shot (the entry), never by its folder.
             QString stErr;
-            const QJsonObject stRoot = SwingStore::load(stDir, &stErr);
+            pinpoint::Shot *standTall = entry.shot(stDir, &stErr);
+            const QJsonObject stRoot = standTall ? QJsonDocument::fromJson(standTall->documentText(&stErr)).object() : QJsonObject();
             if (stRoot.isEmpty())
                 return fail(QStringLiteral("--trunk-calib-from %1: cannot read the swing document (%2)")
                                 .arg(stDir, stErr));
@@ -1169,7 +1207,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "[swinglab] window rebuilt: %zu entries (%s)\n",
                      window.entries().size(), ls.usedRaw ? "raw" : "mp4");
         const double beta = cli.isSet(optRefuseBeta) ? cli.value(optRefuseBeta).toDouble() : -1.0;
-        const qint64 t0Us = qint64(documentAnalysisOriginUs(SwingStore::load(swingDir)));
+        const qint64 t0Us = qint64(documentAnalysisOriginUs(docRoot()));
         const RefusionInstants inst = refusionInstants(ls.analysisIn, t0Us, job.impactUs);
         return runRefusionParity(window, job.imuBindings, outDir, beta, tuning, job.impactUs, inst);
     }
@@ -1195,10 +1233,10 @@ int main(int argc, char **argv)
         job.poseDtlTrackJson = readInjectedTrack(job.poseDtlTrackPath);
     }
     if (cli.isSet(optDtlCalib)) {
-        QFile cf(cli.value(optDtlCalib));
-        if (!cf.open(QIODevice::ReadOnly))
+        const auto cf = readInput(cli.value(optDtlCalib));
+        if (!cf)
             return fail("cannot open --dtl-calib file");
-        const QJsonObject o = QJsonDocument::fromJson(cf.readAll()).object();
+        const QJsonObject o = QJsonDocument::fromJson(*cf).object();
         auto &cal = job.dtlCameraCalib;
         cal.calibrated = o.value("calibrated").toBool(true);
         cal.yawDeg   = o.value("yawDeg").toDouble();
@@ -1255,9 +1293,9 @@ int main(int argc, char **argv)
         if (!err.isEmpty())
             return fail(err);
         if (cli.isSet(optCalib)) {
-            QFile pf(cli.value(optCalib));
-            if (!pf.open(QIODevice::ReadOnly)) return fail(QStringLiteral("--skeleton-calib: cannot read"));
-            const auto pool = pinpoint::skeleton3d::sessionPoolFromJson(QJsonDocument::fromJson(pf.readAll()).object());
+            const auto pf = readInput(cli.value(optCalib));
+            if (!pf) return fail(QStringLiteral("--skeleton-calib: cannot read"));
+            const auto pool = pinpoint::skeleton3d::sessionPoolFromJson(QJsonDocument::fromJson(*pf).object());
             pinpoint::skeleton3d::SkeletonCalib c;
             if (!pinpoint::skeleton3d::calibFor(pool, QFileInfo(swingDir).fileName(), c))
                 return fail(QStringLiteral("--skeleton-calib: %1 is not in the pool").arg(QFileInfo(swingDir).fileName()));
@@ -1295,7 +1333,7 @@ int main(int argc, char **argv)
 
     // Provenance for runmeta — re-read the document for the capture echo and the
     // corpus calibration verdict (independent of the reconstruction).
-    const QJsonObject root = SwingStore::load(swingDir);
+    const QJsonObject root = docRoot();
     const QJsonObject captureIn = root["capture"].toObject();
     int calibKnown = 0, calibTrue = 0;
     for (const QJsonValue &bv : root["analysis"].toObject()["bindings"].toArray()) {
@@ -1347,19 +1385,14 @@ int main(int argc, char **argv)
         QJsonObject full = root;
         pinpoint::applyImuIntegrity(full, imuV ? &*imuV : nullptr);
         pinpoint::applyCaptureIntegrity(full, capV ? &*capV : nullptr);
-        const QString docDir = outDir + QStringLiteral("/doc");
-        QDir(docDir).removeRecursively();
-        QDir().mkpath(docDir);
         QString derr;
         pinpoint::NewRecording scratch;
         scratch.header   = full;
         scratch.analysis = result.detail.get();
         pinpoint::PersistOptions noPose;
-        // Not a shot: a scratch folder of this run's own output (writeOutsideLibrary).
-        const pinpoint::WriteResult dw = pinpoint::SwingStoreRecordingRepository::writeOutsideLibrary(docDir, scratch, noPose);
-        derr = dw.error;
-        if (dw.ok()) {
-            const QJsonObject written = SwingStore::load(docDir, &derr);
+        // Not a shot: the document as the store writes it, made in a scratch of this run's own output folder.
+        const QJsonObject written = g_out->analysisDocument(scratch, noPose, &derr);
+        if (!written.isEmpty()) {
             for (const char *k : { "summary", "imuIntegrity", "captureIntegrity" })
                 if (written.contains(QLatin1String(k)))
                     docBlocks.insert(QLatin1String(k), written.value(QLatin1String(k)));
@@ -1367,7 +1400,6 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "[swinglab] --doc-blocks: document write failed: %s\n",
                          derr.toUtf8().constData());
         }
-        QDir(docDir).removeRecursively();
     }
 
     if (result.detail) {
@@ -1379,26 +1411,20 @@ int main(int argc, char **argv)
         pinpoint::NewRecording resultDoc;
         resultDoc.header   = manifest;
         resultDoc.analysis = result.detail.get();
-        const pinpoint::WriteResult rw = pinpoint::SwingStoreRecordingRepository::writeOutsideLibrary(outDir, resultDoc);
-        if (!rw.ok())
-            werr = rw.error;
-        if (!rw.ok()) {
+        QJsonObject doc = g_out->analysisDocument(resultDoc, {}, &werr);
+        if (doc.isEmpty()) {
             std::fprintf(stderr, "[swinglab] result write failed: %s\n",
                          werr.toUtf8().constData());
         } else {
-            QJsonObject doc = SwingStore::load(outDir, &werr);
             doc.remove(QStringLiteral("summary"));   // the library's list index; not analysis
             if (cli.isSet(optDocBlocks))
                 for (auto it = docBlocks.constBegin(); it != docBlocks.constEnd(); ++it)
                     doc.insert(it.key(), it.value());
             if (!trunkCalib.isEmpty())                // --trunk-calib-from: what was solved and applied
                 doc.insert(QStringLiteral("trunkCalibration"), trunkCalib);
-            if (doc.isEmpty()
-                || !pinpoint::atomicWrite(outDir + "/result.json", SwingStore::toJsonText(doc),
-                                          pinpoint::AtomicWriteOptions::intoExistingFolder()).ok)
+            if (!g_out->write(QStringLiteral("result.json"), QJsonDocument(doc).toJson(QJsonDocument::Compact), &werr))
                 std::fprintf(stderr, "[swinglab] result.json write failed %s\n",
                              werr.toUtf8().constData());
-            QFile::remove(SwingStore::ppswPath(outDir));
         }
     }
 
@@ -1446,8 +1472,7 @@ int main(int argc, char **argv)
     if (cli.isSet(optDag)) {
         const QJsonObject dag = pinpoint::analysis::analysisGraphJson(
             result.detail ? &result.detail->timings.stages : nullptr, &job);
-        if (!pinpoint::atomicWrite(cli.value(optDag), QJsonDocument(dag).toJson(),
-                                   pinpoint::AtomicWriteOptions::intoExistingFolder()).ok)
+        if (!g_files->writeOutputFile(cli.value(optDag), QJsonDocument(dag).toJson()))
             std::fprintf(stderr, "[swinglab] cannot write --dag %s\n", cli.value(optDag).toUtf8().constData());
         else
             std::fprintf(stderr, "[swinglab] dag: %s\n", cli.value(optDag).toUtf8().constData());
@@ -1487,8 +1512,8 @@ int main(int argc, char **argv)
                 continue;
             const QString serial = s["source"].toObject()["serial"].toString();
             const QString pf     = s["source"].toObject()["pixelFormat"].toString();
-            const bool    raw    = s.contains("raw")
-                && QFile::exists(swingDir + QLatin1Char('/') + s["raw"].toObject()["file"].toString());
+            // Raw when the stream has a raw sidecar and the loader read frames from one (LoadedSwing::usedRaw).
+            const bool    raw    = s.contains("raw") && ls.usedRaw;
             QJsonObject c;
             c["alias"]       = s["alias"].toString();
             c["serial"]      = serial;
@@ -1530,12 +1555,9 @@ int main(int argc, char **argv)
     // Written here as always, and AGAIN at the end of a --dtl run once the `dtl`
     // block exists — so a run without --dtl produces exactly the file it did before.
     const auto writeRunmeta = [&]() {
-        QFile mf(outDir + "/runmeta.json");
-        if (mf.open(QIODevice::WriteOnly))
-            mf.write(QJsonDocument(meta).toJson());
-        else
-            std::fprintf(stderr, "[swinglab] cannot write runmeta.json: %s\n",
-                         mf.errorString().toUtf8().constData());
+        QString merr;
+        if (!g_out->write(QStringLiteral("runmeta.json"), QJsonDocument(meta).toJson(), &merr))
+            std::fprintf(stderr, "[swinglab] cannot write runmeta.json: %s\n", merr.toUtf8().constData());
     };
     writeRunmeta();
 
@@ -1618,10 +1640,10 @@ int main(int argc, char **argv)
             ShaftTracker::track(window, pose, ball, streams, seg, job, &trace);
 
         if (cli.isSet(optTrace)) {
-            QFile tf(outDir + "/trace.jsonl");
-            if (!tf.open(QIODevice::WriteOnly)) {
-                std::fprintf(stderr, "[swinglab] cannot write trace.jsonl: %s\n",
-                             tf.errorString().toUtf8().constData());
+            QString terr;
+            const std::unique_ptr<QIODevice> tf = g_out->openStream(QStringLiteral("trace.jsonl"), &terr);
+            if (!tf) {
+                std::fprintf(stderr, "[swinglab] cannot write trace.jsonl: %s\n", terr.toUtf8().constData());
                 return result.ok ? 0 : 2;
             }
             // v3.0-r1 per-emitted-frame diagnostics: DP θ, reconciled θ, ψ residual,
@@ -1746,7 +1768,7 @@ int main(int argc, char **argv)
                     if (f < int(trace.wedgeTrailDeg.size()) && std::isfinite(trace.wedgeTrailDeg[size_t(f)]))
                         line.insert("wedge_trail", trace.wedgeTrailDeg[size_t(f)]);
                 }
-                tf.write(QJsonDocument(line).toJson(QJsonDocument::Compact) + "\n");
+                tf->write(QJsonDocument(line).toJson(QJsonDocument::Compact) + "\n");
             }
             QJsonObject summary{
                 { "summary", QJsonObject{
@@ -1817,7 +1839,7 @@ int main(int argc, char **argv)
                 inner.insert("fbTemps", a);
                 summary.insert("summary", inner);
             }
-            tf.write(QJsonDocument(summary).toJson(QJsonDocument::Compact) + "\n");
+            tf->write(QJsonDocument(summary).toJson(QJsonDocument::Compact) + "\n");
             std::fprintf(stderr, "[swinglab] v3 trace: %zu emitted frames, heavy=%d chir=%d\n",
                          trace.frameIdx.size(), trace.heavyFrames, trace.chir);
         }   // --trace
@@ -1934,12 +1956,11 @@ int main(int argc, char **argv)
                             { "trail", QJsonArray{ pf.trailHand.x(), pf.trailHand.y() } },
                             { "handConf", double(pf.handConf) } });
                     }
-                    QFile pf(posePath);
-                    if (!pf.open(QIODevice::WriteOnly)) {
-                        dtlSkip(QStringLiteral("cannot write pose_dtl.json: ") + pf.errorString());
+                    QString perr;
+                    if (!g_out->write(QStringLiteral("pose_dtl.json"), QJsonDocument(QJsonObject{ { "frames", frames } }).toJson(), &perr)) {
+                        dtlSkip(QStringLiteral("cannot write pose_dtl.json: ") + perr);
                         return;
                     }
-                    pf.write(QJsonDocument(QJsonObject{ { "frames", frames } }).toJson());
                 }
                 {
                     const PoseTrack2D rt = PoseRunner::fromInjectedJson(readInjectedTrack(posePath), job.dtlSource);
@@ -2072,12 +2093,9 @@ int main(int argc, char **argv)
                         dtlDoc.synth3dRollDeg  = result.detail->shaftDtl.synth3dRollDeg;
                     }
                     const QJsonObject doc = dtlShaftTrackToJson(dtlDoc, t0, dcfg, dtlAlias, dtlFile);
-                    QFile cf(outDir + "/club_dtl.json");
-                    if (cf.open(QIODevice::WriteOnly))
-                        cf.write(QJsonDocument(doc).toJson());
-                    else
-                        std::fprintf(stderr, "[swinglab] dtl: cannot write club_dtl.json: %s\n",
-                                     cf.errorString().toUtf8().constData());
+                    QString cerr;
+                    if (!g_out->write(QStringLiteral("club_dtl.json"), QJsonDocument(doc).toJson(), &cerr))
+                        std::fprintf(stderr, "[swinglab] dtl: cannot write club_dtl.json: %s\n", cerr.toUtf8().constData());
 
                     // ── trace_dtl.jsonl ──────────────────────────────────────
                     // One compact object per DTL frame, then one summary line.
@@ -2088,10 +2106,10 @@ int main(int argc, char **argv)
                     // mis-solved and a bad frame that was mis-registered need
                     // different fixes and a trace with one column cannot say which.
                     if (cli.isSet(optTrace)) {
-                        QFile tf(outDir + "/trace_dtl.jsonl");
-                        if (!tf.open(QIODevice::WriteOnly)) {
-                            std::fprintf(stderr, "[swinglab] dtl: cannot write trace_dtl.jsonl: %s\n",
-                                         tf.errorString().toUtf8().constData());
+                        QString terr;
+                        const std::unique_ptr<QIODevice> tf = g_out->openStream(QStringLiteral("trace_dtl.jsonl"), &terr);
+                        if (!tf) {
+                            std::fprintf(stderr, "[swinglab] dtl: cannot write trace_dtl.jsonl: %s\n", terr.toUtf8().constData());
                         } else {
                             const auto col = [](const auto &v, int i) {
                                 return i >= 0 && i < int(v.size());
@@ -2194,8 +2212,8 @@ int main(int argc, char **argv)
                                                                 dtlRevWaiverName(dtrace.revWaived[size_t(i)])))
                                                           : QJsonValue(QString()) },
                                     { "band",         s.band } };
-                                tf.write(QJsonDocument(L).toJson(QJsonDocument::Compact));
-                                tf.write("\n");
+                                tf->write(QJsonDocument(L).toJson(QJsonDocument::Compact));
+                                tf->write("\n");
                             }
                             QJsonArray tbands;
                             for (const DtlBand &d : dtlTrack.bands)
@@ -2221,8 +2239,8 @@ int main(int argc, char **argv)
                                     { "rowFitA",     jnum(dtrace.rowFitA) },
                                     { "rowFitB",     jnum(dtrace.rowFitB) },
                                     { "configHash",  dtlConfigHash(dcfg) } } } };
-                            tf.write(QJsonDocument(sum).toJson(QJsonDocument::Compact));
-                            tf.write("\n");
+                            tf->write(QJsonDocument(sum).toJson(QJsonDocument::Compact));
+                            tf->write("\n");
                         }
                     }
                 }

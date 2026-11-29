@@ -1,5 +1,8 @@
 # Trunk IMUs, the kinematic sequence, load and ground reaction force — unified design
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `diag_rank_diff`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Status (25 October 2026):** Part K shipped (15–17 Oct). Part A §16 step 1 (frames, `solveTrunkSegment()`, the end-to-end test) and the step-2 tooling are pushed. No sensor has been worn yet: the desk session, the ceremony and the worn session are this week's work (§16), with the wG3 worn alongside the trunk sensors (§3.7). Merged 14 October 2026.
 **Owner:** Product Owner.
 **Merges three sources, which this document replaces:**

@@ -17,16 +17,14 @@
  */
 
 #include "measure_dump_core.h"
-#include "../../src/Stores/phase_grid_store.h"   // the phase grid's file door: a tool over bare folders (P-3)
+#include "../entry/tool_entry.h"                  // the shots, through the tools' one entry (phase 3)
+#include "../../src/DomainModel/session.h"
+#include "../../src/DomainModel/shot.h"             // the phase grid and summary, through the Shot
 
 #include "Vocabulary/Club/club_vocabulary.h"
 #include "Diagnostics/engine/norm_measure_source.h"
-#include "Stores/swing_doc.h"
-#include "Stores/swing_store.h"
 
 #include <QDateTime>
-#include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QSet>
@@ -147,29 +145,12 @@ QStringList selectMeasures(const CharacteristicPack &pack, const Options &opt)
 
 // ── Reading ─────────────────────────────────────────────────────────────────
 
-SwingPhaseGrid readGridReadOnly(const QString &swingDir, QJsonObject *rootOut, const PhaseGridConfig &cfg)
+QList<pinpoint::Shot *> shotsOf(pinpoint::tools::ToolEntry &entry, const QString &dir, QString *why)
 {
-    // THE OWNER'S READ (refactor 5.3): the file door's read (PhaseGridStore; P-3) with SidecarPolicy::ParseNoWrite, as the session owner's firing
-    // reader takes it (Stores/firing_reader_store.cpp; the parallel run's policy): a current sidecar answers, else the
-    // document is parsed, and nothing is written. Until 5.3 this was readPhaseGrid() copied line for line minus its write.
-    // PhaseGridStore::readForMeasures adds the pack's millisecond spans; here the caller's `cfg` names them.
-    pinpoint::SwingStore::LazyDocument parsed(swingDir);
-    SwingPhaseGrid grid = pinpoint::PhaseGridStore::read(swingDir, pinpoint::SidecarPolicy::ParseNoWrite, cfg, &parsed);
-    if (grid.swingDir.isEmpty()) grid.swingDir = swingDir;
-    if (rootOut) *rootOut = parsed.loaded() ? parsed.root() : QJsonObject();
-    return grid;
-}
-
-QStringList swingDirsOf(const QString &dir)
-{
-    const QString abs = QDir(dir).absolutePath();
-    if (pinpoint::SwingStore::hasDocument(abs)) return { abs };
-    const QDir d(abs);
-    QStringList out;
-    for (const QString &name : d.entryList(QStringList{ QStringLiteral("swing_*") },
-                                           QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
-        out << d.filePath(name);
-    return out;
+    const QString abs = QFileInfo(dir).absoluteFilePath();
+    if (pinpoint::Shot *shot = entry.shot(abs)) return { shot };
+    pinpoint::Session *session = entry.session(abs, why);
+    return session ? session->shots() : QList<pinpoint::Shot *>();
 }
 
 namespace {
@@ -195,7 +176,7 @@ QString unreadText(const QString &token)
 
 } // namespace
 
-std::vector<Row> readSwing(const QString &sessionDir, const QString &swingDir,
+std::vector<Row> readSwing(pinpoint::Shot &shot, const QString &sessionDir,
                            const CharacteristicPack &pack,
                            const std::shared_ptr<const INormProvider> &norms,
                            const QStringList &measureIds, const GradePolicy &policy)
@@ -208,8 +189,11 @@ std::vector<Row> readSwing(const QString &sessionDir, const QString &swingDir,
     // swing; then fireFindings' (LiveMeasureSource over that grid, withSigma at the owner's tuned default, and
     // detectForSwing's NormMeasureSource at the grade policy). The one difference: no athlete, so Cohort{} — the
     // unisex norms — where the owner grades with the golfer's cohort.
-    pinpoint::SwingStore::LazyDocument parsed(swingDir);
-    SwingPhaseGrid grid = pinpoint::PhaseGridStore::readForMeasures(swingDir, pack.measures, pinpoint::SidecarPolicy::ParseNoWrite, PhaseGridConfig{}, &parsed);
+    const QString swingDir = shot.folder();   // the row's swing name only: nothing is opened by it
+    std::optional<SwingPhaseGrid> read = shot.phaseGrid(withMsWindows(PhaseGridConfig{}, msWindowsOf(pack.measures)),
+                                                         pinpoint::SidecarPolicy::ParseNoWrite);
+    SwingPhaseGrid grid = read ? std::move(*read) : SwingPhaseGrid{};
+    if (grid.swingDir.isEmpty()) grid.swingDir = swingDir;
 
     const LiveMeasureSource values(std::move(grid), pack);   // withSigma: the tuned default, as FiringInputs'
     const QString           contextId = values.contextId();
@@ -217,25 +201,21 @@ std::vector<Row> readSwing(const QString &sessionDir, const QString &swingDir,
 
     // Shot identity: the summary as the firing reader reads it (ParseNoWrite, the same parse); a swing.ppsw carries it.
     Row base;
-    base.sessionPath = QDir(sessionDir).absolutePath();
+    base.sessionPath = QFileInfo(sessionDir).absoluteFilePath();
     base.session     = QFileInfo(base.sessionPath).fileName();
     base.swing       = QFileInfo(swingDir).fileName();
     base.club        = values.club();
     base.contextId   = contextId;
-    const pinpoint::SwingSummary sum = pinpoint::SwingDocReader::readSwingSummary(swingDir, pinpoint::SidecarPolicy::ParseNoWrite, &parsed);
+    // The summary as the Shot reads it (its repository's read: a miss parsed, no sidecar written by a tool's read).
+    const pinpoint::ShotSummary &sum = shot.summary();
     QStringList devices;
-    QJsonObject root;
     if (sum.ok) {
         devices = sum.devices;
         base.captureWithheld = (sum.dataWarning
                                 && (sum.dataWarningDetail.value(QStringLiteral("capture")).toBool()
                                     || sum.dataWarningDetail.value(QStringLiteral("imu")).toBool())) ? 1 : 0;
-    } else {
-        root = parsed.root();
-        if (!root.isEmpty()) devices = pinpoint::swingDeviceTokens(root);
     }
-    parsed.release();
-    if (sum.ok || !root.isEmpty()) {
+    if (sum.ok) {
         base.faceOn  = devices.contains(QStringLiteral("faceOn")) ? 1 : 0;
         base.dtl     = devices.contains(QStringLiteral("dtl")) ? 1 : 0;
         base.devices = devices.join(QLatin1Char('+'));

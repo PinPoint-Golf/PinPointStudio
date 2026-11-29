@@ -17,6 +17,7 @@
  */
 
 #include "recording_loader.h"
+#include "tool_files.h"   // ToolFiles::streamFileName: a stream entry's file names
 
 #include "../DomainModel/session_repository.h"
 
@@ -43,6 +44,7 @@
 #include "../Vocabulary/Common/trunk_calib_provenance.h"
 
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
@@ -939,6 +941,70 @@ LoadedRecording SwingStoreRecordingReader::load(const ShotRef &shot, const Recor
         return none;
     }
     return loadRecording(swingDir, options);
+}
+
+QByteArray SwingStoreRecordingReader::documentText(const ShotRef &shot, QString *error)
+{
+    const QString swingDir = shot.isNull() ? QString() : m_sessions->swingFolder(shot);
+    if (swingDir.isEmpty()) {
+        if (error)
+            *error = shot.isNull() ? QStringLiteral("no shot was named (its folder is not a swing of a known session)")
+                                   : QStringLiteral("the shot %1 was not found: its session is not open").arg(shot.toString());
+        return {};
+    }
+    return SwingStore::loadText(swingDir, error);
+}
+
+DocumentStamp SwingStoreRecordingReader::documentStamp(const ShotRef &shot)
+{
+    const QString swingDir = shot.isNull() ? QString() : m_sessions->swingFolder(shot);
+    if (swingDir.isEmpty()) return {};
+    const SwingStore::DocInfo doc = SwingStore::info(swingDir);
+    return { doc.exists(), doc.size, doc.mtimeMs };
+}
+
+QString SwingStoreRecordingReader::mediaPath(const ShotRef &shot, const QString &stream, MediaPart part, QString *error)
+{
+    const QString swingDir = shot.isNull() ? QString() : m_sessions->swingFolder(shot);
+    if (swingDir.isEmpty()) {
+        if (error) *error = QStringLiteral("the shot %1 was not found: its session is not open").arg(shot.toString());
+        return {};
+    }
+    // The name the shot's own stream entry gives the file: nothing built by hand.
+    const QJsonObject root = SwingStore::loadParts(swingDir, { QStringLiteral("/streams"), QStringLiteral("/thumbnail") }, error);
+    QString fileName;
+    if (part == MediaPart::Thumbnail) {
+        fileName = root.value(QStringLiteral("thumbnail")).toObject().value(QStringLiteral("file")).toString();
+    } else {
+        QStringList streams;
+        for (const QJsonValue &v : root.value(QStringLiteral("streams")).toArray()) {
+            const QJsonObject s = v.toObject();
+            const QString alias = s.value(QStringLiteral("alias")).toString();
+            const QString view  = s.value(QStringLiteral("setup")).toObject().value(QStringLiteral("perspectiveName")).toString();
+            streams << (alias.isEmpty() ? view : alias);
+            if (stream.isEmpty() || (stream != alias && stream != view)) continue;
+            fileName = ToolFiles::streamFileName(s, part);   // the one rule for a stream's file names
+            break;
+        }
+        if (fileName.isEmpty()) {
+            if (error)
+                *error = QStringLiteral("the shot has no %1 for the stream \"%2\" (its streams: %3)")
+                             .arg(part == MediaPart::Video ? QStringLiteral("video") : part == MediaPart::Raw ? QStringLiteral("raw sidecar")
+                                                                                                          : QStringLiteral("ball baseline"),
+                                  stream, streams.join(QStringLiteral(", ")));
+            return {};
+        }
+    }
+    if (fileName.isEmpty() || fileName.contains(QLatin1Char('/')) || fileName.contains(QLatin1Char('\\'))) {
+        if (error) *error = QStringLiteral("the shot's document names no thumbnail");
+        return {};
+    }
+    const QString path = QDir(swingDir).filePath(fileName);
+    if (!QFileInfo::exists(path)) {
+        if (error) *error = QStringLiteral("%1 is named by the shot's document but is not there").arg(path);
+        return {};
+    }
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 }
 
 

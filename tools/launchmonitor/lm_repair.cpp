@@ -60,16 +60,15 @@
 // A path may be a swing directory (one holding swing.json) or a session directory, in which
 // case every swing_* beneath it is visited.
 
-#include "../../src/Stores/swing_doc.h"
-#include "../../src/Stores/swing_store.h"
-#include "../../src/Stores/swing_store_repository.h"   // the one door to the swing files
-#include "../../src/Stores/session_store.h"            // what names each swing's ShotRef (step 2.4)
+#include "../../src/DomainModel/session.h"
+#include "../../src/DomainModel/shot.h"                // every read and write is the swing's Shot's (phase 3)
+#include "../../src/DomainModel/tool_files_port.h"
 #include "../../src/Vocabulary/LaunchMonitor/launch_monitor_reading.h"
+#include "../entry/tool_entry.h"                       // the tools' one entry to the library
 #include "pp_debug.h"
 
 #include <QCoreApplication>
-#include <QDir>
-#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -145,10 +144,10 @@ int countLmRows(const QJsonObject &root)
     return n;
 }
 
-// The swing's document, whichever format it is in (swing.ppsw, or a JSON-era swing.json).
-bool loadDoc(const QString &swingDir, QJsonObject *root)
+// The swing's document, whichever format it is in, through its Shot (Shot::documentText).
+bool loadDoc(const pinpoint::Shot &shot, QJsonObject *root)
 {
-    *root = SwingStore::load(swingDir);
+    *root = QJsonDocument::fromJson(shot.documentText()).object();
     return !root->isEmpty();
 }
 
@@ -161,41 +160,29 @@ struct Tally {
     int visited = 0, repaired = 0, derived = 0, intact = 0, noReading = 0, noDoc = 0, failed = 0, rows = 0;
 };
 
-void repairSwing(pinpoint::RecordingRepository &repo, const QString &swingDir, bool dryRun, bool allowInProgress,
-                 Tally &t)
+void repairSwing(pinpoint::tools::ToolEntry &entry, const QString &swingDir, bool dryRun, Tally &t)
 {
-    if (!SwingStore::hasDocument(swingDir)) {
+    const QString name = QFileInfo(swingDir).fileName();
+    // THE TOOL'S EDGE (DEC-90): the folder becomes the swing's Shot here, once, through the entry (its Athlete and Session:
+    // a legacy session included). A session in progress is refused by the entry (D11), unless --allow-in-progress.
+    QString why;
+    pinpoint::Shot *shot = entry.shot(swingDir, &why);
+    if (!shot) {
+        out() << "  " << name << ": " << (why.contains(QLatin1String("in progress")) ? "REFUSED — " : "FAILED — ") << why << "\n";
+        ++t.failed;
+        return;
+    }
+    if (!shot->summary().ok && shot->documentText().isEmpty()) {
         // SAID OUT LOUD, not passed over. A silent skip here reads as a clean session on the
         // report, which is the one thing a recovery sweep must never do.
-        out() << "  " << QDir(swingDir).dirName() << ": no swing document — never analysed\n";
+        out() << "  " << name << ": no swing document — never analysed\n";
         ++t.noDoc;
         return;
     }
-
     ++t.visited;
-    const QString name = QDir(swingDir).dirName();
-    // THE TOOL'S EDGE (DEC-90): the folder it was given becomes the shot's ShotRef here, once, over
-    // a session reader of its own (a legacy session: D3's id from the athlete who owns its folder, by its athlete.json, else the
-    // athlete the swing records; J-39; confirmed by Mark, 15 Nov 2026).
-    const pinpoint::ShotRef shot = repo.shotOfFolder(swingDir);
-    if (shot.isNull()) {
-        out() << "  " << name << ": FAILED — not a swing folder of a session this tool can name"
-                 " (a swing_NNNN folder whose session has a session.json, or whose owner or swing records its athlete)\n";
-        ++t.failed;
-        return;
-    }
-    // A SESSION IN PROGRESS IS NOT WRITTEN (D11: DEC-158; H-14): one whose session.json says inProgress — being
-    // recorded here or on the other machine — unless --allow-in-progress. A dry run writes nothing: no check.
-    if (!dryRun && !allowInProgress
-        && pinpoint::SessionStore::fileSaysInProgress(pinpoint::SessionStore::sessionFolderOfSwing(swingDir))) {
-        out() << "  " << name << ": REFUSED — "
-              << pinpoint::SessionStore::inProgressRefusal(pinpoint::SessionStore::sessionFolderOfSwing(swingDir)) << "\n";
-        ++t.failed;
-        return;
-    }
 
     QJsonObject root;
-    if (!loadDoc(swingDir, &root)) {
+    if (!loadDoc(*shot, &root)) {
         out() << "  " << name << ": FAILED — cannot read or parse its document\n";
         ++t.failed;
         return;
@@ -223,7 +210,7 @@ void repairSwing(pinpoint::RecordingRepository &repo, const QString &swingDir, b
         // which is left as it is (writeAnalysis with no analysis).
         pinpoint::PersistOptions probe;
         probe.dryRun = true;
-        const pinpoint::WriteResult would = repo.writeAnalysis(shot, pinpoint::AnalysisOutcome{}, probe);
+        const pinpoint::WriteResult would = shot->applyAnalysis(pinpoint::AnalysisOutcome{}, probe);   // writes nothing
         if (!would.ok()) {
             out() << "  " << name << ": FAILED — " << would.error << "\n";
             ++t.failed;
@@ -239,7 +226,7 @@ void repairSwing(pinpoint::RecordingRepository &repo, const QString &swingDir, b
             ++t.derived;
             return;
         }
-        const pinpoint::WriteResult w = repo.writeAnalysis(shot, pinpoint::AnalysisOutcome{});
+        const pinpoint::WriteResult w = shot->applyAnalysis(pinpoint::AnalysisOutcome{});
         if (!w.ok()) {
             out() << "  " << name << ": FAILED — " << w.error << "\n";
             ++t.failed;
@@ -258,7 +245,7 @@ void repairSwing(pinpoint::RecordingRepository &repo, const QString &swingDir, b
         return;
     }
 
-    const pinpoint::WriteResult w = repo.completeCapture(shot, *reading);
+    const pinpoint::WriteResult w = shot->completeCapture(*reading);
     if (!w.ok()) {
         out() << "  " << name << ": FAILED — " << w.error << "\n";
         ++t.failed;
@@ -266,7 +253,7 @@ void repairSwing(pinpoint::RecordingRepository &repo, const QString &swingDir, b
     }
 
     QJsonObject after;
-    if (!loadDoc(swingDir, &after)) {
+    if (!loadDoc(*shot, &after)) {
         out() << "  " << name << ": FAILED — wrote, but cannot re-read to verify\n";
         ++t.failed;
         return;
@@ -309,35 +296,39 @@ int main(int argc, char *argv[])
         return 2;
     }
 
-    pinpoint::SessionStore                  sessions;         // names each swing's ShotRef
-    pinpoint::SwingStoreRecordingRepository repo(sessions);   // the composition root's one door
+    // THE TOOLS' ONE ENTRY: a dry run reads only (every store refuses every write); a repair writes through the Shot.
+    pinpoint::tools::ToolEntryOptions o;
+    o.write           = !dryRun;
+    o.allowInProgress = allowInProgress;
+    pinpoint::tools::ToolEntry entry(o);
     Tally t;
     for (const QString &p : paths) {
-        const QString clean = QDir::cleanPath(p);
-        if (!QDir(clean).exists()) {
+        const QString clean = QFileInfo(p).absoluteFilePath();
+        if (!entry.files().inputExists(clean, /*folder=*/true)) {
             out() << clean << ": no such directory\n";
             ++t.failed;
             continue;
         }
 
-        if (SwingStore::hasDocument(clean)) {
+        if (QFileInfo(clean).fileName().startsWith(QLatin1String("swing_"))) {   // a swing directory
             out() << clean << "\n";
-            repairSwing(repo, clean, dryRun, allowInProgress, t);
+            repairSwing(entry, clean, dryRun, t);
             continue;
         }
 
-        // A session directory: every swing_* beneath it, in order.
-        QDir d(clean);
-        const QStringList swings =
-            d.entryList({ QStringLiteral("swing_*") }, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-        if (swings.isEmpty()) {
-            out() << clean << ": neither a swing directory nor a session with swings in it\n";
+        // A session directory: every swing of its Session, in order.
+        QString why;
+        pinpoint::Session *session = entry.session(clean, &why);
+        const QList<pinpoint::Shot *> shots = session ? session->shots() : QList<pinpoint::Shot *>();
+        if (shots.isEmpty()) {
+            out() << clean << ": neither a swing directory nor a session with swings in it"
+                  << (why.isEmpty() ? QString() : QStringLiteral(" (") + why + QLatin1Char(')')) << "\n";
             ++t.failed;
             continue;
         }
         out() << clean << "\n";
-        for (const QString &s : swings)
-            repairSwing(repo, d.filePath(s), dryRun, allowInProgress, t);
+        for (pinpoint::Shot *s : shots)
+            repairSwing(entry, s->folder(), dryRun, t);
     }
 
     out() << "\n" << (dryRun ? "would repair " : "repaired ") << t.repaired

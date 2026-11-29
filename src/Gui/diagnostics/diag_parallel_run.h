@@ -34,7 +34,7 @@
 // The stamp (`stamp`) is in the dump and left out of the app's line: it differs on every session by design (run P
 // case 1, R-STAMP-1).
 //
-// `doors()`'s in-memory wiring is the tests' and the tools' (diag_parallel_live_test, owner_harness.h).
+// `doors()`'s in-memory wiring is the tests' and the tools' (diag_parallel_live_test, the tools' one entry tools/entry/tool_entry.cpp).
 //
 // Adapters ring (src/Gui): reads the owner; writes nothing.
 

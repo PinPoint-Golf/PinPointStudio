@@ -1,4 +1,6 @@
 import json,math,statistics as st,sys,glob,os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))  # tools/
+from pp_swingdoc import truth  # noqa: E402
 C='/mnt/swingdata/corpus'; B=sys.argv[1]; A=sys.argv[2]
 def L(th): return math.degrees(math.remainder(th-math.pi/2,2*math.pi))
 def load(root,id):
@@ -10,7 +12,7 @@ rows=[]
 frame_err={'before':[],'after':[]}; pos_err={'before':{},'after':{}}; lean={'before':[],'after':[]}
 speed=[];mcount=[];obs=[]
 for id in ids:
-    sess,sw=id.split('__'); T=json.load(open(f'{C}/swings/{sess}/{sw}/truth.json'))
+    sess,sw=id.split('__'); T=truth(f'{C}/swings/{sess}/{sw}')
     ev=T.get('events',{}); marks=T.get('shaft') or []
     for tag,root in (('before',B),('after',A)):
         R=load(root,id)

@@ -11,7 +11,7 @@ PH = {'P1': 0, 'P2': 12, 'P3': 8, 'P4': 2, 'P5': 13, 'P6': 9, 'P7': 5, 'P8': 14,
 WARN = (196, 82, 40, 255); GHOST = (255, 255, 255, 235)
 _docs = {}
 def doc(sw):
-    if sw not in _docs: _docs[sw] = p.load_swing(f'{BASE}/swing_{sw:04d}/swing.ppsw')
+    if sw not in _docs: _docs[sw] = p.load_swing(f'{BASE}/swing_{sw:04d}')
     return _docs[sw]
 def frame_index(d, cam, phase):
     st = [s for s in d['streams'] if s['kind'] == 'video' and s['alias'] == cam][0]
@@ -21,7 +21,7 @@ def still(sw, cam, phase):
     out = f'{S}/s{sw:04d}_{cam}_{phase}.jpg'
     if not os.path.exists(out):
         i, _ = frame_index(doc(sw), cam, phase)
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', f'{BASE}/swing_{sw:04d}/{cam}.mp4', '-vf', f'select=eq(n\\,{i})', '-vframes', '1', '-q:v', '2', out], check=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', p.media(f'{BASE}/swing_{sw:04d}', cam), '-vf', f'select=eq(n\\,{i})', '-vframes', '1', '-q:v', '2', out], check=True)
     return out
 def kp_at(d, cam, phase):
     pose = d['analysis']['poseDtl' if cam == 'DTL' else 'pose2d']

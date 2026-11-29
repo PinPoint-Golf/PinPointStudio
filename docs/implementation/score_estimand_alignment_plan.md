@@ -1,5 +1,8 @@
 # Score-Estimand Alignment — Implementation Plan
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Created:** 2026-06-28 · **Status:** ✅ IMPLEMENTED 2026-06-28 (WP-1…WP-12 all landed; commits
 `cf84c15`…`d9b1977`, local/unpushed). Analyzer suite green 32/32; SwingLab end-to-end verified.
 Decisions D-1/D-2/D-3 locked. Data-gated work (resemblance `μ_p/σ_p` + band re-seat) remains frozen

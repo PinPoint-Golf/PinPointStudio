@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # SwingLab CLI (docs/implementation/swinglab_impl.md).
 #
-#   lab.py synth   <out_dir> [--clutter] [--seed N]   ground-truthed synthetic swing
 #   lab.py ingest  <corpus_root>                      build corpus.json
 #   lab.py run     <corpus_root> <runs_root> [--params f] [--id NAME] [--no-trace]
 #   lab.py one     <swing_dir>  <run_dir>   [--params f] [--no-trace]  (run+score+plot)
@@ -36,21 +35,6 @@ from swinglab.score import scorecard                        # noqa: E402
 def main():
     ap = argparse.ArgumentParser(prog="lab.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
-
-    p = sub.add_parser("synth")
-    p.add_argument("out_dir")
-    p.add_argument("--clutter", action="store_true")
-    p.add_argument("--seed", type=int, default=7)
-    p.add_argument("--impact-spike", action="store_true",
-                   help="add a ±16g saturation+ringing burst at impact (exercises blanking/saturation, D4)")
-    p.add_argument("--archetype", choices=["bowed", "neutral", "cupped"], default=None,
-                   help="script a lead-wrist archetype (forearm FE bias) + stamp truth.meta.archetype")
-    p.add_argument("--fault", default=None,
-                   help="known-groups fault label stamped in truth.meta.knownGroup "
-                        "(default: 'cast' for a plain synth, none for an --archetype variant)")
-    p.add_argument("--no-imu", action="store_true",
-                   help="camera-only fixture: omit IMU streams + bindings (the IMU-independent "
-                        "shaft-track loop — every IMU/wrist check then skips)")
 
     sub.add_parser("doctor")
 
@@ -124,14 +108,6 @@ def main():
     if a.cmd == "doctor":
         from swinglab.core import doctor
         sys.exit(0 if doctor() else 1)
-    elif a.cmd == "synth":
-        from swinglab.synth import generate
-        # Default fault label: 'cast' for a plain synth (the geometry casts), none for an archetype
-        # variant (the FE bias changes the wrist read, so don't assert an unrelated fault).
-        fault = a.fault if a.fault is not None else ("" if (a.archetype or a.no_imu) else "cast")
-        generate(a.out_dir, seed=a.seed, clutter=a.clutter,
-                 impact_spike=a.impact_spike, archetype=a.archetype, fault=fault,
-                 no_imu=a.no_imu)
     elif a.cmd == "ingest":
         ingest(a.corpus_root)
     elif a.cmd == "run":

@@ -204,7 +204,7 @@ def main():
                 cls = 'a' if mt and tr else 'b' if tr else 'c' if not mt else 'd'
                 sub = ''
                 if cls == 'b': sub = 'deferral' if not v['today_true'][0] else 'rule'   # rule: today passes on the true tags too
-                row = dict(cls=cls, sub=sub, file=rel, line=ln, target=t, src=ts, dst=td, rsrc=rs, rdst=rd)
+                row = dict(cls=cls, sub=sub, path=rel, line=ln, target=t, src=ts, dst=td, rsrc=rs, rdst=rd)
                 for k, (ok, why) in v.items(): row[k] = 'ok' if ok else 'REJECT'; row[k + '_why'] = why
                 rows.append(row)
     print('tags: %s' % ("IM 4.1 literally (three L2 files)" if LITERAL_L2 else "IM 4.1 + this script's L2-gap placements"))
@@ -236,11 +236,11 @@ def main():
         for r in rows:
             if want == 'all' or r['cls'] in want:
                 print('%s %-8s src/%s:%d -> %s   [%s -> %s]  today: %s; map: %s' % (
-                    r['cls'], r['sub'], r['file'], r['line'], r['target'], r['src'], r['dst'], r['today_ruled_why'], r['map_true_why']))
+                    r['cls'], r['sub'], r['path'], r['line'], r['target'], r['src'], r['dst'], r['today_ruled_why'], r['map_true_why']))
     if '--grouped' in args:                                    # the (b) and (c) rows, one line per source file
         g = collections.defaultdict(list)
         for r in rows:
-            if r['cls'] in 'bc': g[(r['cls'], r['sub'], r['file'], r['dst'])].append('%d %s' % (r['line'], r['target']))
+            if r['cls'] in 'bc': g[(r['cls'], r['sub'], r['path'], r['dst'])].append('%d %s' % (r['line'], r['target']))
         for k in sorted(g): print('%s %-8s src/%s -> %s: %s' % (k[0], k[1], k[2], k[3], '; '.join(g[k])))
     if '--csv' in args:
         with open(args[args.index('--csv') + 1], 'w', newline='') as f:

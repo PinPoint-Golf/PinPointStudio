@@ -50,9 +50,14 @@
 #include <QStringList>
 #include <QTextStream>
 
+#include <QList>
+
 #include <limits>
 #include <memory>
 #include <vector>
+
+namespace pinpoint { class Shot; }
+namespace pinpoint::tools { class ToolEntry; }
 
 namespace measure_dump {
 
@@ -103,23 +108,18 @@ QString missingKindToken(pinpoint::analysis::MissingKind k);
 // measures are skipped unless named explicitly — they never read off one swing.
 QStringList selectMeasures(const pinpoint::analysis::CharacteristicPack &pack, const Options &opt);
 
-// The phase grid as the owner's firing reader reads it (readPhaseGrid with SidecarPolicy::ParseNoWrite): never
-// writing the sidecar. `rootOut` receives the full document when it had to be parsed (empty when the sidecar answered).
-// `cfg` carries the millisecond spans to build (measure_sample.h PhaseGridMsWindow): readSwing passes
-// the pack's own (msWindowsOf), as PhaseGridStore::readForMeasures does, so a `windowMs` measure reads. A
-// sidecar lacking one of them is not served; the grid is built from the document instead (read-only).
-pinpoint::analysis::SwingPhaseGrid readGridReadOnly(const QString &swingDir, QJsonObject *rootOut = nullptr,
-                                                    const pinpoint::analysis::PhaseGridConfig &cfg = {});
-
-// Every row for one swing directory. Read-only.
-std::vector<Row> readSwing(const QString &sessionDir, const QString &swingDir,
+// Every row for one swing, read through its Shot (the shot-ownership plan's phase 3): its phase grid as the owner's
+// firing reader reads it for the pack (Shot::phaseGrid with the pack's millisecond spans, msWindowsOf, as
+// PhaseGridStore::readForMeasures adds them), SidecarPolicy::ParseNoWrite, so nothing is written; its summary for the
+// shot's identity. Read-only.
+std::vector<Row> readSwing(pinpoint::Shot &shot, const QString &sessionDir,
                            const pinpoint::analysis::CharacteristicPack &pack,
                            const std::shared_ptr<const pinpoint::analysis::INormProvider> &norms,
                            const QStringList &measureIds,
                            const pinpoint::analysis::GradePolicy &policy);
 
-// The swing_* directories of a session, as the model lists them (name order). A directory that is
-// itself a swing (holds a swing document) is returned alone.
-QStringList swingDirsOf(const QString &dir);
+// The shots a folder names, through the tools' one entry: a swing folder's Shot alone, else a session folder's Shots
+// (swing-number order). Empty when it is neither; *why says so.
+QList<pinpoint::Shot *> shotsOf(pinpoint::tools::ToolEntry &entry, const QString &dir, QString *why = nullptr);
 
 } // namespace measure_dump

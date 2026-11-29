@@ -117,9 +117,9 @@ into the swing dir (the only markup file written into a swing dir post-capture, 
 
 ```bash
 P=~/.swinglab-venv/bin/python                      # the SwingLab venv
-# 0) deterministic self-check of the whole IMU-less path (no capture needed):
-$P tools/swinglab/lab.py synth --no-imu /tmp/sv-synth
-$P tools/swinglab/lab.py one   /tmp/sv-synth /tmp/sv-run     # → club.valid, truth.theta_rms PASS, IMU checks absent
+# 0) self-check of the whole IMU-less path on a corpus swing recorded without sensors (`lab.py synth`, the made-up
+#    fixture, was retired in the shot-ownership plan's phase 3):
+$P tools/swinglab/lab.py one   <an IMU-less corpus swing> /tmp/sv-run   # → club.valid, IMU checks absent
 
 # 1) real corpus:
 $P tools/swinglab/lab.py ingest /data/shaft-corpus            # camera-only swings are first-class
@@ -184,7 +184,7 @@ change; never diff across hosts** (CPU vs CUDA pose differs; [L-58](../guidance/
 
 - Tracker is vision-only (degrades cleanly with no `LeadHand` IMU) — **verified** + guarded by test.
 - `swinglab_run` + `score.py` run IMU-less out of the box; impact + session-type passthrough added to
-  `lab.py`/`core.py`; `lab.py synth --no-imu` provides the deterministic camera-only fixture.
+  `lab.py`/`core.py`; the camera-only check runs on an IMU-less corpus swing (`lab.py synth --no-imu` was retired in phase 3).
 - Markup already labels shaft line + P7 impact.
 - **Detector accuracy work** is tracked separately in
   [`shaft_detection_phase2_plan.md`](../../docs/implementation/shaft_detection_phase2_plan.md):

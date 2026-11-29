@@ -72,6 +72,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import parity_common as pc  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, ".."))          # tools/, for pp_swingdoc (a copy on the share has it beside HERE)
+from pp_swingdoc import copy_sessions, SwingDocError  # noqa: E402
 
 CORE = ["PACK:core", "NORMS:norms", "FLIGHT_NORMS:flight_norms", "CONTEXTS:contexts", "SCREENS:screens",
         "DRILLS:drills", "GATE_WORDS:gate_words", "REFERENCES:references"]
@@ -137,33 +139,28 @@ def mac_half(a, pset, run_dir):
     meta["binaries"] = {n: binary_info(p) for n, p in bins.items()}
     meta["seconds"] = {}
 
-    # 1. copy
+    # 1. copy: each session whole, and each athlete's record (athlete.json: refactor 4-c; with --athlete-files
+    # every other plain file in the athlete folder too), through the owners (pp_swingdoc.copy_sessions)
     t0 = time.time()
-    sessions, athletes, copy_s = [], [], {}
-    for s in pset["sessions"]:
-        src = os.path.join(a.library, *s["path"].split("/"))
-        dst = os.path.join(lib, *s["path"].split("/"))
-        ts = time.time()
-        shutil.copytree(src, dst, symlinks=True)
-        copy_s[s["path"]] = round(time.time() - ts, 1)
-        sessions.append(dst)
+    try:
+        copied = copy_sessions([os.path.join(a.library, *s["path"].split("/")) for s in pset["sessions"]], lib,
+                               athlete_files=a.athlete_files)
+    except SwingDocError as e:
+        log("refusing: the copy into %s was refused (%s)" % (lib, e))
+        if os.path.exists(lib):
+            shutil.rmtree(lib)
+        return 2
+    sessions, athletes = copied["sessions"], []
+    for dst in sessions:
         ad = os.path.dirname(dst)
         if ad not in athletes:
             athletes.append(ad)
-        log("copied  %-55s %5.1f s" % (s["path"], copy_s[s["path"]]))
-    athlete_files = []
-    for ad in athletes:
-        src_ad = os.path.join(a.library, os.path.relpath(ad, lib))
-        for name in sorted(os.listdir(src_ad)):
-            sp = os.path.join(src_ad, name)
-            # athlete.json always (the athlete's record: refactor 4-c); every other plain file with --athlete-files
-            if (name == "athlete.json" or a.athlete_files) and os.path.isfile(sp) and not os.path.islink(sp):
-                shutil.copy2(sp, os.path.join(ad, name))
-                athlete_files.append(os.path.relpath(os.path.join(ad, name), lib).replace(os.sep, "/"))
-                log("copied  %s" % athlete_files[-1])
+        log("copied  %s" % os.path.relpath(dst, lib).replace(os.sep, "/"))
+    athlete_files = [os.path.relpath(f, lib).replace(os.sep, "/") for f in copied["athleteFiles"]]
+    for f in athlete_files:
+        log("copied  %s" % f)
     meta["athleteFiles"] = athlete_files
     meta["seconds"]["copy"] = round(time.time() - t0, 1)
-    meta["seconds"]["copyPerSession"] = copy_s
 
     # the fallback for an unmigrated library: a copy of the given settings, with the session copies (deleted with them)
     ini_args = []
@@ -408,7 +405,14 @@ def analysis_half(a, pset, run_dir):
 
 
 def main():
-    if sys.argv[1:] == ["--self-test"]:
+    # --self-test is a check of the swing-failure rule and nothing else: alone it runs, and with a label or any other
+    # option it is refused, so a self-test can never become a real run (it once did: `x --self-test` copied the
+    # library's sessions into the share's scratch; parity_baseline_cli_test).
+    if "--self-test" in sys.argv[1:]:
+        if sys.argv[1:] != ["--self-test"]:
+            print("parity_baseline: --self-test takes no label and no other option (it checks the swing-failure rule "
+                  "and runs nothing)", file=sys.stderr)
+            return 2
         return self_test()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("label", help="run name (e.g. stageG-<sha>) or a run folder path")
@@ -429,7 +433,8 @@ def main():
     ap.add_argument("--only", nargs="+", metavar="ID", help="analysis: just these swing ids (a smoke test)")
     ap.add_argument("--keep-results", action="store_true", help="analysis: keep <label>/analysis/")
     ap.add_argument("--digest-only", action="store_true", help="analysis: re-digest a kept tree")
-    ap.add_argument("--self-test", action="store_true", help="check the swing-failure rule and exit")
+    ap.add_argument("--self-test", action="store_true",
+                    help="check the swing-failure rule and exit; alone only (main() refuses it with anything else)")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds one tool run may take (default %(default)s)")
     a = ap.parse_args()
 

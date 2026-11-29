@@ -12,7 +12,7 @@
 //   1. diagnostics.json is read through its one reader (Stores/session_diagnostics_files.h). One that
 //      cannot be read, or that a newer build saved, is left exactly as it is and the session is SKIPPED.
 //   2. diagnostics.json is COPIED to diagnostics.json.<tag> (default tag pre-regrade; never overwritten:
-//      refuses if present) — SessionDiagnosticsFiles::backupDiagnostics, through the session's files. The
+//      refuses if present) — Session::backupDiagnostics, through the session's own repository. The
 //      live file stays where it is: there is no moment without one.
 //   3. THE GOLFER'S INPUT IS NOT IN THE CACHE (refactor step 2.5, audit H-04). It lives in session_input.json
 //      and on each shot's review, which this tool never touches. A session written before step 2.5 still has
@@ -102,28 +102,21 @@
 #include "DomainModel/rule_data.h"
 #include "DomainModel/session.h"
 #include "DomainModel/session_diagnostics.h"
-#include "Stores/firing_reader_store.h"
-#include "Stores/recording_loader.h"
-#include "Stores/swing_paths.h"
-#include "Stores/swing_store.h"        // SwingStore::loadParts: the recorded athlete id (5.3c)
-#include "Stores/swing_store_repository.h"
-#include "../../src/Stores/rule_data_install.h"
-#include "Stores/session_diagnostics_files.h"
-#include "Stores/session_store.h"          // SessionStore::fileSaysInProgress (D11)
-#include "Stores/athlete_store.h"          // the athletes, from the library (refactor 4-c, J-61)
+#include "DomainModel/shot.h"
+#include "DomainModel/tool_files_port.h"
+#include "Gui/diagnostics/diag_parallel_run.h"   // parallel::formOf: the dump's form P
+#include "../entry/tool_entry.h"                 // the sessions, their athletes and their owners (phase 3)
 #include "Diagnostics/derived/shot_factors.h"
 #include "Core/PpMessageLog.h"
 #include "parity_json.h"
 
 #include <QCoreApplication>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
-#include <QSettings>
 #include <QStringList>
 
 #include <algorithm>
@@ -159,340 +152,37 @@ DumpEntry dumpEntry(const QString &dir, const QString &status, QVariantMap body,
 
 // ── --engine new: the new owner, headless, over a scratch library ──────────────────────────────────────────────
 
-// Whose a session is: the athlete's id and record, and where they were read (`from`: "athlete.json" or "ini").
-// `recorded`: for a golfer file's golfer, what the session's swings record of the id when it is not the entry's (an alias
-// of it, or an id the file does not list), in words; empty otherwise.
-struct AthleteSeen { pinpoint::AthleteId id; pinpoint::AthleteRecord record; QString from; QString recorded; };
-
-// THE FALLBACK (an unmigrated library): the record for a session's athlete from a copy of the app's settings
-// ([athletes]/<uuid>/name, dob, sex): the one whose sanitised name is the athlete folder's name, else the one named in
-// the session folder's name (the corpus). A null id: the ini names no record for it (the caller refuses the session).
-AthleteSeen athleteFromIni(const QString &sessionDir, const QString &ini)
+// THE IDS A CORPUS GOLFER'S SWINGS RECORD (refactor 5.3c; REVIEW-5.3 R1): each swing document's `athlete.uuid`, read
+// through its Shot, set against the golfer athletes.json names — its own id, or one of its `aliases` (the same golfer
+// captured under another machine's record), or neither (matched by name). In words, for the graded line; empty when all
+// record the golfer's own id. Read only.
+QString recordedWords(pinpoint::Session &s, const pinpoint::AthleteId &id, const QString &name, const QStringList &aliases)
 {
-    using namespace pinpoint;
-    const QString athleteFolder = QFileInfo(QFileInfo(sessionDir).absolutePath()).fileName();
-    const QString sessionName   = QFileInfo(sessionDir).fileName();
-    AthleteSeen out;
-    if (!ini.isEmpty()) {
-        QSettings s(ini, QSettings::IniFormat);
-        s.beginGroup(QStringLiteral("athletes"));
-        QString match;
-        for (const QString &uuid : s.childGroups()) {
-            const QString token = SwingPaths::sanitise(s.value(uuid + QStringLiteral("/name")).toString());
-            if (token.isEmpty()) continue;
-            if (token == athleteFolder || sessionName.contains(QLatin1Char('_') + token + QLatin1Char('_'))) {
-                match = uuid;
-                if (token == athleteFolder) break;
-            }
-        }
-        if (!match.isEmpty()) {
-            out.id = AthleteId::fromString(match);
-            out.record.name = s.value(match + QStringLiteral("/name")).toString();
-            out.record.dob  = s.value(match + QStringLiteral("/dob")).toString();
-            out.record.sex  = s.value(match + QStringLiteral("/sex")).toString();
-        }
-        s.endGroup();
+    QStringList recorded;
+    for (pinpoint::Shot *shot : s.shots()) {
+        const QString r = QJsonDocument::fromJson(shot->documentText()).object().value(QStringLiteral("athlete")).toObject()
+                              .value(QStringLiteral("uuid")).toString();
+        if (!pinpoint::AthleteId::fromString(r).isNull() && !recorded.contains(r)) recorded << r;
     }
-    return out;   // no record: a null id — never an athlete of the folder's name (a golfer is never pooled)
+    recorded.sort();
+    QStringList viaAlias, unlisted;
+    for (const QString &r : recorded)
+        if (r != id.toString()) (aliases.contains(r) ? viaAlias : unlisted) << r;
+    QStringList words;
+    if (!viaAlias.isEmpty())
+        words << QStringLiteral("its swings record %1, an alias of %2 in athletes.json: the same golfer")
+                     .arg(viaAlias.join(QStringLiteral(", ")), name);
+    if (!unlisted.isEmpty())
+        words << QStringLiteral("its swings record %1, which athletes.json does not list for %2 (matched by name)")
+                     .arg(unlisted.join(QStringLiteral(", ")), name);
+    return words.join(QStringLiteral("; "));
 }
-
-// The athlete ids a session's swings record: each swing document's `athlete.uuid`, the header its capture wrote (the
-// document's root alone, no chunk read). Read only; for the golfer file's alias check below (refactor 5.3c).
-QStringList recordedAthleteIds(const QString &sessionDir)
-{
-    using namespace pinpoint;
-    QStringList out;
-    for (const QString &w : SwingPaths::swingFolders(sessionDir)) {
-        const AthleteId id = AthleteId::fromString(SwingStore::loadParts(QDir(sessionDir).filePath(w), {})
-                                                       .value(QStringLiteral("athlete")).toObject()
-                                                       .value(QStringLiteral("uuid")).toString());
-        if (!id.isNull() && !out.contains(id.toString())) out << id.toString();
-    }
-    out.sort();
-    return out;
-}
-
-// THE GOLFER FILE BESIDE THE SESSION (refactor 5.3): `athletes.json` in the folder that holds the session, for a folder
-// of several golfers' sessions that has no athlete.json (the corpus, `corpus/swings/`). Schema `pinpoint.athletes/1`:
-//
-//   { "schema": "pinpoint.athletes/1",
-//     "athletes": [ { "athleteId": "<uuid>", "name": "Nick Henn", "sex": "male", "dob": "",
-//                     "aliases": [ "<uuid>", … ] (optional) }, … ] }
-//
-// `aliases` (refactor 5.3c; REVIEW-5.3 R1)[^alias]: other ids the golfer's swings record, captured under another machine's
-// record of the same golfer. The entry is still matched by name and the session graded as `athleteId`; an alias only
-// tells the tool that swings recording it are the same golfer, and the graded line says so. A recorded id that is
-// neither the entry's nor an alias is said too (not refused: the name decides, as before).
-//
-// An entry names a session when its sanitised name (SwingPaths::sanitise: "Nick-Henn") is the athlete folder's name, or
-// sits between underscores in the session folder's name (2026-10-20_Nick-Henn_Wrist_01): the ini fallback's rule. A null
-// id when the file is absent, unreadable, a newer schema's, names no entry for the session, or names more than one — the
-// caller then refuses the session. Read only.
-AthleteSeen athleteFromGolferFile(const QString &sessionDir, QString *problem = nullptr)
-{
-    using namespace pinpoint;
-    const QString athleteDir    = QFileInfo(sessionDir).absolutePath();
-    const QString athleteFolder = QFileInfo(athleteDir).fileName();
-    const QString sessionName   = QFileInfo(sessionDir).fileName();
-    const QString path          = QDir(athleteDir).filePath(QStringLiteral("athletes.json"));
-    AthleteSeen out;
-    QFile f(path);
-    if (!f.exists()) return out;
-    QJsonParseError pe;
-    const QJsonDocument doc = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll(), &pe) : QJsonDocument();
-    const QJsonObject root = doc.object();
-    const QString schema = root.value(QStringLiteral("schema")).toString();
-    if (!doc.isObject() || schema != QLatin1String("pinpoint.athletes/1")) {
-        if (problem)
-            *problem = schema.startsWith(QLatin1String("pinpoint.athletes/"))
-                ? QStringLiteral("athletes.json is %1, a newer build's").arg(schema)
-                : QStringLiteral("athletes.json cannot be read");
-        return out;
-    }
-    QList<QJsonObject> matches;
-    for (const QJsonValue &v : root.value(QStringLiteral("athletes")).toArray()) {
-        const QJsonObject e = v.toObject();
-        const QString token = SwingPaths::sanitise(e.value(QStringLiteral("name")).toString());
-        if (token.isEmpty() || AthleteId::fromString(e.value(QStringLiteral("athleteId")).toString()).isNull()) continue;
-        if (token == athleteFolder || sessionName.contains(QLatin1Char('_') + token + QLatin1Char('_')))
-            matches << e;
-    }
-    if (matches.size() > 1) {
-        if (problem) *problem = QStringLiteral("athletes.json names %1 golfers for it").arg(matches.size());
-        return out;
-    }
-    if (matches.size() == 1) {
-        const QJsonObject &e = matches.first();
-        out.id          = AthleteId::fromString(e.value(QStringLiteral("athleteId")).toString());
-        out.record.name = e.value(QStringLiteral("name")).toString();
-        out.record.sex  = e.value(QStringLiteral("sex")).toString();
-        out.record.dob  = e.value(QStringLiteral("dob")).toString();
-        out.from        = QStringLiteral("athletes.json");
-        QStringList aliases;
-        for (const QJsonValue &v : e.value(QStringLiteral("aliases")).toArray())
-            if (const AthleteId a = AthleteId::fromString(v.toString()); !a.isNull()) aliases << a.toString();
-        QStringList viaAlias, unlisted;
-        for (const QString &r : recordedAthleteIds(sessionDir))
-            if (r != out.id.toString()) (aliases.contains(r) ? viaAlias : unlisted) << r;
-        QStringList words;
-        if (!viaAlias.isEmpty())
-            words << QStringLiteral("its swings record %1, an alias of %2 in athletes.json: the same golfer")
-                         .arg(viaAlias.join(QStringLiteral(", ")), out.record.name);
-        if (!unlisted.isEmpty())
-            words << QStringLiteral("its swings record %1, which athletes.json does not list for %2 (matched by name)")
-                         .arg(unlisted.join(QStringLiteral(", ")), out.record.name);
-        out.recorded = words.join(QStringLiteral("; "));
-    }
-    return out;
-}
-
-// A CORPUS RUN FREEZES NO CLUB BASELINE (refactor 5.3, review fix). A session whose athlete came from athletes.json sits in
-// a folder of several golfers' sessions (corpus/swings), where its Athlete finds no earlier session of its own: its
-// index is its name's folder under the library (SessionStore::athleteFolder), which a flat folder is not. A baseline
-// frozen there would be empty, and a frozen baseline is never computed again (DEC-46), so the session's usual numbers
-// would be lost for good. So such a session's repository is the store with its club baseline closed: an existing
-// club_baseline.json is read as it is; a missing one reads as present but not usable (SessionDiagnostics then grades
-// with no baseline, as a session without one, and freezes nothing); a write is refused. Everything else is the store.
-class NoFreezeSessions final : public pinpoint::SessionRepository
-{
-public:
-    explicit NoFreezeSessions(pinpoint::SessionStore &s) : m(s) {}
-    using Id = pinpoint::SessionId;
-    pinpoint::SessionStartResult start(const pinpoint::SessionOwner &o, const QString &t, const QString &n) override { return m.start(o, t, n); }
-    Id todaysSession(const pinpoint::SessionOwner &o, const QString &t) override { return m.todaysSession(o, t); }
-    pinpoint::WriteResult resume(const Id &id, const QString &t) override { return m.resume(id, t); }
-    pinpoint::WriteResult end(const Id &id) override { return m.end(id); }
-    QList<pinpoint::SessionIndexEntry> enumerate(const pinpoint::SessionOwner &o) override { return m.enumerate(o); }
-    std::optional<pinpoint::SessionIndexEntry> open(const Id &id) const override { return m.open(id); }
-    Id openFolder(const QString &f, const pinpoint::AthleteId &a = {}) override { return m.openFolder(f, a); }
-    pinpoint::ShotRef openSwingFolder(const QString &f, const pinpoint::AthleteId &a = {}) override { return m.openSwingFolder(f, a); }
-    pinpoint::SwingAllocation allocateSwing(const Id &id) override { return m.allocateSwing(id); }
-    QList<pinpoint::ShotRef> shots(const Id &id) const override { return m.shots(id); }
-    QString swingFolder(const pinpoint::ShotRef &r) const override { return m.swingFolder(r); }
-    bool folderPresent(const Id &id) const override { return m.folderPresent(id); }
-    pinpoint::SessionArchiveResult archive(const Id &id, const pinpoint::SessionArchiveOptions &o,
-                                           const pinpoint::SessionArchiveProgress &p = {}) override { return m.archive(id, o, p); }
-    pinpoint::SessionArchiveResult restore(const Id &id, const pinpoint::SessionArchiveProgress &p = {}) override { return m.restore(id, p); }
-    pinpoint::SessionArchiveJob archiveJob(const Id &id, const pinpoint::SessionArchiveOptions &o) override { return m.archiveJob(id, o); }
-    void archiveLanded(const Id &id) override { m.archiveLanded(id); }
-    pinpoint::WriteResult trash(const Id &id, QString *w = nullptr) override { return m.trash(id, w); }
-    pinpoint::WriteResult moveToAthlete(const Id &id, const pinpoint::SessionOwner &to, QString *f = nullptr) override { return m.moveToAthlete(id, to, f); }
-    pinpoint::WriteResult trashShot(const pinpoint::ShotRef &r, QString *w = nullptr) override { return m.trashShot(r, w); }
-    pinpoint::WriteResult withdrawSwing(const pinpoint::ShotRef &r) override { return m.withdrawSwing(r); }
-    pinpoint::DiagnosticsRead readDiagnostics(const Id &id) override { return m.readDiagnostics(id); }
-    pinpoint::WriteResult writeDiagnostics(const Id &id, const QJsonObject &s, const QJsonObject &l, const QJsonObject &f,
-                                           pinpoint::DiagnosticsRead::State *st = nullptr) override { return m.writeDiagnostics(id, s, l, f, st); }
-    pinpoint::WriteResult backupDiagnostics(const Id &id, const QString &t, QString *b = nullptr) override { return m.backupDiagnostics(id, t, b); }
-    pinpoint::WriteResult setAsideDiagnostics(const Id &id, QString *a = nullptr) override { return m.setAsideDiagnostics(id, a); }
-    pinpoint::SessionInputRead readSessionInput(const Id &id) override { return m.readSessionInput(id); }
-    pinpoint::WriteResult writeSessionInput(const Id &id, const pinpoint::SessionInput &i) override { return m.writeSessionInput(id, i); }
-    pinpoint::JsonFileRead readClubBaseline(const Id &id) override
-    {
-        pinpoint::JsonFileRead r = m.readClubBaseline(id);
-        if (!r.exists) {   // none frozen: read as there but not usable, so nothing is computed or frozen in its place
-            r.exists = true;
-            r.ok     = false;
-            r.error  = QStringLiteral("club baseline not frozen: corpus run");
-        }
-        return r;
-    }
-    pinpoint::WriteResult writeClubBaseline(const Id &, const QJsonObject &) override
-    {
-        return { pinpoint::WriteResult::Status::Failed, QStringLiteral("club baseline not frozen: corpus run") };
-    }
-    pinpoint::JsonFileRead readWorkOns(const Id &id) override { return m.readWorkOns(id); }
-    pinpoint::WriteResult writeWorkOns(const Id &id, const QJsonObject &r) override { return m.writeWorkOns(id, r); }
-    std::function<pinpoint::JsonFileRead()> deferredReadWorkOns(const Id &id) override { return m.deferredReadWorkOns(id); }
-
-private:
-    pinpoint::SessionStore &m;
-};
-
-class NewEngine
-{
-public:
-    // `parallelReader` (refactor 3.7-0): the app's parallel-run reader (pinpoint::parallel::doors's: parse a miss,
-    // write no sidecar) in place of the default one, which writes the sidecars it rebuilds.
-    explicit NewEngine(QString ini, bool parallelReader = false) : m_ini(std::move(ini))
-    {
-        m_store.setOsTrashForTest(false);   // a scratch library: nothing goes to the real Trash
-        m_recordings = std::make_unique<pinpoint::SwingStoreRecordingRepository>(m_store);
-        m_reader     = std::make_shared<pinpoint::SwingStoreRecordingReader>(m_store);
-        m_firing     = parallelReader
-                         ? pinpoint::parallel::doors(nullptr, nullptr, nullptr, m_store, *m_recordings).reader
-                         : std::shared_ptr<const pinpoint::FiringReader>(
-                               std::make_shared<const pinpoint::SwingStoreFiringReader>(m_store, *m_recordings));
-        m_receiver   = std::make_unique<pinpoint::WorkReceiver>([this](const pinpoint::WorkAddress &a) {
-            const pinpoint::SessionId id = pinpoint::SessionId::fromString(a.owner);
-            for (auto &it : m_libraries)
-                if (pinpoint::Session *s = it.second->loadedSession(id)) return pinpoint::diagnosticsWorkTarget(s, a);
-            for (auto &it : m_athletes)
-                if (pinpoint::Session *s = it.second->loadedSession(id)) return pinpoint::diagnosticsWorkTarget(s, a);
-            return pinpoint::diagnosticsWorkTarget(nullptr, a);
-        });
-    }
-    ~NewEngine() { m_athletes.clear(); m_libraries.clear(); }
-
-    // Whose `dir` is: the athlete folder's athlete.json, through the athlete repository over the folder that holds it
-    // (refactor 4-c, J-61); else athletes.json beside the session (refactor 5.3); else the ini's record (the fallback for
-    // an unmigrated library). Null — and `why` says so — when none names one. Reads only: list() and load() write
-    // nothing (AthleteRepository's rule).
-    pinpoint::Athlete *libraryAthlete(const QString &dir)
-    {
-        using namespace pinpoint;
-        const QString athleteDir = QDir::cleanPath(QFileInfo(dir).absolutePath());
-        const QString root       = QDir::cleanPath(QFileInfo(athleteDir).absolutePath());
-        auto it = m_libraries.find(root);
-        if (it == m_libraries.end()) {
-            auto store = std::make_unique<AthleteStore>([root] { return root; }, &m_store);
-            store->setOsTrashForTest(false);
-            store->setShotDoors({ m_recordings.get(), m_reader });
-            store->setDiagnosticsDoors(doors());
-            it = m_libraries.emplace(root, std::move(store)).first;
-        }
-        for (const AthleteId &id : it->second->list()) {
-            Athlete *a = it->second->load(id);
-            // athlete.json only: a settings record (an unmigrated athlete) is this machine's, never the tool's to read.
-            if (a && a->source() == Athlete::Source::Library && QDir::cleanPath(a->folder()) == athleteDir)
-                return a;
-        }
-        return nullptr;
-    }
-    bool resolve(const QString &dir, AthleteSeen *who, QString *why)
-    {
-        if (pinpoint::Athlete *a = libraryAthlete(dir)) {
-            if (who) *who = AthleteSeen{ a->id(), a->record(), QStringLiteral("athlete.json") };
-            return true;
-        }
-        QString fileProblem;
-        if (const AthleteSeen file = athleteFromGolferFile(dir, &fileProblem); !file.id.isNull()) {
-            if (who) *who = file;
-            return true;
-        }
-        const AthleteSeen seen = athleteFromIni(dir, m_ini);
-        if (!seen.id.isNull()) {
-            if (who) { *who = seen; who->from = QStringLiteral("ini"); }
-            return true;
-        }
-        if (why) {
-            const QString folder = QFileInfo(QFileInfo(dir).absolutePath()).fileName();
-            *why = m_ini.isEmpty()
-                ? QStringLiteral("no athlete.json in %1, no athletes.json beside it and no --athletes-ini names its athlete: "
-                                 "refused, so no golfer is pooled").arg(folder)
-                : QStringLiteral("neither %1/athlete.json, athletes.json beside it nor --athletes-ini names its athlete: "
-                                 "refused, so no golfer is pooled").arg(folder);
-            if (!fileProblem.isEmpty()) *why += QStringLiteral(" (%1)").arg(fileProblem);
-        }
-        return false;
-    }
-
-    pinpoint::Session *open(const QString &dir, AthleteSeen *who)
-    {
-        using namespace pinpoint;
-        AthleteSeen seen;
-        if (!resolve(dir, &seen, nullptr)) return nullptr;
-        if (who) *who = seen;
-        if (Athlete *a = libraryAthlete(dir)) return a->sessionAt(dir);   // the library's own Athlete (FILE-ATH-01)
-        // The fallbacks: an Athlete made here from athletes.json's record (5.3) or the ini's (as before 4-c). Its index is
-        // its own token's folder, which a flat folder of several golfers is not: so no earlier session is pooled into its
-        // club baseline (3.10 review B1). An athletes.json golfer's repository freezes none (NoFreezeSessions): graded
-        // with no baseline, as under the old engine, and no empty one frozen for good.
-        const QString folder = QFileInfo(dir).absolutePath();
-        const QString key = seen.id.toString() + QLatin1Char('|') + folder;
-        auto it = m_athletes.find(key);
-        if (it == m_athletes.end()) {
-            // A corpus golfer (athletes.json): the store with its club baseline closed (NoFreezeSessions, above).
-            SessionRepository *repo = seen.from == QLatin1String("athletes.json")
-                                          ? static_cast<SessionRepository *>(&m_noFreeze) : &m_store;
-            auto a = std::make_unique<Athlete>(nullptr, repo, seen.id);
-            a->setStored(seen.record, folder, SessionOwner{ seen.id, seen.record.name, QFileInfo(folder).absolutePath() },
-                         Athlete::Source::Library, false);
-            a->setShotDoors({ m_recordings.get(), m_reader });
-            a->setDiagnosticsDoors(doors());
-            it = m_athletes.emplace(key, std::move(a)).first;
-        }
-        return it->second->sessionAt(dir);
-    }
-    void release(pinpoint::Session *s)
-    {
-        if (!s || !s->athlete()) return;
-        s->athlete()->releaseSession(s->id());   // what it kept is written first; a sweep holds one at a time (Q-18)
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    }
-    const pinpoint::SessionStore &store() const { return m_store; }
-
-private:
-    pinpoint::DiagnosticsDoors doors()
-    {
-        using namespace pinpoint;
-        DiagnosticsDoors d;
-        d.receiver     = m_receiver.get();
-        d.ruleData     = RuleData::installed();
-        d.reader       = m_firing;
-        d.synchronous  = true;    // §4.4 step 11 (R-HL-2)
-        d.persist      = true;    // into the session NAMED: a scratch copy (the tool's own warning)
-        // with persist, work_ons.json (the typed summary, DEC-192) is written too: its one writer (step 3.6)
-        d.rebuild      = true;    // every shot fired again, the ratchet replayed from Cold
-        d.attach       = &SessionDiagnostics::attach;
-        return d;
-    }
-
-    QString                                                     m_ini;
-    pinpoint::SessionStore                                      m_store;
-    NoFreezeSessions                                            m_noFreeze{ m_store };   // athletes.json's sessions
-    std::unique_ptr<pinpoint::SwingStoreRecordingRepository>    m_recordings;
-    std::shared_ptr<pinpoint::SwingStoreRecordingReader>        m_reader;
-    std::shared_ptr<const pinpoint::FiringReader>               m_firing;
-    std::unique_ptr<pinpoint::WorkReceiver>                     m_receiver;
-    std::map<QString, std::unique_ptr<pinpoint::Athlete>>       m_athletes;    // athletes.json's and the ini's; destroyed before the receiver
-    std::map<QString, std::unique_ptr<pinpoint::AthleteStore>>  m_libraries;   // by library root; likewise
-};
 
 // D7's check (DEC-172), per athlete: each session's earlier sessions, from their summaries and from their ledgers.
 struct D7Session {
     QString athleteKey, name;
     pinpoint::analysis::SessionPlace place;
-    std::vector<pinpoint::analysis::ClubWindow> windows;   // read back from the work_ons.json written
+    std::vector<pinpoint::analysis::ClubWindow> windows;   // the summary its owner keeps (work_ons.json's content)
     pinpoint::analysis::ClubDistanceSession ledger;      // the rows as diagnostics.json holds them, the corrections
 };
 
@@ -552,9 +242,6 @@ void printUsage(FILE *to)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    // The packs and norms: this process's one RuleData, over the files the PINPOINT_CORE_* seams name
-    // (refactor step 3.2). Made here, on the main thread, before anything grades.
-    pinpoint::installProcessRuleData();
     // A headless tool echoes the app log (PpMessageLog.h): the model reports through ppWarn — an
     // unreadable club baseline, a ledger set aside — and nothing else in this process reads it.
     PpMessageLog::instance()->setEchoToStderr(true);
@@ -599,13 +286,31 @@ int main(int argc, char **argv)
     // into another's sessions, for good. Since refactor 4-c (J-61) they come from the library's athlete.json files, then
     // (5.3) athletes.json beside the session, the ini only as the last fallback; a session none names is refused below,
     // before its folder is written. An ini named but missing is refused here, before any folder is read or written.
-    if (newEngine && !athletesIni.isEmpty() && !QFileInfo(athletesIni).isFile()) {
+    // THE TOOLS' ONE ENTRY (phase 3), twice: one opens each session to back its ledger up (writes, no diagnostics); the
+    // other is the regrade, each session's own SessionDiagnostics, headless, every shot fired again and its files written
+    // (persist), a corpus golfer's club baseline closed. Both refuse a session in progress (D11) unless
+    // --allow-in-progress, and a session whose athlete no source names (3.10 review B1). The packs and norms: this
+    // process's one RuleData (the PINPOINT_CORE_* seams), made by the entry on the main thread before anything grades.
+    pinpoint::tools::ToolEntryOptions bo;
+    bo.write               = true;
+    bo.allowInProgress     = allowInProgress;
+    bo.requireKnownAthlete = true;
+    bo.athletesIni         = athletesIni;
+    bo.ruleData            = true;
+    pinpoint::tools::ToolEntryOptions ro = bo;
+    ro.diagnostics              = pinpoint::tools::ToolEntryOptions::Diagnostics::Persist;
+    ro.rebuild                  = true;   // every shot fired again, the ratchet replayed from Cold
+    ro.writeSummary             = true;   // work_ons.json (the typed summary, DEC-192): its one writer (step 3.6)
+    ro.closeGolferListBaselines = true;   // a corpus golfer freezes no club baseline (refactor 5.3)
+    pinpoint::tools::ToolEntry backupEntry(bo);
+    pinpoint::tools::ToolEntry regrade(ro);
+    const pinpoint::ToolFilesPort &files = backupEntry.files();
+    Q_UNUSED(parallelReader)   // the parallel run's reader (no sidecar written) is the entry's, always, since phase 3
+    if (newEngine && !athletesIni.isEmpty() && !files.inputExists(athletesIni)) {
         std::fprintf(stderr, "regrade_ledger: --athletes-ini %s is not a file. Nothing was read or written.\n",
                      qPrintable(athletesIni));
         return 2;
     }
-    std::unique_ptr<NewEngine> ng;
-    if (newEngine) ng = std::make_unique<NewEngine>(athletesIni, parallelReader);
     std::vector<D7Session> d7;
     if (!dumpPath.isEmpty()) {
         if (const QStringList missing = parity::missingContent(); !missing.isEmpty()) {
@@ -624,135 +329,131 @@ int main(int argc, char **argv)
 
     int failures = 0;
     for (const QString &raw : dirs) {
-        const QString dir = QDir(raw).absolutePath();
-        if (!QDir(dir).exists()) {
+        const QString dir = QFileInfo(raw).absoluteFilePath();
+        if (!files.inputExists(dir, /*folder=*/true)) {
             std::printf("%-48s SKIP  no such directory\n", qPrintable(QFileInfo(dir).fileName()));
             dump.push_back(dumpEntry(dir, QStringLiteral("skipped"), {}, QStringLiteral("no such directory")));
             ++failures;
             continue;
         }
         using pinpoint::DiagnosticsRead;
-        using pinpoint::SessionDiagnosticsFiles;
         const QString name = QFileInfo(dir).fileName();
-        if (!allowInProgress && pinpoint::SessionStore::fileSaysInProgress(dir)) {
-            std::printf("%-48s SKIP  %s\n", qPrintable(name), qPrintable(pinpoint::SessionStore::inProgressRefusal(dir)));
-            dump.push_back(dumpEntry(dir, QStringLiteral("skipped"), {}, QStringLiteral("in progress (D11)")));
+        // THE SESSION, THROUGH ITS OWNER (the entry): refused in progress (D11) or when the golfer is not known (3.10
+        // review B1), before its ledger is backed up or anything is written.
+        QString why;
+        pinpoint::Session *pre = backupEntry.session(dir, &why);
+        if (!pre) {
+            const bool inProgress = why.contains(QLatin1String("in progress"));
+            std::printf("%-48s SKIP  %s\n", qPrintable(name), qPrintable(why));
+            dump.push_back(dumpEntry(dir, QStringLiteral("skipped"), {},
+                                     inProgress ? QStringLiteral("in progress (D11)") : QStringLiteral("its athlete is not known")));
             ++failures;
             continue;
-        }
-        // THE GOLFER MUST BE KNOWN (3.10 review B1; refactor 4-c, 5.3): a session whose athlete neither the library's
-        // athlete.json, athletes.json beside it nor --athletes-ini names is refused here, before its ledger is backed up
-        // or anything is written.
-        if (newEngine) {
-            QString why;
-            if (!ng->resolve(dir, nullptr, &why)) {
-                std::printf("%-48s SKIP  %s\n", qPrintable(name), qPrintable(why));
-                dump.push_back(dumpEntry(dir, QStringLiteral("skipped"), {}, QStringLiteral("its athlete is not known")));
-                ++failures;
-                continue;
-            }
         }
         bool hadLedger = false;
         QString backup;
         QJsonObject carried;          // the older golfer keys of the file, as they stood (J-33)
-        const DiagnosticsRead before = SessionDiagnosticsFiles::readDiagnostics(dir);
+        const DiagnosticsRead before = pre->readDiagnostics();
         if (before.exists()) {
             if (before.state != DiagnosticsRead::State::Read) {
-                const QString why = before.state == DiagnosticsRead::State::Newer
-                                        ? QStringLiteral("diagnostics.json was %1").arg(before.error)
-                                        : QStringLiteral("diagnostics.json cannot be read (%1)").arg(before.error);
-                std::printf("%-48s SKIP  %s — left as it is\n", qPrintable(name), qPrintable(why));
+                const QString w = before.state == DiagnosticsRead::State::Newer
+                                      ? QStringLiteral("diagnostics.json was %1").arg(before.error)
+                                      : QStringLiteral("diagnostics.json cannot be read (%1)").arg(before.error);
+                std::printf("%-48s SKIP  %s — left as it is\n", qPrintable(name), qPrintable(w));
                 dump.push_back(dumpEntry(dir, QStringLiteral("skipped"), {},
                                          before.state == DiagnosticsRead::State::Newer
                                              ? QStringLiteral("diagnostics.json is a newer build's")
                                              : QStringLiteral("diagnostics.json cannot be read")));
+                backupEntry.release(pre);
                 ++failures;
                 continue;
             }
-            const pinpoint::WriteResult b = SessionDiagnosticsFiles::backupDiagnostics(dir, tag, &backup);
+            // The ledger set aside first, by its Session (Session::backupDiagnostics; the owner, 29 Nov 2026).
+            const pinpoint::WriteResult b = pre->backupDiagnostics(tag, &backup);
             if (!b.ok()) {
-                const bool exists = QFileInfo::exists(backup);
+                const bool exists = b.error.contains(QLatin1String("already exists"));
                 std::printf("%-48s SKIP  %s\n", qPrintable(name),
-                            exists ? qPrintable(QStringLiteral("%1 already exists — pick another --tag").arg(QFileInfo(backup).fileName()))
+                            exists ? qPrintable(b.error.chopped(1) + QStringLiteral(" — pick another --tag"))
                                    : qPrintable(QStringLiteral("could not back the ledger up (%1)").arg(b.error)));
                 dump.push_back(dumpEntry(dir, QStringLiteral("skipped"), {},
                                          exists ? QStringLiteral("backup already exists")
                                                 : QStringLiteral("could not back the ledger up")));
+                backupEntry.release(pre);
                 ++failures;
                 continue;
             }
             hadLedger = true;
             carried = before.envelope.legacyGolferInput;
         }
+        backupEntry.release(pre);
 
-        if (newEngine) {
-            // ── The new owner (run P) ──
-            AthleteSeen who;
-            pinpoint::Session *s = ng->open(dir, &who);
-            pinpoint::SessionDiagnostics *d = s ? s->diagnostics() : nullptr;
-            if (!d) {
-                std::printf("%-48s SKIP  the new owner could not open the session\n", qPrintable(name));
-                dump.push_back(dumpEntry(dir, QStringLiteral("skipped"), {}, QStringLiteral("the new owner could not open it")));
-                ++failures;
-                continue;
-            }
-            d->flush();
-            const pinpoint::analysis::SessionDiagnosis *dg = d->diagnosis();
-            std::printf("%-48s %s  shots %2d  stage %-11s patterns %2d  (new owner: %llu asks, %llu reductions, %lld ms, "
-                        "cohort %s %s, athlete from %s)\n",
-                        qPrintable(name), hadLedger ? "REGRADED" : "GRADED  ", int(d->keptShots().size()),
-                        dg ? qPrintable(pinpoint::parallel::formOf(*d).value(QStringLiteral("stage")).toString()) : "-",
-                        dg ? int(dg->patterns.size()) : 0, (unsigned long long)d->asks().size(),
-                        (unsigned long long)d->counts().reductions, (long long)d->lastReductionMs(),
-                        who.record.sex.isEmpty() ? "-" : qPrintable(who.record.sex),
-                        who.record.dob.isEmpty() ? "-" : qPrintable(who.record.dob), qPrintable(who.from));
-            if (dg && !dg->patterns.isEmpty())
-                std::printf("%-48s   patterns: %s\n", "", qPrintable(dg->patterns.join(QLatin1Char(' '))));
-            if (!who.recorded.isEmpty())
-                std::printf("%-48s   %s\n", "", qPrintable(who.recorded));
-            if (who.from == QLatin1String("athletes.json")
-                && !QFileInfo::exists(QDir(dir).filePath(QStringLiteral("club_baseline.json"))))
-                std::printf("%-48s   club baseline not frozen: corpus run (graded with no baseline)\n", "");
-            const DiagnosticsRead now = SessionDiagnosticsFiles::readDiagnostics(dir);
-            const bool wrote = d->counts().writes > 0 && now.parsed() && !now.envelope.ledger.isEmpty();
-            if (!wrote) {
-                std::printf("%-48s WARN  no diagnostics.json was written by the new owner\n", qPrintable(name));
-                ++failures;
-            } else if (!carried.isEmpty() && now.envelope.legacyGolferInput != carried) {
-                std::printf("%-48s WARN  the golfer's input did not survive the new owner's write\n", qPrintable(name));
-                ++failures;
-            }
-            // D7: what the summary written holds, read back through its one reader, and the ledger it sits beside.
-            {
-                D7Session e;
-                e.athleteKey = who.id.toString() + QLatin1Char('|') + QFileInfo(dir).absolutePath();
-                e.name = name;
-                const auto entry = ng->store().open(s->id());
-                e.place = pinpoint::analysis::SessionPlace{ name, entry ? entry->identity.localDay() : QDate(), 0 };
-                bool ok = false;
-                const pinpoint::analysis::SessionResults back = pinpoint::analysis::sessionResultsFromJson(
-                    SessionDiagnosticsFiles::readWorkOns(dir).root, pinpoint::analysis::SessionResultsRead::Strict, &ok);
-                if (!ok || !back.hasGrowth)
-                    std::printf("%-48s WARN  work_ons.json does not read back with its DEC-192 keys\n", qPrintable(name));
-                e.windows = back.clubWindows;
-                e.ledger.folder = name;
-                e.ledger.day    = e.place.day;
-                e.ledger.shots  = now.parsed() ? pinpoint::analysis::fromJson(now.envelope.ledger)
-                                               : std::vector<pinpoint::analysis::ShotRecord>{};
-                for (const int swing : d->keptShots())
-                    if (const pinpoint::KeptShot *k = d->kept(swing); k && k->derived && !k->derived->corrections.empty())
-                        e.ledger.corrections.insert(swing, k->derived->corrections);
-                d7.push_back(std::move(e));
-            }
-            if (!dumpPath.isEmpty()) {
-                QVariantMap body = pinpoint::parallel::formOf(*d).toVariantMap();
-                body.insert(QStringLiteral("ledgerWritten"), wrote);
-                dump.push_back(dumpEntry(dir, hadLedger ? QStringLiteral("regraded") : QStringLiteral("graded"), body));
-            }
-            ng->release(s);
+        // ── The new owner (run P) ──
+        pinpoint::Session *s = regrade.session(dir, &why);
+        pinpoint::SessionDiagnostics *d = s ? s->diagnostics() : nullptr;
+        if (!d) {
+            std::printf("%-48s SKIP  the new owner could not open the session\n", qPrintable(name));
+            dump.push_back(dumpEntry(dir, QStringLiteral("skipped"), {}, QStringLiteral("the new owner could not open it")));
+            ++failures;
             continue;
         }
-
+        d->flush();
+        pinpoint::Athlete *athlete = regrade.athleteOf(s);
+        const pinpoint::AthleteRecord who = athlete ? athlete->record() : pinpoint::AthleteRecord{};
+        const QString from = regrade.athleteSource(s);
+        const pinpoint::analysis::SessionDiagnosis *dg = d->diagnosis();
+        std::printf("%-48s %s  shots %2d  stage %-11s patterns %2d  (new owner: %llu asks, %llu reductions, %lld ms, "
+                    "cohort %s %s, athlete from %s)\n",
+                    qPrintable(name), hadLedger ? "REGRADED" : "GRADED  ", int(d->keptShots().size()),
+                    dg ? qPrintable(pinpoint::parallel::formOf(*d).value(QStringLiteral("stage")).toString()) : "-",
+                    dg ? int(dg->patterns.size()) : 0, (unsigned long long)d->asks().size(),
+                    (unsigned long long)d->counts().reductions, (long long)d->lastReductionMs(),
+                    who.sex.isEmpty() ? "-" : qPrintable(who.sex), who.dob.isEmpty() ? "-" : qPrintable(who.dob),
+                    qPrintable(from));
+        if (dg && !dg->patterns.isEmpty())
+            std::printf("%-48s   patterns: %s\n", "", qPrintable(dg->patterns.join(QLatin1Char(' '))));
+        if (from == QLatin1String("athletes.json")) {
+            if (const QString recorded = recordedWords(*s, athlete ? athlete->id() : pinpoint::AthleteId(), who.name,
+                                                       regrade.athleteAliases(s));
+                !recorded.isEmpty())
+                std::printf("%-48s   %s\n", "", qPrintable(recorded));
+            if (!d->holdsClubBaseline())
+                std::printf("%-48s   club baseline not frozen: corpus run (graded with no baseline)\n", "");
+        }
+        const DiagnosticsRead now = s->readDiagnostics();
+        const bool wrote = d->counts().writes > 0 && now.parsed() && !now.envelope.ledger.isEmpty();
+        if (!wrote) {
+            std::printf("%-48s WARN  no diagnostics.json was written by the new owner\n", qPrintable(name));
+            ++failures;
+        } else if (!carried.isEmpty() && now.envelope.legacyGolferInput != carried) {
+            std::printf("%-48s WARN  the golfer's input did not survive the new owner's write\n", qPrintable(name));
+            ++failures;
+        }
+        // D7: the summary its owner keeps (work_ons.json's content, DEC-192), and the ledger it sits beside.
+        {
+            D7Session e;
+            e.athleteKey = (athlete ? athlete->id().toString() : QString()) + QLatin1Char('|') + QFileInfo(dir).absolutePath();
+            e.name = name;
+            const auto entry = s->entry();
+            e.place = pinpoint::analysis::SessionPlace{ name, entry ? entry->identity.localDay() : QDate(), 0 };
+            const pinpoint::analysis::SessionResults back = d->summary();
+            if (!back.hasGrowth)
+                std::printf("%-48s WARN  the session's summary carries no DEC-192 growth keys\n", qPrintable(name));
+            e.windows = back.clubWindows;
+            e.ledger.folder = name;
+            e.ledger.day    = e.place.day;
+            e.ledger.shots  = now.parsed() ? pinpoint::analysis::fromJson(now.envelope.ledger)
+                                           : std::vector<pinpoint::analysis::ShotRecord>{};
+            for (const int swing : d->keptShots())
+                if (const pinpoint::KeptShot *k = d->kept(swing); k && k->derived && !k->derived->corrections.empty())
+                    e.ledger.corrections.insert(swing, k->derived->corrections);
+            d7.push_back(std::move(e));
+        }
+        if (!dumpPath.isEmpty()) {
+            QVariantMap body = pinpoint::parallel::formOf(*d).toVariantMap();
+            body.insert(QStringLiteral("ledgerWritten"), wrote);
+            dump.push_back(dumpEntry(dir, hadLedger ? QStringLiteral("regraded") : QStringLiteral("graded"), body));
+        }
+        regrade.release(s);   // what it kept is written first; a sweep holds one at a time (Q-18)
     }
 
     // D7's check (DEC-172; run P case 7): for every session, the club baseline as of its day from the earlier
@@ -792,11 +493,11 @@ int main(int argc, char **argv)
             { QStringLiteral("dumpVersion"), 2 },
             { QStringLiteral("form"),        QStringLiteral("P") },
             { QStringLiteral("engine"),      engine },
-            { QStringLiteral("content"),     parity::contentHashes() },
+            { QStringLiteral("content"),     parity::contentHashes(files) },
             { QStringLiteral("sessions"),    sessions },
         };
         QString why;
-        if (!parity::writeFile(dumpPath, parity::toCanonicalJson(root), &why)) {
+        if (!parity::writeFile(files, dumpPath, parity::toCanonicalJson(root), &why)) {
             std::fprintf(stderr, "regrade_ledger: could not write the dump %s (%s)\n", qPrintable(dumpPath), qPrintable(why));
             return 1;
         }

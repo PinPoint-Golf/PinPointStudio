@@ -13,8 +13,10 @@ For each known counterfeit it asserts v3 does NOT re-emit it:
   counterfeit_check.py --v3-out <dir with sNN/faceon_swing_v3.csv>
       [--session-root <maps clipmeta swingDir for the s01 truth check>]
 """
-import argparse, csv, json, math, os
+import argparse, csv, json, math, os, sys
 import numpy as np
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import truth, SwingDocError  # noqa: E402
 
 # (swing, description, frames, constraint, rule)
 #   rule "abstain_addr" -> no band/ray in phase 'addr' among <frames>
@@ -38,7 +40,7 @@ def load_v3(v3out, s):
 
 
 def s01_truth(session_root):
-    # s01 clipmeta swingDir -> truth.json
+    # s01 clipmeta swingDir -> its shot's markup truth
     cm = json.load(open("/mnt/swingdata/corpus/shaftlab/lab/tape_20260705/s01/clipmeta.json"))
     sd = cm["swingDir"]
     if session_root:
@@ -46,11 +48,14 @@ def s01_truth(session_root):
         if sd.startswith(a):
             sd = b + sd[len(a):]
     tt = np.array(cm["t_us"], float)
-    tj = os.path.join(sd, "truth.json")
-    if not os.path.exists(tj):
+    try:
+        tj = truth(sd)
+    except SwingDocError:
+        return None
+    if tj is None:
         return None
     out = {}
-    for e in json.load(open(tj))["shaft"]:
+    for e in tj["shaft"]:
         f = int(np.argmin(np.abs(tt - e["t_us"])))
         out[f] = math.degrees(e["theta"]) % 360
     return out

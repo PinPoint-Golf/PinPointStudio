@@ -1,5 +1,8 @@
 # PinPoint Studio — Pipeline Validation, Tuning & Refinement (Academic Reference)
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `make_synth*.py`, `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Status:** Reference for execution (2026-06-26). Supersedes the *external-reference* decision in
 `corpus_v1_validation_plan.md` §5/§10, and re-frames the work as a **three-corpus progression** with
 explicit **statistical power / sample-size** reasoning per stage.

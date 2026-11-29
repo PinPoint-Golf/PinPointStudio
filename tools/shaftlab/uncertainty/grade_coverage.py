@@ -94,9 +94,10 @@ def compare_roots(ra, rb, ids, drop):
     for sw in ids:
         for fn in FILES:
             pa, pb = os.path.join(ra, sw, fn), os.path.join(rb, sw, fn)
-            if fn == "result.json":
-                pa, pb = sc.result_path(os.path.join(ra, sw)) or pa, sc.result_path(os.path.join(rb, sw)) or pb
-            A, B = load_any(pa), load_any(pb)
+            if fn == "result.json":   # the run's answer: the newer of result.json and an older tree's run document
+                A, B = sc.load_result(os.path.join(ra, sw)), sc.load_result(os.path.join(rb, sw))
+            else:
+                A, B = load_any(pa), load_any(pb)
             if A is None and B is None:
                 continue
             if (A is None) != (B is None):
@@ -157,7 +158,7 @@ def synth_rows(root, ids):
         rp = sc.result_path(os.path.join(root, sw))
         if not T or not T.get("shaft") or not rp:
             continue
-        sy = json.load(open(rp, encoding="utf-8"))["analysis"].get("club", {}).get("synth", [])
+        sy = sc.load_result(rp)["analysis"].get("club", {}).get("synth", [])
         if len(sy) < 3:
             continue
         ts = [s["t_us"] for s in sy]
@@ -225,7 +226,7 @@ def lean_rows(root, ids):
         rp = sc.result_path(os.path.join(root, sw))
         if not T or not T.get("shaft") or not rp or "p7_s" not in T.get("events", {}):
             continue
-        A = json.load(open(rp, encoding="utf-8"))["analysis"]
+        A = sc.load_result(rp)["analysis"]
         m = metric(A, "impactShaftLean")
         ps = phase_sample(m, IMPACT)
         if not ps:
@@ -259,7 +260,7 @@ def lm_rows(root, ids, key, lmkey):
         rp = sc.result_path(os.path.join(root, sw))
         if not lm or not rp:
             continue
-        ps = phase_sample(metric(json.load(open(rp, encoding="utf-8"))["analysis"], key), IMPACT)
+        ps = phase_sample(metric(sc.load_result(rp)["analysis"], key), IMPACT)
         if not ps:
             continue
         out.append({"swing": sw, "value": ps["value"], "truth": lm["value"], "sig": ps.get("sigma"),
@@ -297,7 +298,7 @@ def moved(ra, rb, ids, keys):
         pa, pb = sc.result_path(os.path.join(ra, sw)), sc.result_path(os.path.join(rb, sw))
         if not pa or not pb:
             continue
-        A = json.load(open(pa, encoding="utf-8"))["analysis"]; B = json.load(open(pb, encoding="utf-8"))["analysis"]
+        A = sc.load_result(pa)["analysis"]; B = sc.load_result(pb)["analysis"]
         for k in keys:
             a, b = phase_sample(metric(A, k), IMPACT), phase_sample(metric(B, k), IMPACT)
             va, vb = (a or {}).get("value"), (b or {}).get("value")
@@ -329,7 +330,7 @@ def synth_err_by_region(root, ids):
         if not T or not T.get("shaft") or not rp:
             continue
         ev = T.get("events", {})
-        sy = json.load(open(rp, encoding="utf-8"))["analysis"].get("club", {}).get("synth", [])
+        sy = sc.load_result(rp)["analysis"].get("club", {}).get("synth", [])
         if len(sy) < 3:
             continue
         ts = [s["t_us"] for s in sy]; th = [math.degrees(s["theta"]) for s in sy]
@@ -353,7 +354,7 @@ def p7_theta_err(root, ids):
         T = sc.load_truth(sw); rp = sc.result_path(os.path.join(root, sw))
         if not T or not T.get("shaft") or not rp or "p7_s" not in T.get("events", {}):
             continue
-        club = json.load(open(rp, encoding="utf-8"))["analysis"].get("club", {})
+        club = sc.load_result(rp)["analysis"].get("club", {})
         p7 = next((p for p in club.get("positions", []) if p.get("p") == 7), None)
         t7 = T["events"]["p7_s"] * 1e6
         mk = min(T["shaft"], key=lambda q: abs(q["t_us"] - t7))
@@ -398,8 +399,8 @@ def main():
             pa, pb = sc.result_path(os.path.join(a.seqsig_off or a.sigma, sw)), sc.result_path(os.path.join(a.seqsig, sw))
             if not pa or not pb:
                 continue
-            ka = json.load(open(pa, encoding="utf-8"))["analysis"].get("kinematicSequence", {})
-            kb = json.load(open(pb, encoding="utf-8"))["analysis"].get("kinematicSequence", {})
+            ka = sc.load_result(pa)["analysis"].get("kinematicSequence", {})
+            kb = sc.load_result(pb)["analysis"].get("kinematicSequence", {})
             fa = (ka.get("order"), ka.get("verdict"), [n.get("placed") for n in ka.get("nodes", [])])
             fb = (kb.get("order"), kb.get("verdict"), [n.get("placed") for n in kb.get("nodes", [])])
             if fa != fb:
@@ -429,7 +430,7 @@ def main():
     for sw in ids:
         rp = sc.result_path(os.path.join(a.sigma, sw))
         if rp:
-            kap_now = json.load(open(rp, encoding="utf-8"))["analysis"].get("club", {}).get("synthKappa")
+            kap_now = sc.load_result(rp)["analysis"].get("club", {}).get("synthKappa")
             if kap_now:
                 break
     if srows:

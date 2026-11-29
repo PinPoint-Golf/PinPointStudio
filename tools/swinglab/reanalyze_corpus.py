@@ -7,8 +7,9 @@ ReanalysisController's "re-analyse all shown" (production defaults, analysis
 block replaced, capture/streams/review preserved). Sequential on purpose:
 each swing's ViTPose pass runs at physical-core thread count.
 
-BACK UP the swing.json set before a sweep — write-back rewrites the source
-documents (`tar czf backup.tgz <root>/*/swing_*/swing.json`).
+BACK UP before a sweep — write-back rewrites the source documents (through each
+Shot): take a scratch copy of the sessions first (pp_swingdoc.copy_sessions into the
+share's scratch), never a backup inside the library.
 
 Usage: reanalyze_corpus.py CORPUS_ROOT [--bin SWINGLAB_RUN] [--only SUBSTR]
 

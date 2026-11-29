@@ -1,5 +1,8 @@
 # Improving FLIR image clarity
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `raw_reencode`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 17 Oct 2026. Covers the two cabin Chameleon3s (CM3-U3-13Y3C: 17453937 face-on, 18277032 DTL)
 and every step a frame takes from the sensor to the screen and the saved clip. It was prompted by
 Mark's observation that Swing Catalyst (SC), run on the cabin PC with the same cameras, looked

@@ -106,9 +106,11 @@
 //       strings stripped). No allow-list line: the list refuses one.
 //   A13 THE OWNERSHIP LINT, LOCKED BY SCOPE (non-negotiable 3; the shot-ownership plan's phase 2b). A shot's files are
 //       read and written only through its Shot, so outside their owners (src/DomainModel, src/Stores, the composition
-//       root Gui/main.cpp, the safe write's own home Core/atomic_write.{h,cpp}, which defines AtomicFile and atomicWrite
-//       (the owner, 29 Nov 2026), and for Python tools/pp_swingdoc.py) nothing names the means to reach them. The rest
-//       of src/Core is scanned like any folder. Six checks:
+//       root Gui/main.cpp, the tools' one composition root tools/entry/tool_entry.cpp, which constructs the stores and
+//       does nothing else (the owner, 29 Nov 2026: Q2), the safe write's own home Core/atomic_write.{h,cpp}, which
+//       defines AtomicFile and atomicWrite (the owner, 29 Nov 2026), and for Python tools/pp_swingdoc.py) nothing names
+//       the means to reach them. The rest of src/Core, and the rest of tools/entry, are scanned like any folder. Seven
+//       checks:
 //         writers       the recording repository (RecordingRepository, SwingStoreRecordingRepository), the split
 //                       writers (SwingVideoWriter, SensorStreamWriter, BallTrackWriter, CaptureWriters), the atomic
 //                       write (AtomicFile, atomicWrite*) or std::filesystem (<filesystem> included), in code
@@ -120,15 +122,24 @@
 //                       context property)
 //         folder()      a C++ file that calls a domain object's folder() (Shot::folder() among them) and also opens
 //                       a file: any of A5(a)'s access, AtomicFile, std::filesystem, SwingStore or SwingDoc*
-//         Python        a Python file other than tools/pp_swingdoc.py spelling a shot file's name in a string: the
-//                       document (swing.ppsw, swing.json, *.ppsw), its sidecars (swing_summary.json,
-//                       swing_phasegrid.json), the truth (truth.json, truth_dtl.json), thumb.jpg, *.ballbase.f32
+//         file names    a C++ or QML string spelling a shot file's name (shotFileNameRe(), as the Python check reads it)
+//         Python        a Python file other than tools/pp_swingdoc.py (and any tests/ folder's: their own fixtures)
+//                       spelling a shot file's name in a string: the document (swing.ppsw, swing.json, *.ppsw), its
+//                       sidecars (swing_summary.json, swing_phasegrid.json), the truth (truth.json, truth_dtl.json),
+//                       thumb.jpg, *.ballbase.f32; importing ppswing (a second reader of the document); or reaching a
+//                       shot's MEDIA itself: a media name (*.raw, <Face-On|DTL>.mp4, a bare .mp4 to search with) or a
+//                       stream's 'file' key (a subscript or a get). Media is AN EXCEPTION FOR PYTHON TOOLS ONLY (the
+//                       owner, 29 Nov 2026: Q7): pp_swingdoc.media(swing, stream, part), the read-only path the Shot
+//                       hands out from its own stream entry; never a precedent for the app.
+//       THE MEDIA LOCK (the same ruling). Shot::mediaPath hands that path to the Python bridge alone: a call of
+//       mediaPath anywhere in src/ or tools/ but tools/swingdoc/pps_swingdoc.cpp (and the owners that define it) fails.
 //       THE SCOPES. ownershipScopes() places every folder (src/<dir>/, src/Gui/<dir>/, tools/<dir>/, tools/'s own
 //       files as "tools/"): each check is LOCKED there (zero findings, and NO allow-list line, exception or named file:
 //       readAllowList() refuses an A13 line) or PENDING, named with the phase of the shot-ownership plan that cleans it.
 //       Pending scopes are not checked yet; one that scans clean fails until it is locked, so the locked set only
 //       grows. A folder with no row fails (a new folder is placed on purpose), and so does a row with no files.
-//       src/ Python is locked everywhere; tools/ C++ is not read until phase 3 locks it.
+//       src/ Python is locked everywhere. Since phase 3 every tools/ folder is locked, C++, QML and Python, but the two
+//       that phase 7 deletes (tools/migrate, tools/storage).
 //
 // THE RING TABLE. A file's ring is its directory's (dirRings(), longest prefix wins) unless it is
 // named in fileRings(), which exists because four directories straddled rings (03 §2) — Analysis,
@@ -175,8 +186,9 @@
 //     handed to another file that opens it is not seen there (the path identities, #224). The QML check knows the
 //     names main.cpp hands a Stores object out under (`x.name = &var`, a context property); a Stores object handed to
 //     QML another way (another object's Q_PROPERTY returning it) is not seen. The Python check reads single-line
-//     string literals only: a name built by concatenation, one in a triple-quoted string, or media found by its
-//     extension (.mp4, .raw) is not seen.
+//     string literals only: a name built by concatenation or one in a triple-quoted string is not seen. Its media names
+//     are the store's (<camera>.raw, and the two cameras' <Face-On|DTL>.mp4): a video named for another camera alias is
+//     not seen, nor a stream's file key read another way (a variable key, getattr).
 //
 //   cmake --build build/tests --target architecture_lint_test -j 6
 //   ctest --test-dir build/tests -R '^architecture_lint_test$' --output-on-failure
@@ -634,6 +646,8 @@ const QVector<StoreHeader> &storeHeaders()
         { "Stores/swing_paths", false },              { "Stores/swing_store", true },
         { "Stores/swing_store_repository", true },    { "Stores/swing_video_writer", false },
         { "Stores/swing_zip_exporter", false },       { "Stores/video_encoder", false },
+        // A tool's own inputs and outputs and the --out guard (the shot-ownership plan's phase 3).
+        { "Stores/tool_files", false },
     };
     return t;
 }
@@ -1023,12 +1037,23 @@ int countRule(const QVector<Finding> &fs, const char *rule)
 }
 
 // ── A13: the ownership lint, locked by scope (the shot-ownership plan's phase 2b) ───────────────────────────────
-enum OwnCheck { OwnWriters, OwnSwingStore, OwnStoreHeaders, OwnQml, OwnFolder, OwnCppChecks, OwnPython = OwnCppChecks };
+enum OwnCheck { OwnWriters, OwnSwingStore, OwnStoreHeaders, OwnQml, OwnFolder, OwnFileNames, OwnCppChecks, OwnPython = OwnCppChecks };
 
 const char *ownCheckName(int c)
 {
-    static const char *n[] = { "writers", "SwingStore", "store headers", "QML", "folder()", "Python" };
+    static const char *n[] = { "writers", "SwingStore", "store headers", "QML", "folder()", "file names", "Python" };
     return c >= 0 && c <= OwnPython ? n[c] : "?";
+}
+
+// A shot file's name, as a string spells it (the file names check in C++ and QML, and the Python check): the document
+// (swing.ppsw, swing.json, *.ppsw), its sidecars (swing_summary.json, swing_phasegrid.json), the truth (truth.json,
+// truth_dtl.json), thumb.jpg, *.ballbase.f32.
+const QRegularExpression &shotFileNameRe()
+{
+    static const QRegularExpression re(QStringLiteral(
+        R"((?:^|[/\\*])(?:swing\.ppsw|swing\.json|swing_summary\.json|swing_phasegrid\.json|truth\.json|truth_dtl\.json|)"
+        R"(thumb\.jpg)$|\.ppsw$|\.ballbase\.f32$)"));
+    return re;
 }
 
 // The phases of the shot-ownership plan a pending scope may wait on (its scope table; phase 7 is step 3.0).
@@ -1039,79 +1064,93 @@ bool isOwnershipPhase(const QString &p)
     return t.contains(p);
 }
 
-// THE SCOPES. One row per folder that holds C++ or QML under src/: each of the five C++/QML checks LOCKED ("", zero
-// findings and nothing to excuse one) or PENDING, the phase of the shot-ownership plan that cleans it. A row is never
-// a file, a count or a reason, and the locked set only grows: a pending check that scans clean fails until its row says
-// "". Outside every row, the owners themselves: src/DomainModel, src/Stores, the composition root Gui/main.cpp, and the
-// safe write's own home, Core/atomic_write (that file pair only: the rest of Core/ has its row).
+// THE SCOPES. One row per folder that holds C++ or QML under src/ and under tools/ (phase 3): each of the six C++/QML
+// checks LOCKED ("", zero findings and nothing to excuse one) or PENDING, the phase of the shot-ownership plan that
+// cleans it. A row is never a file, a count or a reason, and the locked set only grows: a pending check that scans clean
+// fails until its row says "". Outside every row, the owners themselves: src/DomainModel, src/Stores, the composition
+// root Gui/main.cpp, and the safe write's own home, Core/atomic_write (that file pair only: the rest of Core/ has its row).
 struct OwnScope {
     const char *scope;
-    const char *phase[OwnCppChecks];   // writers, SwingStore, store headers, QML, folder()
+    const char *phase[OwnCppChecks];   // writers, SwingStore, store headers, QML, folder(), file names
 };
 #define LOCKED ""
 const QVector<OwnScope> &ownershipScopes()
 {
     static const QVector<OwnScope> t{
-        //  scope                     writers  SwingStore store hdrs  QML     folder()
-        { "Analysis/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "App/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Audio/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Ball/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Body/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Buffer/",                { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Club/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Core/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Diagnostics/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/app/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/athlete/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/calibration/",       { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/cameras/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/charts/",            { LOCKED,  "4b",      "4b",       LOCKED, LOCKED } },
-        { "Gui/components/",        { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/diagnosticmodel/",   { LOCKED,  LOCKED,    "6",        LOCKED, LOCKED } },
-        { "Gui/diagnostics/",       { "4c",    "4c",      "4c",       LOCKED, "4c"   } },
-        { "Gui/home/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/imu/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/launchmonitor/",     { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/markup/",            { LOCKED,  "4a",      "4a",       LOCKED, LOCKED } },
-        { "Gui/media/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/monitor/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/print/",             { "4b",    LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/report/",            { "4b",    "4b",      "4b",       "4d",   "4b"   } },
-        { "Gui/review/",            { "4c",    LOCKED,    "4c",       LOCKED, LOCKED } },
-        { "Gui/session/",           { LOCKED,  LOCKED,    "5",        LOCKED, LOCKED } },
-        { "Gui/settings/",          { "5",     "5",       "5",        LOCKED, LOCKED } },
-        { "Gui/setup/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/shell/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/shot/",              { LOCKED,  "4a",      "4a",       "4d",   LOCKED } },
-        { "Gui/swing3d/",           { LOCKED,  "4a",      "4a",       LOCKED, LOCKED } },
-        { "Gui/theme/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/trust/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/typeset/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/variability/",       { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Gui/viz/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "IMU/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Kinematics/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "LaunchMonitor/",         { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "LLM/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Pose/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Ppcp/",                  { "6",     LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Secrets/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Skeleton3d/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "STT/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Timeline/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "TTS/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Update/",                { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Video/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Vocabulary/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
-        { "Wrist/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED } },
+        //  scope                     writers  SwingStore store hdrs  QML     folder() file names
+        { "Analysis/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "App/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Audio/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Ball/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Body/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Buffer/",                { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Club/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Core/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Diagnostics/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/app/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/athlete/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/calibration/",       { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/cameras/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/charts/",            { LOCKED,  "4b",      "4b",       LOCKED, LOCKED,  LOCKED } },
+        { "Gui/components/",        { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/diagnosticmodel/",   { LOCKED,  LOCKED,    "6",        LOCKED, LOCKED,  LOCKED } },
+        { "Gui/diagnostics/",       { "4c",    "4c",      "4c",       LOCKED, "4c",    LOCKED } },
+        { "Gui/home/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/imu/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/launchmonitor/",     { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/markup/",            { LOCKED,  "4a",      "4a",       LOCKED, LOCKED,  "4a"   } },
+        { "Gui/media/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/monitor/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/print/",             { "4b",    LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/report/",            { "4b",    "4b",      "4b",       "4d",   "4b",    LOCKED } },
+        { "Gui/review/",            { "4c",    LOCKED,    "4c",       LOCKED, LOCKED,  LOCKED } },
+        { "Gui/session/",           { LOCKED,  LOCKED,    "5",        LOCKED, LOCKED,  LOCKED } },
+        { "Gui/settings/",          { "5",     "5",       "5",        LOCKED, LOCKED,  LOCKED } },
+        { "Gui/setup/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/shell/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/shot/",              { LOCKED,  "4a",      "4a",       "4d",   LOCKED,  LOCKED } },
+        { "Gui/swing3d/",           { LOCKED,  "4a",      "4a",       LOCKED, LOCKED,  LOCKED } },
+        { "Gui/theme/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/trust/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/typeset/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/variability/",       { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/viz/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "IMU/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Kinematics/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "LaunchMonitor/",         { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "LLM/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Pose/",                  { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Ppcp/",                  { "6",     LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Secrets/",               { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Skeleton3d/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "STT/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Timeline/",              { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "TTS/",                   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Update/",                { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Video/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Vocabulary/",            { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Wrist/",                 { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        // tools/ (phase 3: the tools reach a shot's, session's and athlete's files only through Athlete, Session and
+        // Shot; tools/migrate/ and tools/storage/ are deleted by step 3.0, phase 7). Their tests/ folders are not read.
+        { "tools/camera/",          { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/diagnostics/",     { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/entry/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/launchmonitor/",   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/lm_flight_fit/",   { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/migrate/",         { "7",     "7",       "7",        LOCKED, LOCKED,  LOCKED } },
+        { "tools/probes/",          { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/session-report-mock/", { LOCKED, LOCKED, LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/storage/",         { "7",     "7",       "7",        LOCKED, LOCKED,  LOCKED } },
+        { "tools/swingdoc/",        { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/swinglab/",        { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "tools/typeset-harness/", { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
     };
     return t;
 }
 
 // The Python check's scopes under tools/ (tools/'s own files are "tools/"; tools/pp_swingdoc.py is the swing document's
-// one Python reader and outside every row). Python under src/ is locked everywhere. Phase 3 puts all of tools/ behind
-// Athlete, Session and Shot, C++ and Python; until then a folder whose Python is already clean is locked here.
+// one Python reader and outside every row). Python under src/ is locked everywhere. Phase 3 put all of tools/ behind
+// Athlete, Session and Shot, C++ and Python: every row is locked but tools/storage/, which phase 7 deletes.
 struct PyScope {
     const char *scope;
     const char *phase;
@@ -1119,29 +1158,35 @@ struct PyScope {
 const QVector<PyScope> &pythonScopes()
 {
     static const QVector<PyScope> t{
-        { "tools/", LOCKED },               { "tools/analysis/", LOCKED },    { "tools/balllab/", "3" },
-        { "tools/calsim/", LOCKED },        { "tools/diagnostics/", "3" }, { "tools/history/", LOCKED },
+        { "tools/", LOCKED },               { "tools/analysis/", LOCKED },    { "tools/balllab/", LOCKED },
+        { "tools/calsim/", LOCKED },        { "tools/diagnostics/", LOCKED }, { "tools/history/", LOCKED },
         { "tools/impactlab/", LOCKED },     { "tools/kinematics/", LOCKED }, { "tools/launchmonitor/", LOCKED },
-        { "tools/lm_flight_fit/", LOCKED }, { "tools/method/", LOCKED },   { "tools/metrics/", "3" },
-        { "tools/parity/", "3" },           { "tools/pose/", LOCKED },        { "tools/refactor/", LOCKED },
-        { "tools/session-report-mock/", "3" }, { "tools/shaftlab/", "3" }, { "tools/storage/", "3" },
-        { "tools/swinglab/", "3" },         { "tools/theme/", LOCKED },    { "tools/themes/", LOCKED },
-        { "tools/trunk/", "3" },            { "tools/typeset-harness/", LOCKED },
+        { "tools/lm_flight_fit/", LOCKED }, { "tools/method/", LOCKED },   { "tools/metrics/", LOCKED },
+        { "tools/parity/", LOCKED },        { "tools/pose/", LOCKED },        { "tools/refactor/", LOCKED },
+        // tools/storage/ holds only pps_convert_library and its verify_conversion.py: step 3.0 deletes both (5a25ec42).
+        { "tools/session-report-mock/", LOCKED }, { "tools/shaftlab/", LOCKED }, { "tools/storage/", "7" },
+        { "tools/swinglab/", LOCKED },      { "tools/theme/", LOCKED },    { "tools/themes/", LOCKED },
+        { "tools/trunk/", LOCKED },         { "tools/typeset-harness/", LOCKED },
     };
     return t;
 }
 #undef LOCKED
 
-// A file's scope (path under src/); empty for the owners, which no row holds.
+// A file's scope: a path under src/ (src/<dir>/, src/Gui/<dir>/), or under tools/ spelt "tools/…" (tools/<dir>/, and
+// tools/ for tools/'s own files); empty for the owners, which no row holds. The owners: src/DomainModel, src/Stores, the
+// app's composition root Gui/main.cpp, the tools' ONE composition root tools/entry/tool_entry.cpp (the owner, 29 Nov
+// 2026: construction only; its header, tool_entry.h, names no store and is checked in tools/entry/'s row), and the safe
+// write's home Core/atomic_write.{h,cpp}.
 QString ownScopeOf(const QString &rel)
 {
     if (rel.startsWith(QLatin1String("DomainModel/")) || rel.startsWith(QLatin1String("Stores/"))
-        || rel == QLatin1String("Gui/main.cpp")
+        || rel == QLatin1String("Gui/main.cpp") || rel == QLatin1String("tools/entry/tool_entry.cpp")
         || rel == QLatin1String("Core/atomic_write.h") || rel == QLatin1String("Core/atomic_write.cpp"))   // the safe write's home
         return QString();
     const QStringList p = rel.split(QLatin1Char('/'));
     if (p.size() < 2) return QString();
-    if (p.at(0) == QLatin1String("Gui") && p.size() > 2) return QStringLiteral("Gui/%1/").arg(p.at(1));
+    if ((p.at(0) == QLatin1String("Gui") || p.at(0) == QLatin1String("tools")) && p.size() > 2)
+        return QStringLiteral("%1/%2/").arg(p.at(0), p.at(1));
     return p.at(0) + QLatin1Char('/');
 }
 
@@ -1222,6 +1267,13 @@ QVector<Finding> ownershipFindings(const Source &s, const Tree &tree, int check,
             out.append({ QStringLiteral("A13"), lineAt(text, m.capturedStart()), m.captured(0) + why });
         }
     };
+    if (check == OwnFileNames) {   // C++ and QML alike: a shot file named in a string is a shot file opened by name
+        for (const auto &str : s.strings)
+            if (shotFileNameRe().match(str.second).hasMatch())
+                out.append({ QStringLiteral("A13"), str.first,
+                             QStringLiteral("\"%1\": a shot's file named outside its owners").arg(str.second) });
+        return out;
+    }
     if (check == OwnQml) {
         if (!s.qml || qmlNames.isEmpty()) return out;
         const QRegularExpression names(QStringLiteral(R"(\b(?:%1)\b)").arg(qmlNames.join(QLatin1Char('|'))));
@@ -1266,17 +1318,60 @@ QVector<Finding> ownershipFindings(const Source &s, const Tree &tree, int check,
 }
 
 // The Python check: a string spelling a shot file's name (the document, its sidecars, the truth, the thumbnail, the ball
-// baseline), so the script reaches the shot's files itself rather than through pp_swingdoc.py.
+// baseline), so the script reaches the shot's files itself rather than through pp_swingdoc.py; or an import of libppswing's
+// Python reader (`import ppswing`, `from ppswing …`), a second parser of the document (the owner, 29 Nov 2026).
 QVector<Finding> pythonFindings(const QString &text)
 {
-    static const QRegularExpression shotFile(QStringLiteral(
-        R"((?:^|[/\\*])(?:swing\.ppsw|swing\.json|swing_summary\.json|swing_phasegrid\.json|truth\.json|truth_dtl\.json|)"
-        R"(thumb\.jpg)$|\.ppsw$|\.ballbase\.f32$)"));
     QVector<Finding> out;
     for (const auto &str : pythonStrings(text))
-        if (shotFile.match(str.second).hasMatch())
+        if (shotFileNameRe().match(str.second).hasMatch())
             out.append({ QStringLiteral("A13"), str.first,
                          QStringLiteral("\"%1\": a shot's file reached outside pp_swingdoc.py").arg(str.second) });
+    static const QRegularExpression importPpswing(QStringLiteral(R"(^[ \t]*(?:import|from)[ \t]+ppswing\b)"),
+                                                  QRegularExpression::MultilineOption);
+    for (auto it = importPpswing.globalMatch(text); it.hasNext();) {
+        const auto m = it.next();
+        out.append({ QStringLiteral("A13"), lineAt(text, m.capturedStart()),
+                     QStringLiteral("imports ppswing: the swing document is read only through pp_swingdoc.py") });
+    }
+    // Media, an exception for Python tools ONLY (the owner, 29 Nov 2026: Q7): a shot's media file is reached only through
+    // pp_swingdoc.media(swing, stream, part), the path its Shot hands out. So a script may neither name one (a raw sidecar
+    // *.raw, a camera's <Face-On|DTL>.mp4, or a bare .mp4 suffix to search a shot's folder with) nor read a stream's 'file'
+    // key (a subscript or a get; a comment after '#' on the line is not read).
+    static const QRegularExpression mediaName(QStringLiteral(R"(\.raw$|^\*?\.mp4$|(?:^|[/\\])(?:Face-On|DTL)\.mp4$)"));
+    for (const auto &str : pythonStrings(text))
+        if (mediaName.match(str.second).hasMatch())
+            out.append({ QStringLiteral("A13"), str.first,
+                         QStringLiteral("\"%1\": a shot's media named outside pp_swingdoc.media").arg(str.second) });
+    static const QRegularExpression fileKey(QStringLiteral(R"(\[\s*(['"])file\1\s*\]|\.get\(\s*(['"])file\2)"));
+    for (auto it = fileKey.globalMatch(text); it.hasNext();) {
+        const auto m = it.next();
+        const qsizetype lineStart = text.lastIndexOf(QLatin1Char('\n'), m.capturedStart()) + 1;
+        if (text.mid(lineStart, m.capturedStart() - lineStart).contains(QLatin1Char('#'))) continue;
+        out.append({ QStringLiteral("A13"), lineAt(text, m.capturedStart()),
+                     QStringLiteral("a stream's 'file' key: a shot's media is reached only through pp_swingdoc.media") });
+    }
+    return out;
+}
+
+// A13's media lock (the owner, 29 Nov 2026: Q7, an exception for Python tools ONLY): Shot::mediaPath hands out a shot's
+// media path, for pps_swingdoc alone; a call anywhere else (src/ or tools/, comments and strings stripped) is a finding.
+// The owners that define it (src/DomainModel, src/Stores) and tools/swingdoc/pps_swingdoc.cpp are not scanned for it.
+bool mayCallMediaPath(const QString &rel)
+{
+    return rel.startsWith(QLatin1String("DomainModel/")) || rel.startsWith(QLatin1String("Stores/"))
+        || rel == QLatin1String("tools/swingdoc/pps_swingdoc.cpp");
+}
+QVector<Finding> mediaPathFindings(const Source &s)
+{
+    QVector<Finding> out;
+    static const QRegularExpression call(QStringLiteral(R"((?:->|\.)\s*mediaPath\s*\()"));
+    for (auto it = call.globalMatch(s.code); it.hasNext();) {
+        const auto m = it.next();
+        out.append({ QStringLiteral("A13"), lineAt(s.code, m.capturedStart()),
+                     QStringLiteral("calls mediaPath: a shot's media path is handed out for Python tools only (pps_swingdoc); "
+                                    "the app reaches media through the store") });
+    }
     return out;
 }
 
@@ -1573,6 +1668,44 @@ void selfTest()
               && pyScopeOf(QStringLiteral("render_icon.py")) == QLatin1String("tools/") && pyScopeOf(QStringLiteral("pp_swingdoc.py")).isEmpty(),
           QStringLiteral("A13's scopes: src/<dir>/ and src/Gui/<dir>/; tools/<dir>/ and tools/; the owners in none (Core/atomic_write.{h,cpp} alone, "
                          "not the rest of Core)"));
+    // Phase 3: tools/ C++ and QML are read, by folder; a shot file named in a C++ or QML string; Python importing ppswing.
+    check(ownScopeOf(QStringLiteral("tools/swinglab/src/swinglab_run.cpp")) == QLatin1String("tools/swinglab/")
+              && ownScopeOf(QStringLiteral("tools/probes/swing3d_panel.qml")) == QLatin1String("tools/probes/")
+              && ownScopeOf(QStringLiteral("tools/x.cpp")) == QLatin1String("tools/")
+              && ownScopeOf(QStringLiteral("tools/entry/tool_entry.cpp")).isEmpty()
+              && ownScopeOf(QStringLiteral("tools/entry/tool_entry.h")) == QLatin1String("tools/entry/")
+              && ownScopeOf(QStringLiteral("tools/entry/tool_entry_x.cpp")) == QLatin1String("tools/entry/"),
+          QStringLiteral("A13's tools scopes: tools/<dir>/ for a file under tools/ (its C++ and QML), tools/ for tools/'s own; the "
+                         "tools' one composition root, tools/entry/tool_entry.cpp alone, in none"));
+    check(own("tools/swinglab/src/x.cpp", QStringLiteral("#include \"../../../src/Stores/swing_paths.h\"\n#include \"swing_paths.h\"\n"
+                                                         "#include \"../../../src/Buffer/types.h\"\n"), OwnStoreHeaders) == 2,
+          QStringLiteral("A13 store headers under tools/: a src/Stores header by its path from tools/, or bare; passes another header"));
+    check(own("App/x.cpp", QStringLiteral("QFile f(d + \"/swing.ppsw\");\nauto t = QStringLiteral(\"truth_dtl.json\");\n"
+                                          "const char *k[] = { \"swing_phasegrid.json\", \"Face-On.ballbase.f32\" };\n"
+                                          "// \"swing.json\" in a comment\nauto r = \"result.json\";\nauto z = \"swing.ppsw.bak\";\n"), OwnFileNames) == 4
+              && own("Gui/x/PpY.qml", QStringLiteral("Item { property string p: dir + \"/thumb.jpg\" }\n"), OwnFileNames) == 1,
+          QStringLiteral("A13 file names: catches a shot file's name in a C++ or QML string (swing.ppsw, truth_dtl.json, the phase grid, "
+                         "a ball baseline, thumb.jpg); passes a comment, a run output and a longer name"));
+    check(pythonFindings(QStringLiteral("import ppswing\nfrom ppswing import load_swing\n# import ppswing\nimport ppswingx\n"
+                                        "x = 'import ppswing'\n    import ppswing as p\n")).size() == 3,
+          QStringLiteral("A13 Python: catches importing ppswing (import, from, indented); passes a comment, a string and a longer name"));
+    check(pythonFindings(QStringLiteral(
+              "v = os.path.join(d, st[\"file\"])\nw = st.get('file')\nx = st.get( \"file\", \"\")\n"
+              "for f in glob('*.raw'):\n    pass\nr = d + '/Face-On.mp4'\nq = 'DTL.raw'\np = '.mp4'\n"
+              "# st[\"file\"] in a comment\no = f\"{stem}_annotated.mp4\"\nj = '{sid}.raw.json'\nk = st[\"filename\"]\n"
+              "m = media(d, 'Face-On')\nh = [\"file\", \"serial\"]\n")).size() == 7,
+          QStringLiteral("A13 Python media (Python tools only, through pp_swingdoc.media): catches a stream's 'file' key "
+                         "(subscript, get) and a shot's media name (*.raw, <camera>.mp4, .mp4); passes a comment, a tool's own "
+                         "output name, a longer key, a list holding \"file\" and media()"));
+    check(mediaPathFindings(makeSource(QStringLiteral("Gui/replay/x.cpp"),
+                                       QStringLiteral("auto p = shot->mediaPath(alias, MediaPart::Video);\n"
+                                                      "// shot->mediaPath(a) in a comment\nauto s = \"mediaPath(\";\n"
+                                                      "auto q = shot.mediaPath (QStringLiteral(\"DTL\"), MediaPart::Raw);\n"
+                                                      "auto r = myMediaPath(x);\n"))).size() == 2
+              && mayCallMediaPath(QStringLiteral("tools/swingdoc/pps_swingdoc.cpp")) && !mayCallMediaPath(QStringLiteral("tools/swingdoc/pps_truth.cpp"))
+              && !mayCallMediaPath(QStringLiteral("Gui/shot/disk_replay_source.cpp")),
+          QStringLiteral("A13 media lock: catches a call of mediaPath (Python tools only: pps_swingdoc alone may); passes a "
+                         "comment, a string and a longer name"));
 }
 
 // ── The allow-list ─────────────────────────────────────────────────────────────────────────────
@@ -1828,7 +1961,28 @@ int main()
         QMap<QString, QVector<QPair<QString, Finding>>> found;   // "scope|check" → (file, finding)
         QSet<QString> seen;
         QStringList   unplacedScopes;
-        for (const auto &t : texts) {
+        // src/'s C++ and QML, then tools/'s (phase 3), spelt "tools/…"; tools/'s tests/, Testing/, third_party/ and build/
+        // folders are skipped as src/'s are.
+        QVector<QPair<QString, QString>> ownTexts = texts;
+        {
+            const QString toolsRoot = QStringLiteral(PP_TOOLS_ROOT);
+            QDirIterator  tit(toolsRoot, QDir::Files, QDirIterator::Subdirectories);
+            int           toolFiles = 0;
+            while (tit.hasNext()) {
+                const QString path = tit.next();
+                const QString rel  = QDir(toolsRoot).relativeFilePath(path);
+                bool          skip = false;
+                for (const QString &p : rel.split(QLatin1Char('/'))) skip = skip || skipParts.contains(p);
+                const QString ext = QFileInfo(rel).suffix();
+                if (skip || (!cppExt.contains(ext) && ext != QLatin1String("qml") && ext != QLatin1String("js"))) continue;
+                QFile f(path);
+                if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+                ownTexts.append({ QStringLiteral("tools/") + rel, QString::fromUtf8(f.readAll()) });
+                ++toolFiles;
+            }
+            check(toolFiles > 20, QStringLiteral("A13 the C++ and QML sources under tools/ were found and read (%1 files)").arg(toolFiles));
+        }
+        for (const auto &t : ownTexts) {
             const QString scope = ownScopeOf(t.first);
             if (scope.isEmpty()) continue;
             seen.insert(scope);
@@ -1842,7 +1996,17 @@ int main()
                     found[scope + QLatin1Char('|') + QString::number(c)].append({ t.first, fd });
         }
         for (const QString &u : unplacedScopes) std::printf("      %s\n", qPrintable(u));
-        check(unplacedScopes.isEmpty(), QStringLiteral("A13 every folder under src/ has a row in ownershipScopes() (a new folder is placed on purpose)"));
+        check(unplacedScopes.isEmpty(), QStringLiteral("A13 every folder under src/ and tools/ holding C++ or QML has a row in ownershipScopes() (a new folder is placed on purpose)"));
+        // THE MEDIA LOCK (Python tools only): nothing but pps_swingdoc calls Shot::mediaPath, in src/ or tools/. No row:
+        // locked everywhere.
+        QStringList mediaCalls;
+        for (const auto &t : ownTexts) {
+            if (mayCallMediaPath(t.first) || t.first.endsWith(QLatin1String(".qml")) || t.first.endsWith(QLatin1String(".js"))) continue;
+            for (const Finding &fd : mediaPathFindings(makeSource(t.first, t.second)))
+                mediaCalls << QStringLiteral("%1:%2  %3").arg(t.first).arg(fd.line).arg(fd.text);
+        }
+        for (const QString &m : mediaCalls) std::printf("      %s\n", qPrintable(m));
+        check(mediaCalls.isEmpty(), QStringLiteral("A13 media lock: only tools/swingdoc/pps_swingdoc.cpp calls mediaPath (Python tools only)"));
         QStringList emptyRows, badPhases;
         for (const OwnScope &o : ownershipScopes()) {
             if (!seen.contains(QLatin1String(o.scope))) emptyRows << QLatin1String(o.scope);

@@ -92,6 +92,11 @@ public:
     // composition root hands it this, so the session store reads no swing document itself. Any thread.
     static QDateTime captureEndOf(const QString &swingDir);
 
+    // A TOOL'S READ (the shot-ownership plan's phase 3; SessionStore::ToolAccess): set only by the tools' one composition
+    // root. Every write refuses (ReadOnly), before any lock is taken, so a read-only tool writes nothing into the corpus or
+    // the library, a lock file included. The app never sets it.
+    void setReadOnly(bool on) { m_readOnly = on; }
+
     // Tests: how long a write waits for another writer's lock (default FolderLock::kWaitMs).
     void setLockWaitForTest(int ms) { m_lockWaitMs = ms; }
 
@@ -100,7 +105,8 @@ public:
 
     // NOT A SHOT: a document a tool writes into its own output folder (SwingLab's result and
     // --doc-blocks scratch), through the same writer, so it is exactly what a library write would
-    // store. Never a library folder.
+    // store. Never a library folder: a folder that is a swing folder, or inside one, is refused (Failed; the --out
+    // guard's rule, ToolFiles::insideSwingFolder).
     static WriteResult writeOutsideLibrary(const QString &folder, const NewRecording &recording,
                                            const PersistOptions &options = {});
 
@@ -141,7 +147,8 @@ public:
 
     WriteResult writeArchiveStub(const ShotRef &shot, const QJsonObject &stub) override;
 
-    WriteResult writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json) override;
+    WriteResult writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json, const TruthReplaceRule &rule = {},
+                           bool *keptExisting = nullptr) override;
     QJsonObject truth(const ShotRef &shot, TruthView view) override;
 
     WriteResult backfillAnalysisContext(const ShotRef &shot, const AthleteRecordFacts &facts,
@@ -178,6 +185,7 @@ private:
     CaptureWriters     m_writers;
     OwnerOf            m_ownerOf;
     int                m_lockWaitMs = -1;   // -1: FolderLock::kWaitMs
+    bool               m_readOnly   = false;   // a tool's read (setReadOnly)
 };
 
 } // namespace pinpoint

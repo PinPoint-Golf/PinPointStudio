@@ -51,6 +51,8 @@ import theme_pca as tp  # noqa: E402
 import theme_summary as ts  # noqa: E402
 from theme_data import load_pack, load_table  # noqa: E402
 from theme_rng import SEED_BASE  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import session_diagnostics  # noqa: E402
 
 PA_SHUFFLES = 500
 BOOT = 500
@@ -60,7 +62,9 @@ TREND_SLOPE = 0.1
 
 
 def session_dirs(root):
-    return sorted(os.path.dirname(p) for p in glob.glob(os.path.join(root, "*", "diagnostics.json")))
+    """The sessions under root that hold a ledger, each read through its Session (pp_swingdoc)."""
+    return sorted(os.path.normpath(d) for d in glob.glob(os.path.join(root, "*", ""))
+                  if session_diagnostics(d) is not None)
 
 
 # ── strip ────────────────────────────────────────────────────────────────────────────────────────
@@ -102,8 +106,7 @@ def cmd_strip(src, dst):
     total = 0
     for d in dirs:
         name = os.path.basename(d)
-        with open(os.path.join(d, "diagnostics.json")) as f:
-            doc = json.load(f)
+        doc = session_diagnostics(d)
         os.makedirs(os.path.join(dst, name), exist_ok=True)
         out = os.path.join(dst, name, "diagnostics.json")
         with open(out, "w") as f:
@@ -111,7 +114,7 @@ def cmd_strip(src, dst):
         size = os.path.getsize(out)
         total += size
         print(f"  {name}: {len(doc['ledger']['shots'])} shots, "
-              f"{os.path.getsize(os.path.join(d, 'diagnostics.json')) / 1e6:.2f} MB -> {size / 1e6:.2f} MB")
+              f"{len(json.dumps(doc)) / 1e6:.2f} MB (as read) -> {size / 1e6:.2f} MB")
     pack = load_pack()
     copies = session_dirs(dst)
     assert [os.path.basename(d) for d in copies] == [os.path.basename(d) for d in dirs], \

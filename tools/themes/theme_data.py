@@ -19,9 +19,13 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 
 import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import session_diagnostics  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PACK = os.path.join(REPO, "src", "Resources", "diagnostics", "core.json")
@@ -103,11 +107,10 @@ def load_table(session_dirs, pack: dict | None = None, min_coverage: float = 0.0
     cells, swings, sess, fired = [], [], [], {}
     sessions = []
     for si, d in enumerate(sorted(session_dirs)):
-        p = os.path.join(d, "diagnostics.json")
-        if not os.path.exists(p):
+        diag = session_diagnostics(d)
+        if diag is None:
             continue
-        with open(p) as f:
-            led = json.load(f)["ledger"]
+        led = diag["ledger"]
         sessions.append(os.path.basename(os.path.normpath(d)))
         for shot in led["shots"]:
             rec, fr = {}, {}

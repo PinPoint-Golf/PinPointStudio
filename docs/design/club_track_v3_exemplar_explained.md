@@ -1,5 +1,8 @@
 # `club_track_v3.py` explained — the reference bible
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `club_track_v3.py`, `address_theta_v3.py`, `make_synth*.py`, `shift_stack_v3.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **What this document is.** A complete, self-contained explanation of the v3.0 club-tracking
 exemplar (`tools/shaftlab/club_track_v3.py`) **and its two companions — the v3.1 impact-zone velocity
 module (`tools/shaftlab/shift_stack_v3.py`, §13) and the v3.2 address / hold-θ module

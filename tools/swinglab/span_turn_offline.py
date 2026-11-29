@@ -20,6 +20,8 @@ import json, glob, os, sys, csv, math
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import least_squares
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from pp_swingdoc import phase_grid  # noqa: E402
 
 POSE = '/mnt/swingdata/corpus/pose2'
 SW   = '/mnt/swingdata/corpus/swings'
@@ -33,8 +35,9 @@ KNOT_S = 0.016
 NBOOT = 24
 RNG = np.random.default_rng(1)
 
-def anchors(path):
-    d = json.load(open(path)); ph = {}
+def anchors(swing_dir):
+    """Phase -> first t (s) over the shot's phase grid, through its Shot; {} when it has none."""
+    d = phase_grid(swing_dir) or {'metrics': []}; ph = {}
     for m in d['metrics']:
         for v in m['values']: ph.setdefault(v['phase'], v['t_us'] / 1e6)
     return ph
@@ -93,7 +96,7 @@ def peak_of(tg, rt, t_lo, t_hi):
 def analyse(name):
     session, swing = name.split('__')
     W, H = SIZE.get(session, DEF_SIZE)
-    ph = anchors(f'{SW}/{session}/{swing}/swing_phasegrid.json')
+    ph = anchors(f'{SW}/{session}/{swing}')
     if not all(k in ph for k in (0, 2, 5, 7)): return None
     t_addr, t_top, t_imp, t_fin = ph[0], ph[2], ph[5], ph[7]
     t_trans = min(ph.get(3, t_top), t_top)

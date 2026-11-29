@@ -33,7 +33,7 @@ GEOMETRY PRIMER (for the C++ port)
   docs/validation/pipeline_validation_and_tuning.md §5.5/§3.4.
 
 FITTING PATHS
-  labeled  — robust (soft-L1) relative-error fit on hand labels (truth.json).
+  labeled  — robust (soft-L1) relative-error fit on hand labels (the shot's markup truth).
   self-fit — THE PRODUCTION PATH (no labels): censored quantile fit on the
              swing's own radial length observations. q=0.5 by default: the
              zeroth-order observation error is TWO-sided (attached-shadow /
@@ -75,6 +75,9 @@ import sys
 import numpy as np
 from scipy.optimize import least_squares, minimize
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import truth as shot_truth  # noqa: E402
+
 PHASES = ("back", "down", "thru")
 
 
@@ -109,8 +112,10 @@ def load_track(path):
 
 
 def load_truth(swing_dir):
-    with open(os.path.join(swing_dir, "truth.json")) as f:
-        return json.load(f)
+    t = shot_truth(swing_dir)
+    if t is None:
+        raise FileNotFoundError(f"{swing_dir}: the shot has no markup truth")
+    return t
 
 
 def phase_of_time(t_us, events):

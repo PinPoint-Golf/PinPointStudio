@@ -837,6 +837,15 @@ pp_add_test(recording_store_test
     STD 20
     AUTOMOC)
 
+# A TOOL'S OWN FILES AND THE --out GUARD (the shot-ownership plan's phase 3; src/Stores/tool_files.h): a tool's output never
+# goes into a swing folder (writeOutsideLibrary included), its inputs inside one are refused, the corpus's golfer list.
+pp_add_test(tool_files_test
+    SOURCES ${SRC}/Stores/tests/tool_files_test.cpp ${PP_RECORDING_STORE_SOURCES}
+    INCLUDE ${SRC}/LaunchMonitor ${SRC}/Core ${OpenCV_INCLUDE_DIRS}
+    LINK pp_stores pp_rules pp_vocabulary pp_platform    ${OpenCV_LIBS}
+    STD 20
+    AUTOMOC)
+
 # The rig block, read side (#379 step 14, C-8a; rig_design.md §4.5): no block, an old swing frozen as a fixture
 # and a block this build cannot read all read Unknown; `none` and `known` read back; the codec's write half
 # round-trips; a document carrying a block goes through every writer that rewrites a swing file with the block
@@ -1733,6 +1742,7 @@ set_tests_properties(work_ons_controller_test PROPERTIES
 # (diag_parallel_run.cpp). --engine old is the model above, until step 5.4b deletes it.
 set(REGRADE_NEW_ENGINE_SOURCES
     ${PP_REPO_ROOT}/tools/diagnostics/regrade_ledger.cpp
+    ${PP_REPO_ROOT}/tools/entry/tool_entry.h ${PP_REPO_ROOT}/tools/entry/tool_entry.cpp   # the tools' one entry (phase 3)
     ${SRC}/Gui/diagnostics/diag_parallel_run.cpp
     ${SRC}/Core/work_pool.h
     ${PP_RECORDING_STORE_SOURCES})
@@ -1747,6 +1757,7 @@ target_include_directories(regrade_ledger PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC
 pp_require_swingstore()
 target_link_libraries(regrade_ledger PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(regrade_ledger PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_definitions(regrade_ledger PRIVATE PP_TOOL_ENTRY_DIAGNOSTICS)
 # The same file named on two lines (the swing door's sources are in both): one compile.
 get_target_property(_regrade_sources regrade_ledger SOURCES)
 list(REMOVE_DUPLICATES _regrade_sources)
@@ -1769,7 +1780,8 @@ set_tests_properties(regrade_ledger_new_needs_ini_test PROPERTIES
 # launch-monitor fold (EVT-22), End, then the old model as the catch-up ran it, compared form by form. The new owner keeps every shot with its readings and club, writes no file, and its form equals the old
 # model's. regrade_ledger's link line, less the tool.
 set(_diag_parallel_live_sources ${_regrade_sources})
-list(REMOVE_ITEM _diag_parallel_live_sources ${PP_REPO_ROOT}/tools/diagnostics/regrade_ledger.cpp)
+list(REMOVE_ITEM _diag_parallel_live_sources ${PP_REPO_ROOT}/tools/diagnostics/regrade_ledger.cpp
+     ${PP_REPO_ROOT}/tools/entry/tool_entry.h ${PP_REPO_ROOT}/tools/entry/tool_entry.cpp)
 pp_add_test(diag_parallel_live_test
     SOURCES ${DIAG}/tests/diag_parallel_live_test.cpp ${_diag_parallel_live_sources}
     INCLUDE ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS}
@@ -1779,6 +1791,65 @@ pp_add_test(diag_parallel_live_test
     AUTOMOC)
 set_tests_properties(diag_parallel_live_test PROPERTIES
     ENVIRONMENT "PINPOINT_CORE_PACK=${DIAGRES}/core.json;PINPOINT_CORE_NORMS=${DIAGRES}/norms.json;PINPOINT_CORE_FLIGHT_NORMS=${DIAGRES}/flight_norms.json;PINPOINT_CORE_CONTEXTS=${DIAGRES}/contexts.json;PINPOINT_CORE_SCREENS=${DIAGRES}/screens.json;PINPOINT_CORE_DRILLS=${DIAGRES}/drills.json;PINPOINT_CORE_GATE_WORDS=${DIAGRES}/gate_words.json;PINPOINT_CORE_REFERENCES=${DIAGRES}/references.json")
+
+# THE TOOLS' ONE ENTRY (the shot-ownership plan's phase 3; tools/entry/tool_entry.h): the corpus layout opens as Athlete,
+# Session and Shot; a read writes nothing (no lock, no report split); a write goes through the Shot; in progress refused.
+# diag_parallel_live_test's link line plus the entry.
+set(PP_TOOL_ENTRY_SOURCES ${PP_REPO_ROOT}/tools/entry/tool_entry.h ${PP_REPO_ROOT}/tools/entry/tool_entry.cpp)
+pp_add_test(tool_entry_test
+    SOURCES ${PP_REPO_ROOT}/tools/entry/tests/tool_entry_test.cpp ${PP_TOOL_ENTRY_SOURCES} ${_diag_parallel_live_sources}
+    INCLUDE ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS}
+    DEFINES PP_SRC_DIR="${SRC}"
+    LINK pp_stores pp_domain pp_rules pp_vocabulary pp_platform    Qt6::Qml ${OpenCV_LIBS}
+    STD 20
+    AUTOMOC)
+target_compile_definitions(tool_entry_test PRIVATE PP_TOOL_ENTRY_DIAGNOSTICS)
+set_tests_properties(tool_entry_test PROPERTIES
+    ENVIRONMENT "PINPOINT_CORE_PACK=${DIAGRES}/core.json;PINPOINT_CORE_NORMS=${DIAGRES}/norms.json;PINPOINT_CORE_FLIGHT_NORMS=${DIAGRES}/flight_norms.json;PINPOINT_CORE_CONTEXTS=${DIAGRES}/contexts.json;PINPOINT_CORE_SCREENS=${DIAGRES}/screens.json;PINPOINT_CORE_DRILLS=${DIAGRES}/drills.json;PINPOINT_CORE_GATE_WORDS=${DIAGRES}/gate_words.json;PINPOINT_CORE_REFERENCES=${DIAGRES}/references.json")
+
+# pps_swingdoc — THE C++ BACKEND OF tools/pp_swingdoc.py (the shot-ownership plan's phase 3): Python reads a shot's,
+# session's and athlete's files only through it, and it reads only through the tools' one entry. Reads only. Not a ctest
+# itself: pp_swingdoc_test drives it.
+add_executable(pps_swingdoc ${PP_REPO_ROOT}/tools/swingdoc/pps_swingdoc.cpp ${PP_TOOL_ENTRY_SOURCES} ${_diag_parallel_live_sources}
+    ${SRC}/Stores/recording_phase_grid.cpp)   # its entry reads a shot's phase grid (Shot::phaseGrid: PP_TOOL_ENTRY_PHASE_GRID)
+target_compile_definitions(pps_swingdoc PRIVATE PP_TOOL_ENTRY_PHASE_GRID)
+target_include_directories(pps_swingdoc PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(pps_swingdoc PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+set_target_properties(pps_swingdoc PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+get_target_property(_pps_swingdoc_sources pps_swingdoc SOURCES)
+list(REMOVE_DUPLICATES _pps_swingdoc_sources)
+set_property(TARGET pps_swingdoc PROPERTY SOURCES ${_pps_swingdoc_sources})
+
+# pps_truth — A SHOT'S MARKUP TRUTH WRITTEN THROUGH ITS SHOT (Shot::setMarkupTruth; the shot-ownership plan's phase 3,
+# audit N6): the lab scripts' one way to write truth.json / truth_dtl.json, through pp_swingdoc.set_truth.
+add_executable(pps_truth ${PP_REPO_ROOT}/tools/swingdoc/pps_truth.cpp ${PP_TOOL_ENTRY_SOURCES} ${_diag_parallel_live_sources})
+target_include_directories(pps_truth PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(pps_truth PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+set_target_properties(pps_truth PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+get_target_property(_pps_truth_sources pps_truth SOURCES)
+list(REMOVE_DUPLICATES _pps_truth_sources)
+set_property(TARGET pps_truth PROPERTY SOURCES ${_pps_truth_sources})
+# Its refusals and its writes, on a temporary library: a held session lock refuses it and the truth is untouched; a hand
+# truth is not replaced under --only-replace-source; --view dtl writes truth_dtl.json; a folder that is not a shot is refused.
+pp_add_test(pps_truth_test
+    SOURCES ${PP_REPO_ROOT}/tools/swingdoc/tests/pps_truth_test.cpp
+    LINK    pp_platform
+    DEFINES PP_TRUTH_BIN="$<TARGET_FILE:pps_truth>")
+add_dependencies(pps_truth_test pps_truth)
+
+# pp_swingdoc_test — tools/pp_swingdoc.py over pps_swingdoc and pps_truth (the shot-ownership plan's phase 3), standard
+# library Python only: documents type for type, the shots under a root, the truth through the Shot, and a failed truth
+# write that loses nothing.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME pp_swingdoc_test COMMAND ${Python3_EXECUTABLE} -I ${PP_REPO_ROOT}/tools/tests/pp_swingdoc_test.py)
+    set_tests_properties(pp_swingdoc_test PROPERTIES
+        ENVIRONMENT "PP_SWINGDOC_BIN=$<TARGET_FILE:pps_swingdoc>;PP_TRUTH_BIN=$<TARGET_FILE:pps_truth>;PP_LIVE_SWINGS_DIR=${DIAG}/tests/data/live_swings")
+    # A --self-test never becomes a real run (parity_baseline.py, parity_diff.py): alone it checks its rules, with a label
+    # or any other option it is refused. Every run path is stubbed, so the test reaches no library, share or tool.
+    add_test(NAME parity_baseline_cli_test
+             COMMAND ${Python3_EXECUTABLE} -I ${PP_REPO_ROOT}/tools/parity/tests/parity_baseline_cli_test.py)
+endif()
 
 # diag_stage_panel_test — THE STAGE PANEL'S CUT-OVER AND ALWAYS FIRE (refactor step 3.7-a; the catch-up's, 3.7-e): the app's doors
 # (appDiagnosticsDoors) over a live-shaped session with no panel, then the panel's thin adapter as the panel reaches
@@ -1836,6 +1907,7 @@ set(_post_shot_bench_sources ${_regrade_sources})
 list(REMOVE_ITEM _post_shot_bench_sources ${PP_REPO_ROOT}/tools/diagnostics/regrade_ledger.cpp)
 add_executable(post_shot_bench
     ${PP_REPO_ROOT}/tools/diagnostics/post_shot_bench.cpp
+    ${PP_REPO_ROOT}/tools/entry/tool_entry.h ${PP_REPO_ROOT}/tools/entry/tool_entry.cpp   # the tools' one entry (phase 3)
     ${_post_shot_bench_sources}
     ${SRC}/App/app.h ${SRC}/App/app.cpp ${SRC}/App/app_state.h ${SRC}/App/app_state.cpp
     ${SRC}/Gui/shot/shot_list_model.h ${SRC}/Gui/shot/shot_list_model.cpp
@@ -1843,7 +1915,7 @@ add_executable(post_shot_bench
     ${SRC}/Gui/diagnostics/session_diagnostics_adapter.h ${SRC}/Gui/diagnostics/session_diagnostics_adapter.cpp
     ${SRC}/Core/post_shot_trace.h)
 target_include_directories(post_shot_bench PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${SRC}/Gui ${OpenCV_INCLUDE_DIRS})
-target_compile_definitions(post_shot_bench PRIVATE PP_DIAGRES="${DIAGRES}")
+target_compile_definitions(post_shot_bench PRIVATE PP_DIAGRES="${DIAGRES}" PP_TOOL_ENTRY_DIAGNOSTICS PP_TOOL_ENTRY_APP_DOORS)
 target_link_libraries(post_shot_bench PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml Qt6::Concurrent pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(post_shot_bench PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
@@ -1923,14 +1995,6 @@ pp_add_test(review_views_shot_test
     AUTOMOC)
 set_tests_properties(review_views_shot_test PROPERTIES
     ENVIRONMENT "PINPOINT_CORE_PACK=${DIAGRES}/core.json;PINPOINT_CORE_NORMS=${DIAGRES}/norms.json;PINPOINT_CORE_FLIGHT_NORMS=${DIAGRES}/flight_norms.json;PINPOINT_CORE_CONTEXTS=${DIAGRES}/contexts.json;PINPOINT_CORE_SCREENS=${DIAGRES}/screens.json;PINPOINT_CORE_DRILLS=${DIAGRES}/drills.json;PINPOINT_CORE_GATE_WORDS=${DIAGRES}/gate_words.json;PINPOINT_CORE_REFERENCES=${DIAGRES}/references.json")
-# charts_series_dump — THE CHARTS SERIES, OLD AGAINST NEW (refactor 5.5a, deliverable 7): not a ctest. It holds each
-# session it is given, so its owner writes into it: run it on a scratch copy of the parity set only.
-add_executable(charts_series_dump ${PP_REPO_ROOT}/tools/diagnostics/charts_series_dump.cpp ${_session_series_sources})
-target_include_directories(charts_series_dump PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${SRC}/Gui ${SRC}/Gui/charts ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(charts_series_dump PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml Qt6::Concurrent pinpoint_swingstore ${OpenCV_LIBS})
-target_compile_definitions(charts_series_dump PRIVATE PP_LIVE_SWINGS_DIR="${DIAG}/tests/data/live_swings")
-set_target_properties(charts_series_dump PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-
 # THE PARITY DUMPS (refactor Step G; docs/developer/testing_developer_guide.md "Parity dumps"). The session
 # half is regrade_ledger --dump, above. athlete_dump is the athlete half: the app's work-ons catch-up
 # (WorkOnsController, driven synchronously as work_ons_controller_test drives it) over a SCRATCH athlete
@@ -1948,6 +2012,8 @@ add_executable(athlete_dump
     ${RULE_DATA_SOURCES}   # RuleData and its store (refactor step 3.2)
     ${ATHLETE_NEW_ENGINE_SOURCES}
     ${PP_REPO_ROOT}/tools/diagnostics/athlete_dump.cpp
+    ${PP_REPO_ROOT}/tools/entry/tool_entry.h ${PP_REPO_ROOT}/tools/entry/tool_entry.cpp   # the tools' one entry (phase 3)
+    ${SRC}/Gui/diagnostics/diag_parallel_run.cpp
     ${SRC}/Gui/diagnostics/work_ons_controller.cpp
     ${SRC}/Gui/diagnostics/session_diagnostics_model.cpp
     ${SESSION_DIAG_MARKS_SOURCES}
@@ -1958,6 +2024,7 @@ target_include_directories(athlete_dump PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} 
                                                 ${SRC}/Gui ${SRC}/Gui/charts ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(athlete_dump PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(athlete_dump PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_definitions(athlete_dump PRIVATE PP_TOOL_ENTRY_DIAGNOSTICS)
 get_target_property(_athlete_dump_sources athlete_dump SOURCES)
 list(REMOVE_DUPLICATES _athlete_dump_sources)
 set_property(TARGET athlete_dump PROPERTY SOURCES ${_athlete_dump_sources})
@@ -1981,7 +2048,10 @@ list(REMOVE_DUPLICATES _woc_sources)
 set_property(TARGET work_ons_controller_test PROPERTY SOURCES ${_woc_sources})
 target_include_directories(work_ons_controller_test PRIVATE ${PP_BUFFER} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(work_ons_controller_test PRIVATE Qt6::Gui pinpoint_swingstore ${OpenCV_LIBS})
-pp_add_test(parity_json_test SOURCES ${PP_REPO_ROOT}/tools/diagnostics/parity_json_test.cpp)
+pp_add_test(parity_json_test SOURCES ${PP_REPO_ROOT}/tools/diagnostics/tests/parity_json_test.cpp ${PP_RECORDING_STORE_SOURCES}
+    INCLUDE ${SRC}/LaunchMonitor ${SRC}/Core ${OpenCV_INCLUDE_DIRS}
+    LINK pp_stores pp_rules pp_vocabulary pp_platform ${OpenCV_LIBS}
+    STD 20)
 
 # measure_dump — every pack measure's reading per shot as a CSV, for the posture validation
 # (posture_metrics_design.md §9 V1–V5): value, z, grade or refusal, and each composite part. The
@@ -1992,10 +2062,17 @@ set(MEASURE_DUMP_SRC
     ${RULE_DATA_SOURCES}   # RuleData and its store (refactor step 3.2)
     ${PP_REPO_ROOT}/tools/diagnostics/measure_dump_core.cpp
     ${DIAG_NORM})
-add_executable(measure_dump ${PP_REPO_ROOT}/tools/diagnostics/measure_dump.cpp ${MEASURE_DUMP_SRC})
-target_include_directories(measure_dump PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor)
-target_link_libraries(measure_dump PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui pinpoint_swingstore)
-set_target_properties(measure_dump PROPERTIES AUTOMOC ON)   # RuleData is a QObject (step 3.2)
+# Through the tools' one entry (the shot-ownership plan's phase 3): each swing's Shot, its phase grid read by the
+# Recording's phase-grid reader (PP_TOOL_ENTRY_PHASE_GRID).
+set(_measure_dump_entry_sources ${PP_TOOL_ENTRY_SOURCES} ${_diag_parallel_live_sources} ${SRC}/Stores/recording_phase_grid.cpp)
+add_executable(measure_dump ${PP_REPO_ROOT}/tools/diagnostics/measure_dump.cpp ${MEASURE_DUMP_SRC} ${_measure_dump_entry_sources})
+target_include_directories(measure_dump PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(measure_dump PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+target_compile_definitions(measure_dump PRIVATE PP_TOOL_ENTRY_DIAGNOSTICS PP_TOOL_ENTRY_PHASE_GRID)
+set_target_properties(measure_dump PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)   # RuleData is a QObject (step 3.2)
+get_target_property(_measure_dump_sources measure_dump SOURCES)
+list(REMOVE_DUPLICATES _measure_dump_sources)
+set_property(TARGET measure_dump PROPERTY SOURCES ${_measure_dump_sources})
 pp_apply_sanitizers(measure_dump)
 # measure_dump_test is below FIRE_FINDINGS_TEST_SOURCES: it fires each shot through fireFindings too (refactor 5.3).
 
@@ -2014,11 +2091,15 @@ set(FIRE_FINDINGS_TEST_SOURCES
 # measure_dump_test (refactor 5.3): the dump's core against the SESSION OWNER's path — its firing reader's grid read and
 # fireFindings' construction — so the fire_findings line (the measure-dump line plus fire_findings.cpp) and the core.
 pp_add_test(measure_dump_test
-    SOURCES ${PP_REPO_ROOT}/tools/diagnostics/measure_dump_test.cpp ${PP_REPO_ROOT}/tools/diagnostics/measure_dump_core.cpp
-            ${FIRE_FINDINGS_TEST_SOURCES}
-    INCLUDE ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor
-    COMPILE_OPTIONS -DPP_LIVE_SWINGS_DIR="${DIAG}/tests/data/live_swings"
-    AUTOMOC LINK pp_stores pp_domain pp_rules pp_vocabulary pp_platform)
+    SOURCES ${PP_REPO_ROOT}/tools/diagnostics/tests/measure_dump_test.cpp ${PP_REPO_ROOT}/tools/diagnostics/measure_dump_core.cpp
+            ${FIRE_FINDINGS_TEST_SOURCES} ${_measure_dump_entry_sources}
+    INCLUDE ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS}
+    COMPILE_OPTIONS -DPP_LIVE_SWINGS_DIR="${DIAG}/tests/data/live_swings" -DPP_TOOL_ENTRY_DIAGNOSTICS -DPP_TOOL_ENTRY_PHASE_GRID
+    STD 20
+    AUTOMOC LINK pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Qml ${OpenCV_LIBS})
+get_target_property(_measure_dump_test_sources measure_dump_test SOURCES)
+list(REMOVE_DUPLICATES _measure_dump_test_sources)
+set_property(TARGET measure_dump_test PROPERTY SOURCES ${_measure_dump_test_sources})
 set_tests_properties(measure_dump_test PROPERTIES
     ENVIRONMENT "PINPOINT_CORE_PACK=${DIAGRES}/core.json;PINPOINT_CORE_NORMS=${DIAGRES}/norms.json;PINPOINT_CORE_FLIGHT_NORMS=${DIAGRES}/flight_norms.json;PINPOINT_CORE_CONTEXTS=${DIAGRES}/contexts.json;PINPOINT_CORE_SCREENS=${DIAGRES}/screens.json;PINPOINT_CORE_DRILLS=${DIAGRES}/drills.json;PINPOINT_CORE_GATE_WORDS=${DIAGRES}/gate_words.json;PINPOINT_CORE_REFERENCES=${DIAGRES}/references.json")
 pp_add_test(fire_findings_test
@@ -2127,14 +2208,15 @@ set_tests_properties(reduction_rule_golden_test PROPERTIES
     ENVIRONMENT "PINPOINT_CORE_PACK=${DIAGRES}/core.json;PINPOINT_CORE_NORMS=${DIAGRES}/norms.json;PINPOINT_CORE_FLIGHT_NORMS=${DIAGRES}/flight_norms.json;PINPOINT_CORE_CONTEXTS=${DIAGRES}/contexts.json;PINPOINT_CORE_SCREENS=${DIAGRES}/screens.json;PINPOINT_CORE_DRILLS=${DIAGRES}/drills.json;PINPOINT_CORE_GATE_WORDS=${DIAGRES}/gate_words.json;PINPOINT_CORE_REFERENCES=${DIAGRES}/references.json")
 
 # diag_uncertainty_report — the session_diagnostics_design.md §A8.8 gates over real sessions: the session's diagnosis
-# read from its own owner (refactor step 3.7-d: tools/diagnostics/owner_harness.h — an Athlete, its Session, the Session's
+# read from its own owner (the tools' one entry, tools/entry/tool_entry.h — an Athlete, its Session, the Session's
 # SessionDiagnostics run synchronously in memory, and its thin adapter's view half) under each measurement-uncertainty
 # switch: verdict identity, the soft tier's moves, the posterior's root order, re-rank cost and word sensitivity. It
-# writes nothing into the session dirs (a scratch layout made by tools/diagnostics/diag_uncertainty_prep.py).
+# reads the library's sessions and writes nothing into them; --run <root> judges a swinglab sweep's analyses in memory
+# (the entry's analysisRun, which replaced diag_uncertainty_prep.py's swept copies in the shot-ownership plan's phase 3).
 # diag_stage_panel_test's link line: the owner's closure (regrade_ledger's, less the tool) plus the adapter's half.
 add_executable(diag_uncertainty_report
     ${PP_REPO_ROOT}/tools/diagnostics/diag_uncertainty_report.cpp
-    ${PP_REPO_ROOT}/tools/diagnostics/owner_harness.h
+    ${PP_TOOL_ENTRY_SOURCES}   # the session's owner, through the tools' one entry (phase 3)
     ${_diag_parallel_live_sources}
     ${SRC}/Gui/diagnostics/session_diagnostics_adapter.h ${SRC}/Gui/diagnostics/session_diagnostics_adapter.cpp)
 target_include_directories(diag_uncertainty_report PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
@@ -2143,24 +2225,8 @@ set_target_properties(diag_uncertainty_report PROPERTIES AUTOMOC ON CXX_STANDARD
 # Optimised, because it MEASURES the re-rank cost (gate §A8.8) and an -O0 test build reads several
 # times slower than the studio's Release; the Mac Debug app's figure is quoted beside it in the report.
 target_compile_options(diag_uncertainty_report PRIVATE -O2)
+target_compile_definitions(diag_uncertainty_report PRIVATE PP_TOOL_ENTRY_DIAGNOSTICS)
 pp_apply_sanitizers(diag_uncertainty_report)
-
-# diag_rank_diff — trunk_imu_sequence_grf_design.md §10.9 P5: each session's diagnosis read from its own owner
-# (refactor 3.7-d: owner_harness.h) under two packs over real sessions, writing what fired and which roots moved as
-# CSVs. READ-ONLY on the library: each session is mirrored (swing documents + sidecars, mtimes kept) under <out>/.work
-# and seeded with its intent; the owner runs on the mirror, in memory. Same link line as diag_uncertainty_report. NOT
-# registered with ctest.
-add_executable(diag_rank_diff
-    ${PP_REPO_ROOT}/tools/diagnostics/diag_rank_diff.cpp
-    ${PP_REPO_ROOT}/tools/diagnostics/owner_harness.h
-    ${_diag_parallel_live_sources}
-    ${SRC}/Gui/diagnostics/session_diagnostics_adapter.h ${SRC}/Gui/diagnostics/session_diagnostics_adapter.cpp)
-target_include_directories(diag_rank_diff PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(diag_rank_diff PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
-target_compile_definitions(diag_rank_diff PRIVATE PP_DIAG_RES_DIR="${DIAGRES}")
-set_target_properties(diag_rank_diff PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-target_compile_options(diag_rank_diff PRIVATE -O2)
-pp_apply_sanitizers(diag_rank_diff)
 
 # Every corridor signal points the way its own condition claims. An inverted signal does not fail
 # loudly — it fires on the wrong swings with correct-sounding text attached — so the fixture states

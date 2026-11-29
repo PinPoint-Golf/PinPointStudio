@@ -1,4 +1,6 @@
-import json,glob,math,statistics as st,sys
+import json,glob,math,statistics as st,sys,os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))  # tools/
+from pp_swingdoc import truth  # noqa: E402
 ROOT=sys.argv[1]; C='/mnt/swingdata/corpus'
 def wrap(d): return (d+180.0)%360.0-180.0
 def L(th): return math.degrees(math.remainder(th-math.pi/2,2*math.pi))
@@ -34,7 +36,7 @@ for d in sorted(glob.glob(ROOT+'/*/')):
 sep=[];rot=[];lead_err=[];trail_err=[];strong_err=[];cont=[];tracker_err=[]
 for id,(A,tr) in rows.items():
     sess,sw=id.split('__')
-    T=json.load(open(f'{C}/swings/{sess}/{sw}/truth.json')); marks=T.get('shaft') or []
+    T=truth(f'{C}/swings/{sess}/{sw}'); marks=T.get('shaft') or []
     cs=A['club']['samples']
     th=[math.degrees(s['theta'])%360 for s in cs]
     pp={}
@@ -74,7 +76,7 @@ print("\nby rotation band (marked frames):")
 band=[]
 for id,(A,tr) in rows.items():
     sess,sw=id.split('__')
-    T=json.load(open(f'{C}/swings/{sess}/{sw}/truth.json')); marks=T.get('shaft') or []
+    T=truth(f'{C}/swings/{sess}/{sw}'); marks=T.get('shaft') or []
     cs=A['club']['samples']; th=[math.degrees(s['theta'])%360 for s in cs]
     for f,t in tr.items():
         if 'wrow_deg' not in t or f<1 or f+1>=len(cs): continue

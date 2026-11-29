@@ -12,7 +12,7 @@ Run through tone_ab_studio.cmd, detached, from the Mac (tone_ab.sh). Standard li
 
 --phase one      the one-swing step (plan section 6 step 2) on a copy of the --one-id swing at
                  <root>/one/: B1, B2, C1, PB, PB2 (PB again), PC, PBnt (PB without --trace/--dtl), and the two
-                 write-back refusals on the copy (each must exit non-zero with the copy's swing.ppsw unchanged).
+                 write-back refusals on the copy (each must exit non-zero with the copy's document unchanged).
                  Writes <root>/one/one.json with every check and each arm's seconds.
 --phase corpus   the arms over the manifest, in the plan's order: B1, B2, C1, [C2], PB, PC, [PB2], PBs, PCs.
                  C2 runs when any swing's B2 differs from its B1 outside the wall times; PB2 when the one-swing
@@ -35,6 +35,11 @@ import shutil
 import subprocess
 import sys
 import time
+
+# tools/ in the checkout; beside this file in the cabin's _tools/ copy (tone_ab.sh tools copies pp_swingdoc.py there)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pp_swingdoc import SwingDocError, copy_sessions, document_stamp, load_swing, media  # noqa: E402
 
 SHARE = ""      # set from --share in main()
 GAMMA = "0.80"
@@ -59,14 +64,6 @@ def write_json(p, obj, indent=None):
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, indent=indent, sort_keys=True, separators=(",", ":") if indent is None else None)
     os.replace(tmp, p)
-
-
-def sha256_file(p):
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for c in iter(lambda: f.read(1 << 20), b""):
-            h.update(c)
-    return h.hexdigest()
 
 
 # ---------------------------------------------------------------- the idle check
@@ -262,6 +259,38 @@ def mp4_dims(path):
         return None
 
 
+def video_of(sd, alias=None, basename=None):
+    """A copy's video, read-only, through its Shot: the stream named by alias, else the video stream whose file is
+    basename (a manifest written before dtlAlias); None when it has none."""
+    try:
+        if alias:
+            return media(sd, alias, "video")
+        for st in load_swing(sd).get("streams", []):
+            if st.get("kind") == "video":
+                try:
+                    p = media(sd, st, "video")
+                except SwingDocError:
+                    continue
+                if os.path.basename(p) == basename:
+                    return p
+    except SwingDocError:
+        pass
+    return None
+
+
+def doc_state(swing):
+    """The shot's document as a refused write-back must leave it: its stamp (size and mtime: any rewrite moves it, one
+    that changes no content included) and its content hash, both through its Shot. None when it has none."""
+    try:
+        st = document_stamp(swing)
+        if not st["exists"]:
+            return None
+        return (st["size"], st["mtimeMs"],
+                hashlib.sha256(json.dumps(load_swing(swing), sort_keys=True).encode("utf-8")).hexdigest())
+    except SwingDocError:
+        return None
+
+
 def r5(x):
     return None if x is None else round(float(x), 5)
 
@@ -356,8 +385,10 @@ def digest_run(rd, row, root):
     d["trace"] = digest_trace(os.path.join(rd, "trace.jsonl"))
     d["traceDtl"] = digest_trace_dtl(os.path.join(rd, "trace_dtl.jsonl"))
     sd = os.path.join(root, "in", row["session"], row["swing"])
-    d["dims"] = {"faceOn": mp4_dims(os.path.join(sd, "Face-On.mp4")),
-                 "dtl": mp4_dims(os.path.join(sd, row["dtlFile"])) if row.get("dtlFile") else None}
+    fo = video_of(sd, "Face-On")
+    dv = video_of(sd, row.get("dtlAlias"), row.get("dtlFile")) if row.get("dtlFile") else None
+    d["dims"] = {"faceOn": mp4_dims(fo) if fo else None,
+                 "dtl": mp4_dims(dv) if dv else None}
     return d
 
 
@@ -375,7 +406,7 @@ def strata(root, rows, dig_dir):
             continue
         d = read_json(p)
         sd = os.path.join(root, "in", row["session"], row["swing"])
-        cap = cv2.VideoCapture(os.path.join(sd, "Face-On.mp4"))
+        cap = cv2.VideoCapture(video_of(sd, "Face-On") or "")
         n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         ts = [s[0] for s in (d.get("ball") or {}).get("samples") or []]
         t0 = ts[0] if ts else 0
@@ -548,11 +579,12 @@ def phase_one(a, root):
     row = dict(next(r for r in rows if r["id"] == a.one_id))
     od = os.path.join(root, "one")
     src = os.path.join(root, "in", row["session"], row["swing"])
+    # The copy: the swing's session with this swing alone, through its Session (pp_swingdoc.copy_sessions:
+    # Session::copyTo, file times kept), at <root>/one/<session>/<swing>.
     copy = os.path.join(od, row["session"], row["swing"])
     if not os.path.exists(copy):
-        shutil.copytree(os.path.dirname(src), os.path.dirname(copy),
-                        ignore=lambda d, names: [n for n in names if os.path.isdir(os.path.join(d, n))
-                                                 and n.startswith("swing_") and n != row["swing"]])
+        got = copy_sessions([os.path.dirname(src)], od, shots=[row["swing"]], into_athlete_folder=True)["sessions"]
+        copy = os.path.join(got[0], row["swing"])
     runs_dir = os.path.join(od, "runs")
     pins_dir = os.path.join(od, "pins")
     res = {"swing": row["id"], "arms": {}}
@@ -609,8 +641,7 @@ def phase_one(a, root):
         hc["error"] = str(e)
     res["histogram"] = hc
     # The write-back refusals, on the copy only.
-    ppsw = os.path.join(copy, "swing.ppsw")
-    h0 = sha256_file(ppsw)
+    h0 = doc_state(copy)
     params = os.path.join(od, "tone_params.json")
     write_json(params, {"decode": {"toneExponent": 0.8}})
     ref = {}
@@ -624,8 +655,8 @@ def phase_one(a, root):
                 rc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=TIMEOUT).returncode
             except subprocess.TimeoutExpired:
                 rc = -9
-        ref[name] = {"rc": rc, "refused": rc != 0, "ppswUnchanged": sha256_file(ppsw) == h0}
-        log("refusal %s: rc %d, swing.ppsw %s" % (name, rc, "unchanged" if ref[name]["ppswUnchanged"] else "CHANGED"))
+        ref[name] = {"rc": rc, "refused": rc != 0, "ppswUnchanged": h0 is not None and doc_state(copy) == h0}
+        log("refusal %s: rc %d, the copy's document %s" % (name, rc, "unchanged" if ref[name]["ppswUnchanged"] else "CHANGED"))
     res["refusals"] = ref
     res["pb2Needed"] = res["PBvsPB2"]["n"] != 0
     res["c2Needed"] = res["B1vsB2"]["n"] != 0

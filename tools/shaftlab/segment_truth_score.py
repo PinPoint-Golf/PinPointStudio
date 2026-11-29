@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 segment_truth_score — score the tracker and the steel-segment lock against HAND
-TRUTH (truth.json, markup lab) on an unmarked club, where no band lock exists.
+TRUTH (the shot's markup truth, markup lab) on an unmarked club, where no band lock exists.
 
 For every marked shaft frame: the tracker's published direction and head (result.json
 samples[]), and the segment lock's direction (trace.jsonl seg_*), against the mark's
@@ -15,14 +15,16 @@ Yardstick (the marked club, docs/research/club_detection_from_video.md): band ti
 
 Usage: segment_truth_score.py --runs <run_root> --truth-root <session dir> --out-md f.md
 """
-import argparse, glob, json, math, os, collections
+import argparse, glob, json, math, os, sys, collections
 import numpy as np
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import truth as shot_truth, find_swing_dirs  # noqa: E402
 
 SOLE = [0.0]
 def wrap(d): return (d + 180.0) % 360.0 - 180.0
 def q(v, p): return float(np.percentile(v, p)) if len(v) else float("nan")
 
-def load_swing(run_dir, truth_path):
+def load_swing(run_dir, truth):
     res = json.load(open(os.path.join(run_dir, "result.json")))["analysis"]
     club = res["club"]; W, H = club["frameWidth"], club["frameHeight"]
     samples = club["samples"]
@@ -34,7 +36,6 @@ def load_swing(run_dir, truth_path):
         for line in open(tp):
             r = json.loads(line)
             if "tier" in r: trace[r["frame"]] = r
-    truth = json.load(open(truth_path))
     if truth.get("meta", {}).get("source") == "instrumented" or len(truth.get("shaft", [])) > 120:
         return []   # auto-generated band truth (a different time domain, not a human mark) — not this scorer's business
     ev = truth.get("events", {}); t0 = ev.get("t0_us", 0)
@@ -75,8 +76,10 @@ def main():
     a = ap.parse_args()
     SOLE[0] = a.sole_offset
     rows = []
-    for td in sorted(glob.glob(os.path.join(a.truth_root, "swing_*", "truth.json"))):
-        sw = os.path.basename(os.path.dirname(td))
+    for sd in find_swing_dirs(a.truth_root):
+        td = shot_truth(sd)
+        if td is None: continue
+        sw = os.path.basename(sd)
         runs = glob.glob(os.path.join(a.runs, f"*__{sw}"))
         if not runs: continue
         for r in load_swing(runs[0], td): r["swing"] = sw; rows.append(r)

@@ -156,8 +156,7 @@ QVariantMap reportPayloadOf(const DeliverySessionReport &page);
 // their place in the day, their delivery readings as their own summaries hold them (`dayReadings.delivery`); a session
 // not summed up yet, or a newer build's, counted and said. Values only: no file is read.
 DeliveryDay deliveryDayFrom(const SessionNeighbours &neighbours, const QString &sessionDir);
-// The same page over a day already made (the parity tool's seam: tools/diagnostics/day_readings_dump.cpp sets the day the
-// old reader read beside the day from the summaries).
+// The same page over a day already made (deliverySessionReport's own second half).
 DeliverySessionReport deliverySessionReportOfDay(const SessionSnapshot &snapshot, const QString &noun, const DeliveryDay &day);
 
 class ChartsDeliveryPresenter : public QObject

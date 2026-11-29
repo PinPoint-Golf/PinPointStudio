@@ -1,8 +1,10 @@
 // diag_uncertainty_report — the §A8 gates, applied to real sessions, READ-ONLY on the library.
 //
-// session_diagnostics_design.md §A8.8. For every session directory given (laid out by
-// diag_uncertainty_prep.py from a scratch sweep — never the library itself), the session's diagnosis
-// is read from the SESSION'S OWN OWNER six times (refactor step 3.7-d; owner_harness.h: its
+// session_diagnostics_design.md §A8.8. For every session directory given (a library's, read only; with --run <root>, each
+// shot judged with the analysis a swinglab sweep made of it, <root>/<session>__<swing>/result.json, in place of its stored
+// one, in memory, and a shot the sweep did not reach not read: tools/entry/tool_entry.h's analysisRun, which replaced
+// diag_uncertainty_prep.py's swept copies of the documents in the shot-ownership plan's phase 3), the session's diagnosis
+// is read from the SESSION'S OWN OWNER six times (refactor step 3.7-d; tools/entry/tool_entry.h: its
 // SessionDiagnostics, with every shot fired again under the switches — σ and the soft tier the owner's
 // doors, the posterior ranking its thin adapter's explanation — no SessionDiagnosticsModel of its own),
 // once per combination of the measurement-uncertainty switches:
@@ -21,23 +23,22 @@
 //
 //   export PINPOINT_CORE_PACK=src/Resources/diagnostics/core.json   (and NORMS, CONTEXTS, SCREENS,
 //                                                                    DRILLS, REFERENCES likewise)
-//   ./build/tests/Analysis/diag_uncertainty_report --out <dir> [--library <lib>] <session-dir>...
+//   ./build/tests/Analysis/diag_uncertainty_report --out <dir> [--library <lib>] [--run <swept run root>] <session-dir>...
 //
 // Writes <out>/diag_uncertainty_report.md and .json. Nothing is written into the session dirs: the owner
-// runs in memory (owner_harness.h).
+// runs in memory (tools/entry/tool_entry.h).
 // NOT A TEST, not registered with ctest — precedent: rank_shift_report, regrade_ledger.
 
-#include "owner_harness.h"   // the session's own owner, headless (refactor 3.7-d)
-#include "../../src/Stores/rule_data_install.h"
+#include "../entry/tool_entry.h"   // the session's own owner, headless, through the tools' one entry (phase 3)
 #include "../../src/DomainModel/rule_data.h"   // the packs and norms: RuleData's snapshot (refactor step 3.2)
-#include "Stores/session_diagnostics_files.h"
-#include "Stores/session_files.h"
+#include "../../src/DomainModel/session.h"
+#include "../../src/DomainModel/tool_files_port.h"
+#include "../../src/Gui/diagnostics/session_diagnostics_model.h"   // the session's thin adapter for the "tool" surface
 #include "Diagnostics/content/pack_provider.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -63,18 +64,39 @@ struct RunOut {
     std::vector<ShotRecord>                         shots;
 };
 
-RunOut runMode(const QString &dir, const Mode &m)
+RunOut runMode(const QString &dir, const Mode &m, const QString &run)
 {
-    // THE SESSION'S OWN OWNER under this mode (refactor 3.7-d; owner_harness.h): every shot fired again (the kept rows
+    // THE SESSION'S OWN OWNER under this mode (refactor 3.7-d; tools/entry/tool_entry.h): every shot fired again (the kept rows
     // and the file's ledger options not read, as the old tool's deleted cache gave), σ and the soft tier through its
     // doors, the posterior ranking through its adapter's explanation. In memory: the session dir is not written.
-    pinpoint::tools::OwnerHarness harness({ m.sigma, m.soft, /*rebuild=*/true });
-    pinpoint::Session *session = harness.open(dir);
-    SessionDiagnosticsModel *model = session ? harness.adapter(session, m.post) : nullptr;
+    pinpoint::tools::ToolEntryOptions eo;
+    eo.ruleData    = true;
+    eo.diagnostics = pinpoint::tools::ToolEntryOptions::Diagnostics::InMemory;
+    eo.rebuild     = true;
+    eo.withSigma   = m.sigma;
+    eo.softTier    = m.soft;
+    eo.analysisRun = run;   // empty: the stored analyses
+    pinpoint::tools::ToolEntry entry(eo);   // reads only: the session dir is not written
+    QString why;
+    pinpoint::Session *session = entry.session(dir, &why);
+    // The Session's thin adapter for a tool: the owner's applied diagnosis with the view half run, REVIEWING, posterior
+    // ranking as asked (as tools/entry/tool_entry.h made it).
+    SessionDiagnosticsModel *model = session ? SessionDiagnosticsModel::adapterFor(session, QStringLiteral("tool")) : nullptr;
+    if (model) {
+        model->setSynchronous(true);
+        model->setReviewing(true);
+        model->setUncertaintyModes(m.sigma, m.soft, m.post);
+        model->addView();
+        model->activateSession(session->entry() ? session->entry()->folder : QString());
+    }
+    const auto release = [&]() {
+        delete model;
+        entry.release(session);
+    };
     RunOut o;
     if (!model) {
-        std::fprintf(stderr, "diag_uncertainty_report: no owner could hold %s\n", qPrintable(dir));
-        harness.release(session, model);
+        std::fprintf(stderr, "diag_uncertainty_report: no owner could hold %s (%s)\n", qPrintable(dir), qPrintable(why));
+        release();
         return o;
     }
     o.shots = model->shotRecords();
@@ -82,7 +104,7 @@ RunOut runMode(const QString &dir, const Mode &m)
         for (const ConditionRow &r : s.rows) o.rows[{ s.shotId, r.conditionId }] = r;
     for (const ConditionLedger &l : model->ledgerRows()) o.ledgers[l.id] = l;
     o.roots = model->explanation().roots;
-    harness.release(session, model);
+    release();
     return o;
 }
 
@@ -118,17 +140,25 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     // The packs and norms: this process's one RuleData, over the files the PINPOINT_CORE_* seams name
     // (refactor step 3.2). Made here, on the main thread, before anything grades.
-    pinpoint::installProcessRuleData();
-    QString     outDir, library;
+    pinpoint::tools::ToolEntryOptions processOptions;
+    processOptions.ruleData = true;
+    pinpoint::tools::ToolEntry process(processOptions);   // the process's RuleData, and the tool's own files
+    QString     outDir, library, run;
     QStringList dirs;
     for (int i = 1; i < argc; ++i) {
         const QString a = QString::fromLocal8Bit(argv[i]);
         if (a == QLatin1String("--out") && i + 1 < argc)     { outDir  = QString::fromLocal8Bit(argv[++i]); continue; }
         if (a == QLatin1String("--library") && i + 1 < argc) { library = QString::fromLocal8Bit(argv[++i]); continue; }
+        if (a == QLatin1String("--run") && i + 1 < argc)     { run     = QString::fromLocal8Bit(argv[++i]); continue; }
         dirs << a;
     }
     if (dirs.isEmpty() || outDir.isEmpty()) {
-        std::fprintf(stderr, "usage: diag_uncertainty_report --out <dir> [--library <lib>] <session-dir>...\n");
+        std::fprintf(stderr, "usage: diag_uncertainty_report --out <dir> [--library <lib>] [--run <swept run root>] "
+                             "<session-dir>...\n");
+        return 2;
+    }
+    if (!run.isEmpty() && !process.files().inputExists(run, /*folder=*/true)) {
+        std::fprintf(stderr, "diag_uncertainty_report: --run %s: no such folder\n", qPrintable(run));
         return 2;
     }
     if (qEnvironmentVariableIsEmpty("PINPOINT_CORE_PACK")) {
@@ -136,7 +166,12 @@ int main(int argc, char **argv)
                              "REFERENCES} at src/Resources/diagnostics/*.json first.\n");
         return 2;
     }
-    QDir().mkpath(outDir);
+    QString outWhy;
+    const std::unique_ptr<pinpoint::ToolOutputPort> out = process.files().openOutput(outDir, &outWhy);
+    if (!out) {
+        std::fprintf(stderr, "diag_uncertainty_report: refused: --out %s: %s\n", qPrintable(outDir), qPrintable(outWhy));
+        return 2;
+    }
     const auto packProv = makeCharacteristicPackProvider();
     const CharacteristicPack &pack = packProv->pack();
 
@@ -151,7 +186,7 @@ int main(int argc, char **argv)
     for (const QString &dir : dirs) {
         const QString name = QDir(dir).dirName();   // the session dirs arrive with a trailing slash
         std::map<QString, RunOut> R;
-        for (const Mode &m : kModes) R[m.name] = runMode(dir, m);
+        for (const Mode &m : kModes) R[m.name] = runMode(dir, m, run);
         QJsonObject sj;
         sj[QStringLiteral("session")] = name;
         md << QStringLiteral("## %1 — %2 shots").arg(name).arg(R["M0"].shots.size()) << QString();
@@ -316,10 +351,18 @@ int main(int argc, char **argv)
         // Screens entered in the LIBRARY's session (the scratch copy has none of its own).
         // From the golfer's input (session_input.json, else diagnostics.json's older keys: step 2.5, J-33).
         if (!library.isEmpty()) {
-            const QString libSession = QDir(library).filePath(name);
-            const pinpoint::DiagnosticsRead read = pinpoint::SessionDiagnosticsFiles::readDiagnostics(libSession);
-            screensSeen += pinpoint::SessionDiagnosticsFiles::golferInput(
-                               libSession, read.parsed() ? read.envelope.legacyGolferInput : QJsonObject()).screens.size();
+            // Through the library session's own Session (read only): its session_input.json's screens, else the older
+            // keys diagnostics.json still holds (J-33).
+            if (pinpoint::Session *lib = process.session(QDir(library).filePath(name))) {
+                const pinpoint::SessionInputRead in = lib->readSessionIntent();
+                if (in.input.screenAnswers)
+                    screensSeen += int(in.input.screenAnswers->size());
+                else if (const pinpoint::DiagnosticsRead read = lib->readDiagnostics(); read.parsed()) {
+                    const QJsonValue legacy = read.envelope.legacyGolferInput.value(QStringLiteral("screens"));
+                    screensSeen += legacy.isObject() ? int(legacy.toObject().size()) : int(legacy.toArray().size());
+                }
+                process.release(lib);
+            }
         }
         md << QString();
         sj[QStringLiteral("rootsBefore")] = QJsonArray::fromStringList(before);
@@ -332,6 +375,9 @@ int main(int argc, char **argv)
     head << QStringLiteral("# Diagnostics uncertainty — gate report (session_diagnostics_design.md §A8.8)") << QString()
          << QStringLiteral("%1 sessions. Assessed rows with σ on: %2, of which %3 quantified and %4 borderline.")
                 .arg(dirs.size()).arg(rowsAll).arg(rowsQuant).arg(rowsBorder) << QString()
+         << (run.isEmpty() ? QStringLiteral("Analyses: the stored ones.")
+                           : QStringLiteral("Analyses: the swept run %1, in memory; a shot it did not reach is not read.").arg(run))
+         << QString()
          << QStringLiteral("| Gate | Result | Detail |") << QStringLiteral("|---|---|---|")
          << QStringLiteral("| G1 verdicts identical with σ on | %1 | %2 mismatches over %3 rows |")
                 .arg(g1Bad == 0 ? QStringLiteral("PASS") : QStringLiteral("FAIL")).arg(g1Bad).arg(g1Rows)
@@ -355,12 +401,9 @@ int main(int argc, char **argv)
         head << QString();
     }
 
-    QFile mf(QDir(outDir).filePath(QStringLiteral("diag_uncertainty_report.md")));
-    if (mf.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        mf.write((head + md).join(QLatin1Char('\n')).toUtf8());
-    QFile jf(QDir(outDir).filePath(QStringLiteral("diag_uncertainty_report.json")));
-    if (jf.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        jf.write(QJsonDocument(QJsonObject{ { QStringLiteral("sessions"), sessionsJson } }).toJson());
+    out->write(QStringLiteral("diag_uncertainty_report.md"), (head + md).join(QLatin1Char('\n')).toUtf8());
+    out->write(QStringLiteral("diag_uncertainty_report.json"),
+               QJsonDocument(QJsonObject{ { QStringLiteral("sessions"), sessionsJson } }).toJson());
     std::printf("%s\n", qPrintable(head.join(QLatin1Char('\n'))));
     return 0;
 }

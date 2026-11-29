@@ -25,6 +25,8 @@ import argparse, csv, json, math, os, sys
 import numpy as np, cv2
 from scipy.signal import find_peaks
 from scipy.ndimage import percentile_filter, gaussian_filter1d
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import set_truth, SwingDocError  # noqa: E402
 
 from stripe_annotate import (SAT_T, detect_blobs, match_pattern, flip_rms,
                              gap_dark_ok, RMS4, RMS5, GRIP_GATE, LAT_TOL)
@@ -685,13 +687,12 @@ def main():
         tj = dict(meta=dict(club=args.club, source="instrumented",
                             tool="stripe_fusion", n=len(entries)),
                   shaft=entries)
-        tpath = os.path.join(meta["swingDir"], "truth.json")
-        if os.path.exists(tpath):
-            old = json.load(open(tpath))
-            if old.get("meta", {}).get("source") != "instrumented":
-                sys.exit(f"refusing to overwrite non-instrumented {tpath}")
-        json.dump(tj, open(tpath, "w"), indent=1)
-        print(f"[truth] {tpath} ({len(entries)} entries)")
+        # through the Shot: a truth already there is replaced only when it is instrumented (hand labels kept)
+        try:
+            set_truth(meta["swingDir"], tj, only_replace_sources=["instrumented"])
+        except SwingDocError as e:
+            sys.exit(f"[truth] not written to {meta['swingDir']}: {e}")
+        print(f"[truth] {meta['swingDir']} ({len(entries)} entries)")
 
 
 if __name__ == "__main__":

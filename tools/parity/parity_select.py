@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))          # tools/, for pp_swingdoc
 import parity_common as pc                             # noqa: E402
-from pp_swingdoc import load_swing, has_swing          # noqa: E402
+from pp_swingdoc import load_swing, has_swing, truth   # noqa: E402
 
 CAMERAS = {"faceOn", "dtl"}
 
@@ -148,17 +148,14 @@ def choose_sessions(survey):
 
 def impact_rescue(swing_dir, doc):
     """swinglab.core.run_one's rule: only when the document has neither capture.impactUs nor an
-    Impact phase (5), take truth.json's P7 (t0_us + p7_s)."""
+    Impact phase (5), take the shot's markup truth's P7 (t0_us + p7_s)."""
     iu = (doc.get("capture", {}) or {}).get("impactUs")
     if isinstance(iu, (int, float)) and iu > 0:
         return None
     for p in (doc.get("analysis", {}) or {}).get("phases", []) or []:
         if p.get("phase") == 5:
             return None
-    tp = os.path.join(swing_dir, "truth.json")
-    if not os.path.exists(tp):
-        return None
-    ev = (pc.read_json(tp) or {}).get("events", {}) or {}
+    ev = (truth(swing_dir) or {}).get("events", {}) or {}
     t0 = ev.get("t0_us")
     for key in ("p7_s", "impact_s"):
         if t0 is not None and ev.get(key) is not None:

@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from pp_swingdoc import load_swing  # noqa: E402
+from pp_swingdoc import load_swing, media  # noqa: E402
 
 PLANE = {0: "no plane", 1: "address", 2: "backswing", 3: "downswing", 4: "downswing (held)"}
 ANCHOR = {0: "-", 1: "tracker grip", 2: "skeleton hands"}
@@ -42,7 +42,7 @@ def main():
     for ms in [x for x in a.extra_ms.split(",") if x.strip()]:
         instants.append((f"t={ms}ms", int(float(ms) * 1000)))
     instants.sort(key=lambda x: x[1])
-    cap = cv2.VideoCapture(os.path.join(a.swing, dtl["file"]))
+    cap = cv2.VideoCapture(media(a.swing, dtl))
     # crop box from the published grips: fixed for the swing
     gs = [f["grip"] for f in c["frames"] if f.get("grip")]
     gx = np.array([g[0] * W for g in gs]); gy = np.array([g[1] * H for g in gs])

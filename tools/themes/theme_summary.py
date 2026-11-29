@@ -44,6 +44,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from theme_data import REPO, load_pack, measure_meta  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+from pp_swingdoc import session_diagnostics  # noqa: E402
 from theme_pca import theme_tier, when_of  # noqa: E402
 
 LIBRARY = "/mnt/swingdata/Mark-Liversedge"
@@ -224,11 +226,10 @@ def session_rates_from_ledgers(ledgers):
 def read_ledgers(session_dirs):
     out = []
     for d in sorted(session_dirs):
-        p = os.path.join(d, "diagnostics.json")
-        if not os.path.exists(p):
+        diag = session_diagnostics(d)
+        if diag is None:
             continue
-        with open(p) as f:
-            out.append((os.path.basename(os.path.normpath(d)), json.load(f)["ledger"]))
+        out.append((os.path.basename(os.path.normpath(d)), diag["ledger"]))
     return out
 
 

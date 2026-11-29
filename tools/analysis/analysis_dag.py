@@ -6,8 +6,9 @@ docs/design/analysis_dag_design.md step A. Input is one of:
   * a dag.json from `swinglab_run --dag <file>` (pinpoint.analysisDag/1): the
     declared graph -- every stage's reads/writes, the edges they imply, the
     serial groups -- plus that run's stage timeline;
-  * a result.json / swing.json (analysis.timings.stages) or a swinglab
-    runmeta.json (stages): a timeline only, so only the Gantt is drawn.
+  * a result.json or a shot (its swing folder or document, read through
+    tools/pp_swingdoc.py: analysis.timings.stages) or a swinglab runmeta.json
+    (stages): a timeline only, so only the Gantt is drawn.
 
 Output by extension:
 
@@ -34,7 +35,6 @@ Usage:
 
 import argparse
 import html
-import json
 import math
 import os
 import shutil
@@ -51,8 +51,15 @@ GRID = "#e5e7eb"
 
 
 def load(path):
-    with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # tools/
+    import pp_swingdoc
+    if os.path.isdir(path):
+        doc = pp_swingdoc.load_swing(path)                  # a shot, named by its swing folder
+    else:
+        try:
+            doc = pp_swingdoc.load_document(path)           # the tool's own JSON (dag.json, result.json, runmeta.json)
+        except pp_swingdoc.SwingDocError:
+            doc = pp_swingdoc.load_swing(path)              # a shot's document, read through its Shot
     graph = doc if doc.get("schema", "").startswith("pinpoint.analysisDag") else None
     timeline = None
     if graph is not None:
@@ -293,7 +300,7 @@ def gantt_svg(timeline, crit_names, title):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("input", help="dag.json (swinglab_run --dag), result.json, swing.json or runmeta.json")
+    ap.add_argument("input", help="dag.json (swinglab_run --dag), result.json, runmeta.json or a swing folder")
     ap.add_argument("--out", required=True, help="output .svg or .html")
     ap.add_argument("--title", default=None)
     ap.add_argument("--no-dot", action="store_true", help="never use graphviz, always the built-in layout")

@@ -1,7 +1,7 @@
 #!/opt/homebrew/bin/python3
 """Posture chart, stage 0 (posture_chart_design.md §10, Appendix A): the per-position posture readings.
 
-Reads swing_phasegrid.json under a library root (one folder per golfer) and either writes one row
+Reads each shot's phase grid (pp_swingdoc.phase_grid) under a library root (one folder per golfer) and either writes one row
 per swing, reading and position, or prints the median change from address per golfer from that CSV
 (the §2.1 table).
 
@@ -10,9 +10,11 @@ per swing, reading and position, or prints the median change from address per go
 
 The committed CSV was extracted from the re-analysed copies of 22 Oct 2026
 (/mnt/swingdata/scratch/posture-20261021/copies/), the same swings posture_composites_2026-10-22.md
-describes. Standard library only.
+describes. Standard library and tools/pp_swingdoc.py.
 """
-import csv, glob, json, os, statistics, sys, collections
+import csv, os, statistics, sys, collections
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from pp_swingdoc import find_swing_dirs, phase_grid   # noqa: E402
 
 GOLFERS = ("Mark-Liversedge", "Nick-Henn", "Jess-Ratcliffe")
 # Phase ids from src/Vocabulary/Analysis/swing_analysis.h, in swing order.
@@ -26,11 +28,12 @@ def extract(root, out):
         w = csv.writer(fh)
         w.writerow(["golfer", "session", "swing", "reading", "position", "value", "change_from_address"])
         for g in GOLFERS:
-            for f in sorted(glob.glob(f"{root}/{g}/*/swing_*/swing_phasegrid.json")):
-                swing_dir = os.path.dirname(f)
+            for swing_dir in (find_swing_dirs(f"{root}/{g}") if os.path.isdir(f"{root}/{g}") else []):
                 session, swing = os.path.basename(os.path.dirname(swing_dir)), os.path.basename(swing_dir)
-                with open(f) as jf:
-                    metrics = {m["key"]: m for m in json.load(jf).get("metrics", [])}
+                pg = phase_grid(swing_dir)
+                if pg is None:
+                    continue
+                metrics = {m["key"]: m for m in pg.get("metrics", [])}
                 for k in KEYS:
                     if k not in metrics:
                         continue

@@ -129,11 +129,25 @@ falls back to decoding the MP4 to BGR24 (re-encoded pixels ≈ source;
 scorecards carry a `frames: raw|mp4` flag so tuning conclusions can be
 restricted to raw swings).
 
-Two files are SwingLab-private and live *inside* the swing dir:
-`pose.json` (an injected `PoseTrack2D` — used by the synthetic corpus, where
-there is no human for ViTPose to find, and as a pose cache during shaft
-tuning) and `truth.json` (hand labels from `lab.py label`). **Nothing else
-may ever be written into a swing dir.**
+**Nothing a tool makes is written into a swing dir** (the shot-ownership plan's phase 3). A shot's
+markup truth (`truth.json`, hand labels from `lab.py label` or a tracker's `--truth-out`) is written
+through its `Shot` (`pp_swingdoc.set_truth` → `pps_truth` → `Shot::setMarkupTruth`), never in
+place. An injected `PoseTrack2D` (`--pose`, a pose cache during shaft tuning) is the tool's own
+file, outside the swing folder (a pinned pose under `corpus/pose2`, say): `swinglab_run` refuses an
+input inside a shot's folder.
+
+**How Python reads a swing.** Every script under `tools/` reads a shot, a session or an athlete
+only through `tools/pp_swingdoc.py` (standard library only), which asks the C++ backend
+`pps_swingdoc --serve` (`tools/swingdoc/pps_swingdoc.cpp`, protocol 2) to read through the owning
+objects: `load_swing` (the document, type for type), `has_swing`, `find_swing_dirs`, `truth` /
+`set_truth`, `phase_grid`, `media` (a stream's file, read-only: the Python-only media exception),
+`session_diagnostics`, `session_work_ons`, `document_stamp`, `run_result` (a run folder's newer
+answer), `copy_sessions` (a tools-only copy into a scratch library) and `load_document` (a tool's
+own JSON). The backend is found by fixed rules: `$PP_SWINGDOC_BIN`, else `pps_swingdoc` on PATH,
+else the one build tree that holds it (two are refused as ambiguous: set the variable). It reads
+only, releases every session after every request, and its stderr is the script's. The A13 lint
+fails a script that names a shot's file, imports `ppswing`, names a media file or reads a stream's
+`file` key.
 
 ### Corpus
 
@@ -142,7 +156,7 @@ A directory tree of swing dirs **outside the repo** (convention:
 The live corpus is `/mnt/swingdata/corpus/swings` ≡ `C:\PinPointStudio\corpus\swings`,
 with its supporting assets as siblings one level up (`../runs/corpm3-off`,
 `../pose2`, `../shaftlab`, `../harness`); see `/mnt/swingdata/corpus/README.md`.
-`lab.py ingest` scans it recursively for `swing.json` files and writes
+`lab.py ingest` lists its shots (`pp_swingdoc.find_swing_dirs`) and writes
 `corpus.json` — one entry per swing with quick facts (stream counts, raw
 availability, impact present, binding count, truth present) plus the capture
 provenance fields (§7).
@@ -389,7 +403,6 @@ from the environment variables `tone_ab.sh`'s header lists (`TONE_AB_HOST`,
 | `tone_ab_studio.cmd` | The studio PC's wrapper (ASCII and CRLF): puts Qt and the Release build on `PATH`, runs `tone_ab_run.py` beside `swinglab_run.exe`, and writes `<phase>.console.log` and, last, `<phase>.rc.txt`. | Launched by `tone_ab.sh launch`, never by hand: `tone_ab_studio.cmd <phase> <share> <repo> <python> <qt-bin> [<one-id>]` |
 | `tone_ab_run.py` | The arms runner: the one-swing step (`one`: the floor repeat, the pinned arms, the write-back refusals on a copy) and the corpus arms (`corpus`: B1, B2, C1, [C2], PB, PC, [PB2], PBs, PCs), each run in a fresh folder with a 900 s ceiling, resumable, with an idle check before every run; then the digests and the strata (`digest`, `strata`). | Through `tone_ab_studio.cmd`: `python -I -X utf8 tone_ab_run.py --phase <phase> --share <share> --root <root> --exe <swinglab_run.exe> [--one-id <id>]` |
 | `tone_ab.py` | The comparator and the verdict: reads the digests, the manifest, the strata and the truth, applies the decision rule fixed before the run, and writes `pose.csv`, `shaft.csv`, `ball.csv`, `metrics.csv`, `lm.csv`, `strata.csv`, `verdict.csv` and `verdict.json`. | `python3 -I tools/swinglab/tone_ab.py --root <share>/scratch/i183-ab --out <folder>`; `--self-test` checks its rules (14 cases) |
-| `ppsw_peek.py` | A minimal swing-document (`.ppsw`, zstd and CBOR) reader, standard library only (Python 3.14); `tone_ab_inputs.py` reads the launch monitor's reading with it. | `python3 -I tools/swinglab/ppsw_peek.py <swing.ppsw> [key ...]` |
 
 The contact sheet (`plots.py`) is a 16:9 PNG: five overlay frames at the
 ladder's key instants (Address/Top/Impact/Release/Finish) with the recovered
@@ -477,9 +490,13 @@ deviation ≤ 15° AND gravity error ≤ 25°).
 
 ---
 
-## 8. The Synthetic Corpus
+## 8. The Synthetic Corpus (retired)
 
-`swinglab/synth.py` generates a complete, **ground-truthed** swing dir with
+> **Retired (29 Nov 2026, the shot-ownership plan's phase 3).** `swinglab/synth.py` and `lab.py synth` wrote a made-up
+> swing folder (its document and truth) themselves, which no tool may: they are gone, and so are the montage tools'
+> self-test swings. This section is kept as the record of what the fixture did; use a corpus swing instead.
+
+`swinglab/synth.py` generated a complete, **ground-truthed** swing dir with
 no real data: the regression fixture that validated L1–L5 and the acceptance
 test for any new host (`lab.py synth` + `lab.py one` → expect ~100).
 
@@ -575,8 +592,7 @@ cd tools/swinglab
 P=~/.swinglab-venv/bin/python          # numpy / opencv / matplotlib venv
 
 $P lab.py doctor                                  # orient on this host
-$P lab.py synth /tmp/corpus/synth_0001            # ground-truthed fixture
-$P lab.py one   /tmp/corpus/synth_0001 /tmp/runs/x  # run+score+contact sheet
+$P lab.py one   <corpus swing folder> /tmp/runs/x  # run+score+contact sheet
 $P lab.py ingest /path/to/corpus && $P lab.py run /path/to/corpus /tmp/runs --id baseline
 ```
 
@@ -618,8 +634,7 @@ sweep-worthy.
 
 Follow the additive-schema contract (swing-export guide): new stream fields
 or blocks must be optional, with the runner falling back to current
-behaviour when absent (§7 is the template). Stamp the same shape into
-`synth.py` so the new reader path is exercised by the fixture, and surface
+behaviour when absent (§7 is the template), and surface
 anything corpus-filterable in `ingest()`.
 
 ### Trace additions
@@ -647,9 +662,10 @@ line-oriented (`RunResult.trace_lines()`).
   doesn't land.
 - **Comparing runs across hosts.** CPU vs CUDA pose differs subtly;
   same-host diffs only.
-- **Writing into swing dirs.** Only `truth.json` (via `label`) and the
-  SwingLab-owned `pose.json` belong there. Runs land in the run dir you
-  point at.
+- **Writing into swing dirs.** Nothing of a tool's belongs there: the truth goes
+  through the Shot (`set_truth`), a pose stays outside (`--pose <file>`). Runs
+  land in the run dir you point at, which `swinglab_run` refuses inside a swing
+  folder.
 - **Trusting MP4 replays for pixel-level conclusions.** Re-encoded pixels
   are approximate; scorecards carry `frames: mp4` for a reason. Record with
   `saveRawFrames` ON for tuning corpora.
@@ -684,7 +700,6 @@ tools/swinglab/
   tone_ab_studio.cmd            #   the studio PC's wrapper
   tone_ab_run.py                #   the arms runner, digests, strata
   tone_ab.py                    #   the comparator + verdict (--self-test)
-  ppsw_peek.py                  # minimal .ppsw (zstd + CBOR) reader
   requirements.txt              # numpy, opencv-python, matplotlib
   configs/                      # params presets + sweep spaces
   src/swinglab_run.cpp          # C++ offline runner (PINPOINT_BUILD_TOOLS=ON)
@@ -694,7 +709,6 @@ tools/swinglab/
     score.py                    # Tier 1–3 scorecard (named checks)
     plots.py                    # contact sheets (track overlay + θ/L/θ̇ panels)
     label.py                    # truth.json click-UI (needs display)
-    synth.py                    # ground-truthed synthetic swing generator
 
 src/Analysis/swing_reanalyzer.h # SwingDiskLoader — the SHARED disk → SwingWindow
                                 #   reconstruction (§4), also used by the in-app

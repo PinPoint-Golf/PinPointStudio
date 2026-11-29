@@ -101,6 +101,14 @@ FiringRead SwingStoreFiringReader::read(const ShotRef &shot, const analysis::Cha
 
     // ONE PARSE FOR BOTH READERS (issue #142), released straight after them (the firing read's comment holds).
     SwingStore::LazyDocument parsed(swingDir);
+    if (m_analysisOf) {   // a tool's analysis in memory: the sweep's, or the shot is not read
+        std::optional<QJsonObject> swept = m_analysisOf(swingDir);
+        if (!swept) {
+            out.error = QStringLiteral("%1 is not in the swept run").arg(shot.toString());
+            return out;
+        }
+        parsed.overrideAnalysis(std::move(*swept));
+    }
     // Always parsed on a miss or a stale sidecar (3.7-0, the D22 fix), and NEVER written by the read: ParseAndWrite's
     // sidecars are written below, under the session's lock and outside the archive window (R1-m6).
     out.readings.grid = PhaseGridStore::readForMeasures(swingDir, pack.measures, SidecarPolicy::ParseNoWrite, {}, &parsed);
@@ -133,6 +141,11 @@ std::optional<analysis::SwingPhaseGrid> SwingStoreFiringReader::phaseGrid(const 
     if (swingDir.isEmpty() || !SwingStore::info(swingDir).exists())
         return std::nullopt;
     SwingStore::LazyDocument parsed(swingDir);
+    if (m_analysisOf) {
+        std::optional<QJsonObject> swept = m_analysisOf(swingDir);
+        if (!swept) return std::nullopt;
+        parsed.overrideAnalysis(std::move(*swept));
+    }
     analysis::SwingPhaseGrid grid = PhaseGridStore::readForMeasures(swingDir, pack.measures, SidecarPolicy::ParseNoWrite, {}, &parsed);
     if (mayWriteSidecar(m_policy) && parsed.loaded())
         writeShotSidecarsUnderLock(swingDir, &grid, nullptr, parsed);

@@ -22,6 +22,7 @@
 #include "ball_track_writer.h"  // the ball tracks' own writer (#379 step 15)
 #include "swing_doc.h"
 #include "swing_store.h"
+#include "tool_files.h"         // the --out guard's rule (writeOutsideLibrary)
 
 #include "athlete_files.h"      // AthleteFiles::read: a legacy session's owner (J-39)
 
@@ -35,6 +36,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QThread>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -88,6 +90,11 @@ bool refusesAnyExisting(const QString &swingDir, WriteResult *out)
 // fails now for the lock alone.
 bool SwingStoreRecordingRepository::refusedByLock(FolderLock &lock, WriteResult *refused) const
 {
+    if (m_readOnly) {   // a tool's read: refused before the lock is taken, so no lock file is made either
+        *refused = status(WriteResult::Status::ReadOnly,
+                          QStringLiteral("this tool reads only: the session %1 is not written").arg(lock.folder()));
+        return true;
+    }
     if (lock.lockOrJoin(m_lockWaitMs < 0 ? FolderLock::kWaitMs : m_lockWaitMs) != FolderLock::Result::Locked)
         return false;
     *refused = status(WriteResult::Status::Locked,
@@ -186,6 +193,10 @@ WriteResult SwingStoreRecordingRepository::writeOutsideLibrary(const QString &fo
 {
     if (folder.isEmpty())
         return status(WriteResult::Status::Failed, QStringLiteral("no output folder"));
+    // THE --out GUARD (the shot-ownership plan's phase 3): a tool's output never goes into a swing folder. Before this,
+    // swinglab_run --out <its own swing folder> rewrote the swing's document and then removed it.
+    if (QString why; ToolFiles::insideSwingFolder(folder, &why))
+        return status(WriteResult::Status::Failed, why);
     WriteResult refused;
     if (refusesExisting(folder, &refused))
         return refused;
@@ -259,6 +270,10 @@ MediaWritten SwingStoreRecordingRepository::writeMedia(const ShotRef &shot, cons
     const QString swingDir = folderOf(shot, &why);
     if (swingDir.isEmpty()) {
         out.error = why;
+        return out;
+    }
+    if (m_readOnly) {
+        out.error = QStringLiteral("this tool reads only: no media is written");
         return out;
     }
     if (!media.window || !media.job) {
@@ -378,6 +393,8 @@ WriteResult SwingStoreRecordingRepository::writeClipFile(const ShotRef &shot, co
     const QString swingDir = folderOf(shot, &why);
     if (swingDir.isEmpty())
         return status(WriteResult::Status::Failed, why);
+    if (m_readOnly)
+        return status(WriteResult::Status::ReadOnly, QStringLiteral("this tool reads only: no clip is written"));
     if (fileName.isEmpty() || fileName.contains(QLatin1Char('/')) || fileName.contains(QLatin1Char('\\'))
         || fileName == QLatin1String(".") || fileName == QLatin1String(".."))
         return status(WriteResult::Status::Failed, QStringLiteral("not a file name in the swing folder: %1").arg(fileName));
@@ -544,10 +561,14 @@ ShotSummary SwingStoreRecordingRepository::readSummary(const ShotRef &shot, bool
     const QString swingDir = folderOf(shot, &why);
     if (swingDir.isEmpty())
         return out;
-    const SwingSummary s = SwingDocReader::readSwingSummary(swingDir, parseIfUnindexed);
+    // A tool's read (setReadOnly) parses a miss but writes no sidecar: it writes nothing at all.
+    const SwingSummary s = m_readOnly ? SwingDocReader::readSwingSummary(swingDir, parseIfUnindexed ? SidecarPolicy::ParseNoWrite
+                                                                                                  : SidecarPolicy::CachedOnly)
+                                      : SwingDocReader::readSwingSummary(swingDir, parseIfUnindexed);
     if (!s.ok)
         return out;
     out.ok                = true;
+    out.devices           = s.devices;
     out.ordinal           = s.ordinal;
     out.timestampLabel    = s.timestampLabel;
     out.club              = s.club;
@@ -661,8 +682,36 @@ QString SwingStoreRecordingRepository::truthFileName(TruthView view)
     return view == TruthView::DownTheLine ? QStringLiteral("truth_dtl.json") : QStringLiteral("truth.json");
 }
 
-WriteResult SwingStoreRecordingRepository::writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json)
+namespace {
+
+QJsonObject readTruthFile(const QString &path)
 {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QJsonParseError pe{};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
+    return pe.error == QJsonParseError::NoError && doc.isObject() ? doc.object() : QJsonObject();
+}
+
+// A TEST'S HOLD (pps_truth_test P7): with PINPOINT_TEST_TRUTH_HOLD set, the write stops here, after the replace rule's
+// check and under the session's lock, until that file exists (<file>.held says it has stopped; 30 s at most). Inert
+// unless the variable is set.
+void holdForTest()
+{
+    const QString hold = qEnvironmentVariable("PINPOINT_TEST_TRUTH_HOLD");
+    if (hold.isEmpty()) return;
+    QFile held(hold + QStringLiteral(".held"));
+    if (!held.open(QIODevice::WriteOnly)) return;   // no marker, no hold: the test then fails, never the write
+    for (int i = 0; i < 600 && !QFile::exists(hold); ++i) QThread::msleep(50);
+}
+
+} // namespace
+
+WriteResult SwingStoreRecordingRepository::writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json,
+                                                      const TruthReplaceRule &rule, bool *keptExisting)
+{
+    if (keptExisting) *keptExisting = false;
     QString why;
     const QString swingDir = folderOf(shot, &why);
     if (swingDir.isEmpty())
@@ -671,6 +720,19 @@ WriteResult SwingStoreRecordingRepository::writeTruth(const ShotRef &shot, Truth
     WriteResult refused;
     if (refusedByLock(lock, &refused))
         return refused;
+    // The replace rule, checked under the lock with the write: nothing lands between the two.
+    if (rule.onlySources) {
+        const QJsonObject now = readTruthFile(swingDir + QLatin1Char('/') + truthFileName(view));
+        const QString source = now.value(QStringLiteral("meta")).toObject().value(QStringLiteral("source")).toString();
+        if (!now.isEmpty() && !rule.sources.contains(source)) {
+            if (keptExisting) *keptExisting = true;
+            return status(WriteResult::Status::Failed,
+                          QStringLiteral("refusing to replace the %1 of %2: its source is %3, not %4 (hand labels?)")
+                              .arg(truthFileName(view), swingDir, source.isEmpty() ? QStringLiteral("not given") : source,
+                                   rule.sources.join(QStringLiteral(" or "))));
+        }
+    }
+    holdForTest();
     // Indented, as the markup tool always wrote it (SwingLab's label.py / score.py read it). Into the
     // swing folder as it is: a folder that has gone is not made again around a lone truth file.
     const AtomicWriteResult w = atomicWrite(swingDir + QLatin1Char('/') + truthFileName(view),
@@ -686,12 +748,7 @@ QJsonObject SwingStoreRecordingRepository::truth(const ShotRef &shot, TruthView 
     const QString swingDir = folderOf(shot, &why);
     if (swingDir.isEmpty())
         return {};
-    QFile f(swingDir + QLatin1Char('/') + truthFileName(view));
-    if (!f.open(QIODevice::ReadOnly))
-        return {};
-    QJsonParseError pe{};
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
-    return pe.error == QJsonParseError::NoError && doc.isObject() ? doc.object() : QJsonObject();
+    return readTruthFile(swingDir + QLatin1Char('/') + truthFileName(view));
 }
 
 // ── The one-off migration, and the shot kind ─────────────────────────────────────────────────────

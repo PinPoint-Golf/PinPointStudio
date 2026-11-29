@@ -898,8 +898,9 @@ AthleteDiagnostics::Ask AthleteDiagnostics::askThemes(bool layerOneFirst)
     const auto snap = rules();
     if (!snap || !snap->pack) return Ask::Current;
 
-    // THE STORED SUMMARY, when it was reduced from exactly this: the 500 replicates skipped.
-    if (AthleteRepository *repo = m_athlete->m_repository) {
+    // THE STORED SUMMARY, when it was reduced from exactly this: the 500 replicates skipped. Never when the athlete level is
+    // asked from nothing (DiagnosticsDoors::freshAthleteLevel: athlete_dump --fresh): every cache ignored, nothing deleted.
+    if (AthleteRepository *repo = m_athlete->diagnosticsDoors().freshAthleteLevel ? nullptr : m_athlete->m_repository) {
         const JsonFileRead f = repo->readCache(*m_athlete, AthleteRepository::Cache::Themes);
         if (f.exists && f.ok) {
             bool ok = false;
@@ -1386,8 +1387,9 @@ AthleteDiagnostics::Ask AthleteDiagnostics::askScoped(const analysis::ClubScope 
     dropItem(QStringLiteral("scoped1"));
     dropItem(QStringLiteral("scoped"));
 
-    // THE STORED CHOICE, when it was reduced from exactly this: its records and counts restored, nothing reduced.
-    if (AthleteRepository *repo = m_athlete->m_repository) {
+    // THE STORED CHOICE, when it was reduced from exactly this: its records and counts restored, nothing reduced. Never
+    // when the athlete level is asked from nothing (DiagnosticsDoors::freshAthleteLevel).
+    if (AthleteRepository *repo = m_athlete->diagnosticsDoors().freshAthleteLevel ? nullptr : m_athlete->m_repository) {
         const JsonFileRead f = repo->readCache(*m_athlete, AthleteRepository::Cache::Themes, scopedFileKeys(scope, filter));
         if (f.exists && f.ok) {
             bool ok = false;

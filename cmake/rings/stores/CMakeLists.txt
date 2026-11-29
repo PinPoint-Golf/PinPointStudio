@@ -44,6 +44,7 @@ add_library(pp_stores STATIC
     ${_st}/swing_doc_writer.cpp
     ${_st}/swing_paths.cpp
     ${_st}/swing_store_repository.cpp
+    ${_st}/tool_files.cpp     # a tool's own files and the --out guard (shot-ownership plan phase 3)
 )
 target_link_libraries(pp_stores PUBLIC pp_domain pinpoint_swingstore)
 

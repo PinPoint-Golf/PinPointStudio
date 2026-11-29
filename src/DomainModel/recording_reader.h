@@ -125,6 +125,23 @@ struct LoadedRecording {
     std::vector<StoredStream> storedStreams;          // every stored stream, in the document's order
 };
 
+// The swing document's size and mtime, taken BEFORE the read (a re-analysis that rewrites the document after it
+// leaves a stamp that no longer matches, so the next load asks the shot again). exists false: no document yet. The firing
+// read stamps with it (FiringReader::stamp); a tool reads it through Shot::documentStamp.
+struct DocumentStamp {
+    bool   exists  = false;
+    qint64 size    = 0;
+    qint64 mtimeMs = 0;
+    friend bool operator==(const DocumentStamp &a, const DocumentStamp &b)
+    {
+        return a.exists == b.exists && a.size == b.size && a.mtimeMs == b.mtimeMs;
+    }
+    friend bool operator!=(const DocumentStamp &a, const DocumentStamp &b) { return !(a == b); }
+};
+
+// Which of a stream's files a tool asks for (RecordingReader::mediaPath).
+enum class MediaPart { Video, Raw, BallBaseline, Thumbnail };
+
 class RecordingReader {
 public:
     virtual ~RecordingReader() = default;
@@ -146,6 +163,40 @@ public:
     {
         Q_UNUSED(shot) Q_UNUSED(config) Q_UNUSED(policy)
         return std::nullopt;
+    }
+
+    // THE SHOT'S DOCUMENT AS ITS PLAIN TREE, AS TEXT (FILE-SHOT-01; the shot-ownership plan's phase 3): compact JSON in
+    // the interchange form, the int / double distinction the file holds kept, for the tools and pp_swingdoc.py, which
+    // read a shot's document only through its Shot (Shot::documentText). Read only. Empty, *error set, when the shot has
+    // no document, its session is not open, or this reader has no door for it (a test double).
+    virtual QByteArray documentText(const ShotRef &shot, QString *error = nullptr)
+    {
+        Q_UNUSED(shot)
+        if (error) *error = QStringLiteral("this reader has no document door");
+        return {};
+    }
+
+    // THE SHOT'S DOCUMENT STAMP NOW (its size and mtime; a stat, no read): what a tool compares to tell a rewrite (a
+    // refused write-back left it as it was; a run's result.json older than the document it was made from). Read only.
+    // Not there (exists false) when the shot has no document, its session is not open, or this reader has no door.
+    virtual DocumentStamp documentStamp(const ShotRef &shot)
+    {
+        Q_UNUSED(shot)
+        return {};
+    }
+
+    // A SHOT'S MEDIA FILE, FOR THE PYTHON TOOLS ONLY (the owner, 29 Nov 2026: Q7, an exception for Python tools only, never
+    // a precedent for the app, which reaches media through the store; A13 fails on any caller of Shot::mediaPath but the
+    // Python backend, tools/swingdoc/pps_swingdoc.cpp). `stream` names one of the shot's own streams, by its camera (the
+    // stream entry's alias) or its view (its setup's perspectiveName); `part` which of its files: the video, its raw
+    // sidecar, its ball baseline (none for Thumbnail, the shot's thumbnail). The file's name is the one that stream entry
+    // gives, never one built by hand. The read-only path of that file in the shot's folder; empty, *error set, when the
+    // shot has no such stream or part, the file is not there, or this reader has no door (a test double).
+    virtual QString mediaPath(const ShotRef &shot, const QString &stream, MediaPart part, QString *error = nullptr)
+    {
+        Q_UNUSED(shot) Q_UNUSED(stream) Q_UNUSED(part)
+        if (error) *error = QStringLiteral("this reader has no media door");
+        return {};
     }
 };
 

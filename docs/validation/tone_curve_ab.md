@@ -1,5 +1,8 @@
 # #183: does the tone curve help the analysis? The A/B result
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `ppsw_peek.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 25 Nov 2026, run overnight on the studio PC. The test plan was approved with its criteria P1 to P4 and S1[^approvals], and the verdict below is accepted[^accepted]. The plan and the run log are working files kept outside the repository; a "plan §" reference is to the plan's sections. The scripts are in `tools/swinglab/` (`tone_ab*.py`, `tone_ab.sh`, `tone_ab_studio.cmd`, `ppsw_peek.py`), and the SwingLab developer guide (§5) says what each does.
 
 ## Verdict: neutral. The curve does not help pose, so it does not go into the analysis input

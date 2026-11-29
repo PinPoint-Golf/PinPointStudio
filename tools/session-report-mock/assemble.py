@@ -30,7 +30,7 @@ d = json.load(open(args.dump))
 overlay.BASE = SESSION_DIR
 overlay.S = os.path.join(os.path.dirname(os.path.abspath(args.out)), "stills"); os.makedirs(overlay.S, exist_ok=True)
 # the swing documents, in folder order: launch monitor, athlete, clock, devices
-docs = [pp_swingdoc.load_swing(p_) for p_ in sorted(glob.glob(SESSION_DIR + "/swing_*/swing.ppsw"))]
+docs = [pp_swingdoc.load_swing(p_) for p_ in pp_swingdoc.find_swing_dirs(SESSION_DIR)]
 lm = [dict(doc_.get("launchMonitor") or {}) for doc_ in docs]
 HAS_LM = any(r.get("carryDistance") is not None for r in lm)
 pack = json.load(open(f"{REPO}/src/Resources/diagnostics/core.json"))
@@ -255,8 +255,9 @@ today = []
 for p_ in siblings:
     if p_ == SESSION_DIR:
         today.append({"label": f"Session {len(today) + 1}", "swings": N, "ev": None}); continue
-    try: w = json.load(open(p_ + "/work_ons.json"))
-    except Exception: continue
+    try: w = pp_swingdoc.session_work_ons(p_)
+    except pp_swingdoc.SwingDocError: continue
+    if not w: continue
     if w.get("shotCount", 0) < 3: continue
     today.append({"label": f"Session {len(today) + 1}", "swings": w["shotCount"], "ev": {e["id"]: e for e in w["evidence"]}, "wo": [e["id"] for e in w["workOns"]]})
 this_idx = next(i for i, t in enumerate(today) if t["ev"] is None)
@@ -572,7 +573,7 @@ PART = {"P1": "your set-up", "P2": "your backswing", "P3": "your backswing", "P4
         "P6": "your downswing", "P7": "impact", "P8": "your follow-through", "P9": "your follow-through", "P10": "your finish", "": "your timing"}
 ath = docs[0].get("athlete", {}); golfer = ath.get("name", "Golfer"); first = golfer.split()[0]
 t0 = datetime.datetime.fromisoformat(docs[0]["clock"]["wallclock"].replace("Z", "+00:00")).astimezone()
-diag = json.load(open(SESSION_DIR + "/diagnostics.json"))
+diag = pp_swingdoc.session_diagnostics(SESSION_DIR)
 clubs = list(dict.fromkeys(x.get("club", "") for x in diag["ledger"]["shots"] if x.get("club")))
 club_words = ", ".join(c_.lower().replace("iron", "iron").replace("driver", "driver") for c_ in clubs) or "-"
 cams = sorted({s_["alias"] for doc_ in docs for s_ in doc_["streams"] if s_["kind"] == "video"})

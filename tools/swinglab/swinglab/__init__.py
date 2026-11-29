@@ -9,9 +9,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# tools/pp_swingdoc reads a swing document whether it is swing.ppsw or swing.json.
+# tools/pp_swingdoc: a shot's document, truth and media, read through its Shot.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-from pp_swingdoc import find_swing_dirs, load_swing  # noqa: E402,F401
+from pp_swingdoc import find_swing_dirs, load_swing, media, SwingDocError  # noqa: E402,F401
+import pp_swingdoc  # noqa: E402
 
 
 def default_binary():
@@ -62,9 +63,16 @@ class Swing:
             if s.get("setup", {}).get("perspective") == 2:
                 return s
         for s in self.video_streams():
-            if needle.lower() in (s.get("alias", "") + s.get("file", "")).lower():
+            if needle.lower() in (s.get("alias", "") + os.path.basename(self.video_path(s) or "")).lower():
                 return s
         return self.video_streams()[0] if self.video_streams() else None
+
+    def video_path(self, stream):
+        """The stream's video file, read-only, as the Shot hands it out; None when it has none."""
+        try:
+            return media(self.path, stream, "video")
+        except SwingDocError:
+            return None
 
     def capture(self):
         """Top-level capture block (session context + host provenance); {} on legacy swings."""
@@ -117,8 +125,7 @@ class Swing:
         return self.impact_from_swingjson() or self.impact_from_truth()
 
     def truth(self):
-        t = self.path / "truth.json"
-        return load_json(t) if t.exists() else None
+        return pp_swingdoc.truth(self.path)
 
     def truth_meta(self):
         """Capture conditions the markup tool records under truth.json "meta"

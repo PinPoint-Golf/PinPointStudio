@@ -105,6 +105,8 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
+#include <QVector>
 
 #include <functional>
 #include <optional>
@@ -240,6 +242,22 @@ struct SessionInputRead {
 };
 
 // A small JSON file read whole (club_baseline.json, work_ons.json).
+// A file's size and modification time as a tools-only copy read it (SessionCopyOptions' sources), or as a later check
+// re-reads it: what shows a source was left untouched.
+struct FileStamp {
+    QString path;
+    bool    exists  = false;
+    qint64  size    = 0;
+    qint64  mtimeMs = 0;
+};
+
+// What a tools-only copy carries (copySessionTo; tone_ab's input trees, parity_baseline's whole sessions).
+struct SessionCopyOptions {
+    QStringList shots;                         // the swing folders' names to carry; empty: every shot
+    bool        leaveOutRaw          = false;  // each stream's raw sidecar (the file its entry names, and <camera>.raw)
+    bool        leaveOutBallBaseline = false;  // each stream's stored ball baseline (the file its entry names)
+};
+
 struct JsonFileRead {
     bool        exists = false;   // the file is there
     bool        ok = false;       // it opened and is a JSON object
@@ -345,6 +363,19 @@ public:
     // is in progress (P3: never change the athlete under a running session), read-only, archived, locked, or when
     // `to`'s folder already holds a folder of that name. `newFolder`: where it now is. The identity map keeps it, at
     // its new folder.
+    // A TOOLS-ONLY COPY INTO A SCRATCH LIBRARY (the owner, 29 Nov 2026; parity_baseline, tone_ab): the session's folder
+    // copied into `destAthleteFolder`, its files' modification times kept: whole, or (`options`) only the named shots and
+    // without the media parts it leaves out. Refused into the library it came from, into a swing folder, or over a
+    // folder already there. `copied`: the copy's folder; `sources`: every source file of what it carried (those it left
+    // out too), as it read them. The source is only read.
+    virtual WriteResult copySessionTo(const SessionId &id, const QString &destAthleteFolder,
+                                      const SessionCopyOptions &options = {}, QString *copied = nullptr,
+                                      QVector<FileStamp> *sources = nullptr)
+    {
+        Q_UNUSED(id); Q_UNUSED(destAthleteFolder); Q_UNUSED(options); Q_UNUSED(sources);
+        if (copied) copied->clear();
+        return { WriteResult::Status::Failed, QStringLiteral("This library cannot copy a session.") };
+    }
     virtual WriteResult moveToAthlete(const SessionId &id, const SessionOwner &to, QString *newFolder = nullptr)
     {
         Q_UNUSED(id); Q_UNUSED(to);
@@ -442,6 +473,15 @@ public:
     {
         Q_UNUSED(id); Q_UNUSED(bytes);
         return { { WriteResult::Status::Failed, QStringLiteral("This library cannot save a calibration recording.") }, {}, {} };
+    }
+    // ITS READ (FILE-SESS-11; the tools: swinglab_run --trunk-calib-from; the shot-ownership plan's phase 3): the bytes of
+    // the session's trunk_ceremony.json, or, with `fileName`, of one earlier one kept aside (trunk_ceremony_<n>.json, as
+    // writeTrunkCeremony names them). Any other name is refused. Empty, *why set, when there is none. Reads only.
+    virtual QByteArray readTrunkCeremony(const SessionId &id, const QString &fileName = {}, QString *why = nullptr)
+    {
+        Q_UNUSED(id); Q_UNUSED(fileName);
+        if (why) *why = QStringLiteral("This library cannot read a calibration recording.");
+        return {};
     }
 
     // THE SESSION SUMMARY'S READ, FOR ANOTHER THREAD (refactor 3.7-f, J-57: the athlete level reads its summaries on its

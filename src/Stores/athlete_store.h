@@ -138,6 +138,13 @@ public:
     // Tests: never use the OS trash (the library's own trash instead), and how long a write waits for
     // a held lock.
     void setOsTrashForTest(bool on) { m_osTrash = on; }
+    // A TOOL'S READ (the shot-ownership plan's phase 3; SessionStore::ToolAccess), set only by the tools' one composition
+    // root: every athlete loaded is read-only, and every write here (a record, a create, a trash, the tuning log, a derived
+    // cache) refuses. The app never sets it.
+    void setReadOnly(bool on) { m_readOnly = on; m_isTool = true; }
+    // Tools only (Athlete::copyRecordTo): refused for a store that is not a tool's.
+    WriteResult copyRecordTo(const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
+                             QStringList *copied = nullptr) override;
     void setLockWaitForTest(int ms) { m_lockWaitMs = ms; }
 
 private:
@@ -176,6 +183,8 @@ private:
     ShotDoors                             m_shotDoors;
     DiagnosticsDoors                      m_diagnosticsDoors;
     bool                                  m_osTrash    = true;
+    bool                                  m_readOnly   = false;   // a tool's read (setReadOnly)
+    bool                                  m_isTool     = false;   // a tool's store (setReadOnly was called)
     int                                   m_lockWaitMs = -1;
 };
 

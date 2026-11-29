@@ -1,5 +1,8 @@
 # Shaft detection v3 — implementation & test plan
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `club_track_v3.py`, `address_theta_v3.py`, `make_synth*.py`, `run_v3_corpus.py`, `run_v31_corpus.py`, `run_v32r1_corpus.py`, `shift_stack_v3.py`, `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Document type:** implementation + test plan (staged, corpus-gated). **Owner:** Mark Liversedge.
 **Design:** [`club_tracking_v3_design.md`](../design/club_tracking_v3_design.md). **Research:**
 [`club_detection_from_video.md`](../research/club_detection_from_video.md). **Capture protocols (already

@@ -151,6 +151,7 @@ public:
     // The trunk calibration's raw recording (FILE-SESS-11; C-14, #380): the earlier one copied aside first, never replaced
     // unless that copy was made; this store alone spells the file names (SessionFiles).
     TrunkCeremonyWrite writeTrunkCeremony(const SessionId &id, const QByteArray &bytes) override;
+    QByteArray readTrunkCeremony(const SessionId &id, const QString &fileName = {}, QString *why = nullptr) override;
 
     // enumerate(), for a caller that holds an athlete's FOLDER rather than the athlete (the diagnostics model,
     // the work-ons controller and their tools, until step 3 keys them by SessionId; refactor step 2.7a). Every
@@ -225,6 +226,30 @@ public:
     // `.pinpoint-trash` (FILE-LIB-01) instead, inside the test's temporary folder (AthleteStore's seam).
     void setOsTrashForTest(bool on) { m_osTrash = on; }
 
+    // A TOOL'S ACCESS (the shot-ownership plan's phase 3), set only by the tools' one composition root (tools/entry); the
+    // app never sets it. `readOnly`: every session read is held read-only, so every write through this store refuses, the
+    // report's split on first open included (FILE-SESS-13 splits only when the app opens the session); the composition root
+    // makes its swing door read-only too (SwingStoreRecordingRepository::setReadOnly). `refuseInProgress`: a session whose
+    // file says it is in progress is not opened, for reads and writes alike (D11: DEC-158), unless the tool was told
+    // --allow-in-progress for one a crash left marked; openFolder then names no session and refusal() says why.
+    // `closeGolferListBaselines` (regrade_ledger over the corpus; refactor 5.3): a session in a folder of several golfers'
+    // sessions (athletes.json there, no athlete.json) freezes no club baseline — one already there is read as it is, a
+    // missing one reads as there but not usable, a write refuses — because its Athlete finds no earlier session of its own
+    // there, and a frozen baseline is never computed again (DEC-46).
+    struct ToolAccess {
+        bool readOnly                 = false;
+        bool refuseInProgress         = false;
+        bool closeGolferListBaselines = false;
+    };
+    // A tool, reading or writing, never splits an older report record (FILE-SESS-13: only the app's open splits it).
+    void       setToolAccess(const ToolAccess &access) { m_tool = access; m_isTool = true; }
+    // Tools only (Session::copyTo): refused for a store that is not a tool's.
+    WriteResult copySessionTo(const SessionId &id, const QString &destAthleteFolder, const SessionCopyOptions &options = {},
+                              QString *copied = nullptr, QVector<FileStamp> *sources = nullptr) override;
+    ToolAccess toolAccess() const { return m_tool; }
+    // Why openFolder last named no session for a tool (its in-progress refusal); empty when it did not refuse.
+    QString    refusal() const { return m_refusal; }
+
 private:
     struct Held {
         SessionIndexEntry entry;
@@ -276,6 +301,9 @@ private:
     // still in flight (another computer's on the same library: empty from its trigger to its export, ~40 s at most).
     qint64                      m_emptySwingMinAgeMs = 10 * 60 * 1000;
     bool                        m_osTrash    = true;
+    ToolAccess                  m_tool;
+    bool                        m_isTool = false;   // setToolAccess was called: a tool's store
+    QString                     m_refusal;
     SessionArchiving           *m_archiving  = nullptr;
     ArchiveJobs                 m_archiveJobs;
     RestoreJobs                 m_restoreJobs;

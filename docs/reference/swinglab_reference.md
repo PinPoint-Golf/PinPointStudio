@@ -11,7 +11,7 @@ One C++ binary does the work; a Python CLI orchestrates it.
 tools/swinglab/
 ├── lab.py                  the CLI (subcommands below)
 ├── src/swinglab_run.cpp    the runner binary (CMake target `swinglab_run`)
-├── swinglab/               core.py · score.py · plots.py · coverage.py · synth.py · label.py
+├── swinglab/               core.py · score.py · plots.py · coverage.py · label.py
 ├── reanalyze_corpus.py     in-place corpus re-analysis driver (write-back sweeps)
 ├── parity_diff.py          byte-identical result.json diff between two run roots
 ├── montage_positions.py    P1–P8 position strips / strobe montages from club.positions[]
@@ -169,7 +169,7 @@ pre-2026-08-09 broken-timebase set.
 **`reanalyze_corpus.py CORPUS_ROOT [--bin exe] [--only substr] [--session-type N]`**
 (In-repo.) Sequential `--write-back` sweep over every swing dir under the root — the
 headless "re-analyse all shown". Failures (LM-only, no media, no impact) are reported and
-skipped. **Back up first**: `tar czf backup.tgz <root>/*/swing_*/swing.json`.
+skipped. **Back up first**: a scratch copy of each session it will rewrite (`pp_swingdoc.copy_sessions`, or a copy of the root on the share's scratch), never a backup inside the library.
 
 **`parity_diff.py RUN_A RUN_B`**
 Byte-identical `result.json` comparison (excludes only `analysis.timings`) — the strict
@@ -267,6 +267,6 @@ lab.py coverage <runs>\candidate
 In-place corpus refresh after a pipeline change:
 
 ```powershell
-tar czf backup.tgz Mark-Liversedge/*/swing_*/swing.json     # first, always
+# first, always: a scratch copy of the sessions it will rewrite (pp_swingdoc.copy_sessions)
 python tools\swinglab\reanalyze_corpus.py C:\PinPointStudio\corpus\swings
 ```

@@ -124,8 +124,8 @@ namespace pinpoint::charts {
 
 // ⚠ A TEST DOUBLE SINCE REFACTOR 5.5a. This is the Charts panel's old view-owned loader (FolderSeries), moved
 // verbatim into the tests tree and renamed: a SeriesSource that reads a folder (its swing documents and diagnostics.json)
-// by itself, for the presenter tests that point a presenter at a real or synthetic folder, and as the OLD half of the
-// parity dump (tools/diagnostics/charts_series_dump). The app reads each Session's own series (session_series.h) and
+// by itself, for the presenter tests that point a presenter at a real or synthetic folder (its parity dump,
+// charts_series_dump, was retired in the shot-ownership plan's phase 3). The app reads each Session's own series (session_series.h) and
 // never makes one of these: it is not in the app or its QML module.
 // The double's read door for a snapshot's shots (refactor 5.5c; SnapshotShotReader): reads the folder it is given. A test
 // that hands a presenter a hand-made snapshot sets it so the presenter can read a fixture's picture or cameras.

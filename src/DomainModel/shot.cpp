@@ -595,9 +595,10 @@ void Shot::recordFirstDocument(const FirstDocument &document, const PersistOptio
     });
 }
 
-WriteResult Shot::setMarkupTruth(TruthView view, const QJsonObject &truth)
+WriteResult Shot::setMarkupTruth(TruthView view, const QJsonObject &truth, const TruthReplaceRule &rule, bool *keptExisting)
 {
-    return finish(m_doors.recordings ? m_doors.recordings->writeTruth(m_ref, view, truth) : noDoor(),
+    if (keptExisting) *keptExisting = false;
+    return finish(m_doors.recordings ? m_doors.recordings->writeTruth(m_ref, view, truth, rule, keptExisting) : noDoor(),
                   Event::None, "setMarkupTruth");   // no event (DEC-187: IM-S3-9)
 }
 
@@ -608,8 +609,39 @@ QJsonObject Shot::markupTruth(TruthView view) const
 
 WriteResult Shot::applyAnalysis(const AnalysisOutcome &outcome, const PersistOptions &options)
 {
-    return finish(m_doors.recordings ? m_doors.recordings->writeAnalysis(m_ref, outcome, options) : noDoor(),
-                  Event::Reanalysed, "applyAnalysis");   // EVT-02 (DEC-103)
+    const WriteResult w = m_doors.recordings ? m_doors.recordings->writeAnalysis(m_ref, outcome, options) : noDoor();
+    // A DRY RUN wrote nothing: its Written means "would be", so nothing was reanalysed and nothing is kept again.
+    if (options.dryRun)
+        return w;
+    return finish(w, Event::Reanalysed, "applyAnalysis");   // EVT-02 (DEC-103)
+}
+
+std::optional<analysis::SwingPhaseGrid> Shot::phaseGrid(const analysis::PhaseGridConfig &config, SidecarPolicy policy) const
+{
+    return m_doors.reader ? m_doors.reader->phaseGrid(m_ref, config, policy) : std::nullopt;
+}
+
+QString Shot::mediaPath(const QString &stream, MediaPart part, QString *error) const
+{
+    if (!m_doors.reader) {
+        if (error) *error = QStringLiteral("the shot %1 has no reader").arg(m_ref.toString());
+        return {};
+    }
+    return m_doors.reader->mediaPath(m_ref, stream, part, error);
+}
+
+QByteArray Shot::documentText(QString *error) const
+{
+    if (!m_doors.reader) {
+        if (error) *error = QStringLiteral("the shot %1 has no reader").arg(m_ref.toString());
+        return {};
+    }
+    return m_doors.reader->documentText(m_ref, error);
+}
+
+DocumentStamp Shot::documentStamp() const
+{
+    return m_doors.reader ? m_doors.reader->documentStamp(m_ref) : DocumentStamp{};
 }
 
 } // namespace pinpoint

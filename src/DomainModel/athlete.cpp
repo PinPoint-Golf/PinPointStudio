@@ -554,6 +554,12 @@ WriteResult Athlete::flagForTuning(const ShotRef &shot, const TuningFlagNote &n)
     return appendTuningLine(line, shot);
 }
 
+WriteResult Athlete::copyRecordTo(const QString &destAthleteFolder, bool allFiles, QStringList *copied) const
+{
+    if (!m_repository) return { WriteResult::Status::Failed, QStringLiteral("no athlete repository: no record to copy") };
+    return m_repository->copyRecordTo(*this, destAthleteFolder, allFiles, copied);
+}
+
 WriteResult Athlete::appendTuningLine(const QJsonObject &line, const ShotRef &shot)
 {
     if (!m_repository) {

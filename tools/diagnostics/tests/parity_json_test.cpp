@@ -11,7 +11,9 @@
 //      printf's %.17g in the C locale, exponents included.
 // Header-only, Qt Core only; no library, no fixtures.
 
-#include "parity_json.h"
+#include "../parity_json.h"
+#include "../../../src/Stores/tool_files.h"
+#include "../../../src/Core/tests/isolated_stores.h"   // #187: it links the stores   // the port's implementation, made here as the entry makes it
 
 #include <QCoreApplication>
 #include <QDir>
@@ -32,6 +34,7 @@ static void check(bool c, const char *label)
 
 int main(int argc, char **argv)
 {
+    pinpoint::test::IsolatedStores stores;   // #187: every per-user store points at a scratch folder, first
     QCoreApplication app(argc, argv);
 
     // 1 + 2 + 4
@@ -111,9 +114,10 @@ int main(int argc, char **argv)
     QTemporaryDir tmp;
     const QString path = tmp.filePath(QStringLiteral("x.json"));
     QString why;
-    check(parity::writeFile(path, parity::toCanonicalJson(parity::scrub(run, tokens)), &why), "the file is written");
-    check(parity::toCanonicalJson(parity::readJsonFile(path)) == scrubbed, "a dump read back writes the same bytes");
-    check(!parity::readJsonFile(tmp.filePath(QStringLiteral("none.json")), &why).isValid() && why == QStringLiteral("absent"),
+    const pinpoint::ToolFilesStore files;
+    check(parity::writeFile(files, path, parity::toCanonicalJson(parity::scrub(run, tokens)), &why), "the file is written");
+    check(parity::toCanonicalJson(parity::readJsonFile(files, path)) == scrubbed, "a dump read back writes the same bytes");
+    check(!parity::readJsonFile(files, tmp.filePath(QStringLiteral("none.json")), &why).isValid() && why == QStringLiteral("absent"),
           "an absent file reads as null, and says so");
 
     // 6. printf's own %.17g in the C locale is the reference; the writer must agree under any locale.

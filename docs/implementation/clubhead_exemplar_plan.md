@@ -1,5 +1,8 @@
 # Clubhead Detection Exemplar — Implementation Plan (Stage 2)
 
+> **Note (29 Nov 2026).** The shot-ownership plan's phase 3 retired `make_synth*.py`, `synth.py`: no tool reads or writes a shot's files but through its Shot. This page is kept as the record; the files are in git history.
+
+
 **Status:** H0–H2 DONE (2026-07-03/04, as-built notes per phase below);
 stage-2 tools live in **`tools/shaftlab/`** (promoted 2026-07-04:
 `length_model.py`, `clubhead_scan.py`, `clubhead_measure.py`,

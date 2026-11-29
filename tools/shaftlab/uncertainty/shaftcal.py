@@ -1,11 +1,13 @@
 """Shared loaders for the shaft-uncertainty calibration and grading scripts.
 
-A run root holds one dir per swing (<session>__<swing>) written by sweep.py: result.json (or a newer
-swing.json — memory: swinglab_run output files), trace.jsonl, and for DTL swings club_dtl.json /
-trace_dtl.jsonl. Truth is the corpus truth.json beside each swing (docs/reference/truth_json_schema.md):
+A run root holds one dir per swing (<session>__<swing>) written by sweep.py: result.json (or, in an older run
+tree, a newer run document beside a stale one: load_result reads the newer), trace.jsonl, and for DTL swings club_dtl.json /
+trace_dtl.jsonl. Truth is each corpus swing's markup truth, read through its Shot (docs/reference/truth_json_schema.md):
 shaft marks carry t_us in the SAME window-relative domain as result.json's analysis block.
 """
-import json, math, os, glob
+import json, math, os, glob, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # tools/
+from pp_swingdoc import run_result, truth, SwingDocError  # noqa: E402
 
 CORPUS = "/mnt/swingdata/corpus"
 TIERS = ["pred", "ray", "band", "recon", "wedge", "seg"]
@@ -23,15 +25,27 @@ def wrap(d):
 
 
 def result_path(rd):
-    """The newer of result.json / swing.json (rename into a reused dir fails silently)."""
-    c = [p for p in (os.path.join(rd, "result.json"), os.path.join(rd, "swing.json")) if os.path.exists(p)]
-    return max(c, key=os.path.getmtime) if c else None
+    """rd when it holds a run's answer (its result.json, or an older run tree's own document), else None.
+    Read the answer with load_result."""
+    try:
+        doc, _chosen, _skipped = run_result(rd)
+    except SwingDocError:
+        return None
+    return rd if doc is not None else None
+
+
+def load_result(rd):
+    """The run's answer: the newer of its result.json and its run document (pp_swingdoc.run_result: an
+    older swinglab_run's rename into a reused dir could fail silently and leave a stale result.json)."""
+    return run_result(rd)[0]
 
 
 def load_truth(swing_id):
     s, w = swing_id.split("__")
-    p = f"{CORPUS}/swings/{s}/{w}/truth.json"
-    return json.load(open(p)) if os.path.exists(p) else None
+    try:
+        return truth(f"{CORPUS}/swings/{s}/{w}")
+    except SwingDocError:   # not a corpus shot (as a missing file was before)
+        return None
 
 
 def load_trace(rd, name="trace.jsonl"):
@@ -62,7 +76,7 @@ def swing_frames(rd):
     rp = result_path(rd)
     if not rp:
         return None
-    A = json.load(open(rp, encoding="utf-8")).get("analysis", {})
+    A = load_result(rp).get("analysis", {})
     club = A.get("club")
     if not club or not club.get("samples"):
         return None

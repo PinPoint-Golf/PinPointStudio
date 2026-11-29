@@ -22,15 +22,16 @@ Usage:
       [--root CORPUS] [--no-roi]
   # default 3 golden swings (healthy / weak-contrast / saturated) if --swings omitted
 """
-import argparse, glob, json, os, sys
-from collections import defaultdict
+import argparse, json, os, sys
 
 import numpy as np
 import cv2
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ball_state_machine import BallTracker, dog, robust_noise
-from acceptance import read_faceon, read_ball, band, frame_index_for_us, SAT_THRESH, SAT_WARN
+from acceptance import read_faceon, read_ball, band, frame_index_for_us, session_roi, SAT_THRESH, SAT_WARN
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from pp_swingdoc import find_swing_dirs  # noqa: E402
 
 # Sensible defaults spanning the three lighting regimes (adjust to taste).
 DEFAULT_SWINGS = [
@@ -40,36 +41,12 @@ DEFAULT_SWINGS = [
 ]
 
 
-def session_roi(root, no_roi):
-    """Per-session hitting-area ROI proxy from each session's labelled ball
-    cluster — identical to acceptance.py's roi_for()."""
-    if no_roi:
-        return lambda sw: None
-    sess_pts = defaultdict(list)
-    for sw in sorted(glob.glob(os.path.join(root, "2026-*", "swing_*"))):
-        b = read_ball(os.path.join(sw, "truth.json"))
-        if not b:
-            continue
-        fo = read_faceon(os.path.join(sw, "swing.json"))
-        if fo and fo["W"] and fo["H"]:
-            sess_pts[os.path.dirname(sw)].append((b[0] / fo["W"], b[1] / fo["H"]))
-
-    def roi_for(sw):
-        pts = sess_pts.get(os.path.dirname(sw))
-        if not pts:
-            return None
-        nx = float(np.median([p[0] for p in pts]))
-        ny = float(np.median([p[1] for p in pts]))
-        return (nx - 0.06, ny - 0.07, nx + 0.06, 1.0)
-    return roi_for
-
-
 def gen_swing(swing_dir, roi_norm, out_dir, tag):
     """Replicates acceptance.process_swing exactly, capturing the intermediates,
     then dumps the fixture + baseline. Returns a summary dict (or None on skip)."""
-    fo = read_faceon(os.path.join(swing_dir, "swing.json"))
-    ball = read_ball(os.path.join(swing_dir, "truth.json"))
-    vp = os.path.join(swing_dir, fo["file"]) if fo else None
+    fo = read_faceon(swing_dir)
+    ball = read_ball(swing_dir)
+    vp = fo["video"] if fo else None
     if not fo or not vp or not os.path.exists(vp):
         return None
 
@@ -186,7 +163,7 @@ def main():
     a = ap.parse_args()
 
     os.makedirs(a.out, exist_ok=True)
-    roi_for = session_roi(a.root, a.no_roi)
+    roi_for = session_roi(find_swing_dirs(a.root), a.no_roi)   # every shot under the root, as acceptance.py reads them
 
     print(f"root={a.root}  out={a.out}  search={'loose band' if a.no_roi else 'per-session ROI'}\n")
     print(f"{'tag':28s} {'n':>4} {'sat':>5} {'lock':>5} {'launch':>6} {'posErr':>8}")

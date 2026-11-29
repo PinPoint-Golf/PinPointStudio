@@ -112,7 +112,7 @@ import numpy as np
 import cv2
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pp_swingdoc import load_swing, has_swing  # noqa: E402
+from pp_swingdoc import load_swing, has_swing, media  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -243,7 +243,7 @@ def pick_dtl_stream(doc):
         if s.get("setup", {}).get("perspective") == 1:
             return s
     for s in vids:
-        blob = (s.get("alias", "") + " " + s.get("file", "")).lower()
+        blob = s.get("alias", "").lower()
         if "dtl" in blob or "down" in blob:
             return s
     return None
@@ -523,7 +523,7 @@ def run_swing(sid, corpus, pose_dir, args):
     ts = np.asarray(st["frames"]["t_us"], dtype=np.int64)
     W = int(st["encoded"]["width"])
     H = int(st["encoded"]["height"])
-    video = sd / st["file"]
+    video = media(sd, st)
 
     pose_path = Path(pose_dir) / f"{sid}__dtl.json"
     pose = load_json(pose_path)["frames"]
@@ -1046,7 +1046,12 @@ def main():
     for sid in sids:
         if a.raw_in:
             raw = load_json(Path(a.raw_in) / f"{sid}.raw.json")
-            sw = dict(sid=sid, W=raw["W"], H=raw["H"], video=raw["video"],
+            # the video through the Shot again (the cache's own copy of the path is not reused)
+            sd = swing_dir_for(a.corpus, sid)
+            st = pick_dtl_stream(load_swing(sd))
+            if st is None:
+                raise RuntimeError(f"{sid}: no DTL (perspective 1) video stream")
+            sw = dict(sid=sid, W=raw["W"], H=raw["H"], video=media(sd, st),
                       rows=raw["rows"], n_pose=raw["n_pose"])
             for r in sw["rows"]:
                 r["origin"] = tuple(r["origin"])
