@@ -566,12 +566,12 @@ def run_cpd_diff(
 ) -> List[Dict[str, object]]:
     """Find new production copy-paste clones introduced by the diff."""
     if mode == "staged":
-        diff_text = run_git(["diff", "--cached", "-U0", "--no-renames"], root)
+        diff_text = run_git(["diff", "--cached", "-U0", "-M"], root)
     elif mode == "base":
         assert base is not None
-        diff_text = run_git(["diff", "-U0", "--no-renames", f"{base}..HEAD"], root)
+        diff_text = run_git(["diff", "-U0", "-M", f"{base}..HEAD"], root)
     else:
-        diff_text = run_git(["diff", "-U0", "--no-renames", "HEAD"], root)
+        diff_text = run_git(["diff", "-U0", "-M", "HEAD"], root)
 
     added_by_file = parse_diff_added_lines(diff_text)
     target_files = {f: lines for f, lines in added_by_file.items() if is_prod_code(f) and lines}
@@ -808,7 +808,16 @@ def cmd_pre_commit(root: pathlib.Path) -> int:
 
 # ── 5. Agent PreToolUse hook ─────────────────────────────────────────────────
 
-_CAGE_BASH_TARGET = r"(\.git/hooks|\.claude/(?!projects/)|tools/method/guardrails\.py)"
+_CAGE_BASH_TARGET = re.compile(r"(\.git/hooks|\.claude/(?!projects/)|tools/method/guardrails\.py)")
+_REFEREE_BASH_TARGET = re.compile(
+    r"(_lint_test\.cpp|governance/artefacts/(?:information_model|lifecycle_model)\.md|allowlist)"
+)
+_SHELL_MUTATORS = (
+    re.compile(r"(^|[;&|\n\s])(rm|mv|cp|chmod|chown|tee|truncate|install)\b"),
+    re.compile(r"\b(sed|perl)\s+[^\n]*-i\b"),
+    re.compile(r"\bpython3?\b[\s\S]*(write_text|write_bytes|open\(|unlink|rename|replace|shutil|os\.remove|fileinput)"),
+    re.compile(r"(^|[^0-9])(>>?)\s*[^\s&]"),
+)
 
 BASH_DENY_PATTERNS = [
     (re.compile(r"\bgit\b.*\bcommit\b.*(--no-verify|\s-[A-Za-z]*n\b)"), "git commit --no-verify is blocked"),
@@ -816,17 +825,13 @@ BASH_DENY_PATTERNS = [
     (re.compile(r"core\.hooksPath"), "overriding git core.hooksPath is blocked"),
     (re.compile(r"\bALLOW_GUARDRAIL_EDIT\b"), "setting ALLOW_GUARDRAIL_EDIT is reserved for the owner"),
     (re.compile(r"\bALLOW_CPD_CLONE\b"), "setting ALLOW_CPD_CLONE is reserved for the owner"),
-    (re.compile(r"(^|[;&|\s])(rm|mv|cp|chmod|chown|tee|truncate|install)\b.*" + _CAGE_BASH_TARGET),
-     "modifying guardrail scripts, git hooks or .claude settings via shell is blocked"),
-    (re.compile(r"\b(sed|perl)\s+[^\n]*-i\b.*" + _CAGE_BASH_TARGET),
-     "in-place editing of guardrail scripts, git hooks or .claude settings is blocked"),
-    (re.compile(r"\bpython3?\b.*(write_text|write_bytes|open\(|unlink|rename|replace|shutil|os\.remove).*" + _CAGE_BASH_TARGET),
-     "mutating guardrail scripts, git hooks or .claude settings from Python is blocked"),
-    (re.compile(r"(>|>>)\s*[^\s]*(" + _CAGE_BASH_TARGET + r"|allowlist)"),
-     "redirecting shell output into guardrails or allowlists is blocked"),
-    (re.compile(r"\b(sed\s+[^\n]*-i|perl\s+[^\n]*-i|python3?\b.*write_text|python3?\b.*open\().*allowlist"),
-     "mutating allowlist files via shell is blocked; use Edit for deletions/count drops only"),
 ]
+
+
+def _bash_mutates(cmd: str, target_re: re.Pattern[str]) -> bool:
+    if not target_re.search(cmd):
+        return False
+    return any(m.search(cmd) for m in _SHELL_MUTATORS)
 
 BASH_ASK_PATTERNS = [
     (re.compile(r"(^|[;&|\n]\s*)git\s+(?:-[^\s]+\s+)*commit\b"), "git commit requires explicit owner approval"),
@@ -868,6 +873,16 @@ def handle_agent_hook(payload: Dict[str, object], root: pathlib.Path) -> int:
         for rx, reason in BASH_DENY_PATTERNS:
             if rx.search(cmd):
                 return emit_hook_decision("deny", reason)
+        if _bash_mutates(cmd, _CAGE_BASH_TARGET):
+            return emit_hook_decision(
+                "deny",
+                "modifying guardrail scripts, git hooks or .claude settings via shell is blocked",
+            )
+        if _bash_mutates(cmd, _REFEREE_BASH_TARGET):
+            return emit_hook_decision(
+                "deny",
+                "mutating lint tests, allowlists or model docs via shell is blocked; use the Edit tool so the owner can review the diff",
+            )
         for rx, reason in BASH_ASK_PATTERNS:
             if rx.search(cmd):
                 return emit_hook_decision("ask", reason)
@@ -1184,12 +1199,32 @@ def run_self_test() -> int:
             "agent-hook must deny rm .git/hooks/pre-commit",
         )
 
+        # 12. Shell mutations of referee files (including multiline python heredocs) -> denied; read-only -> allowed
+        expect(
+            handle_agent_hook(
+                {
+                    "tool_name": "Bash",
+                    "tool_input": {
+                        "command": "python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('src/Gui/tests/architecture_lint_test.cpp')\np.write_text('x')\nEOF"
+                    },
+                },
+                td,
+            ) == 2,
+            "agent-hook must deny multiline python mutation of architecture_lint_test.cpp",
+        )
+        expect(
+            handle_agent_hook(
+                {"tool_name": "Bash", "tool_input": {"command": "git diff src/Gui/tests/architecture_lint_test.cpp"}}, td
+            ) == 0,
+            "agent-hook must allow git diff on architecture_lint_test.cpp",
+        )
+
     if failures:
         print("SELF-TEST FAILED:", file=sys.stderr)
         for f in failures:
             print(f"  - {f}", file=sys.stderr)
         return 1
-    print("guardrails.py self-test: all 11 checks passed.")
+    print("guardrails.py self-test: all 12 checks passed.")
     return 0
 
 
