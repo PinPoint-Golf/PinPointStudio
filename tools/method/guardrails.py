@@ -46,6 +46,7 @@ CAGE_PREFIXES = (
 )
 
 REFEREE_FILES = {
+    "governance/AGENTS.md",
     "governance/artefacts/information_model.md",
     "governance/artefacts/lifecycle_model.md",
 }
@@ -574,6 +575,16 @@ def run_cpd_diff(
         diff_text = run_git(["diff", "-U0", "-M", "HEAD"], root)
 
     added_by_file = parse_diff_added_lines(diff_text)
+    if mode == "working":
+        untracked = run_git(["ls-files", "--others", "--exclude-standard"], root)
+        for rel in untracked.splitlines():
+            rel = rel.strip()
+            if not rel or not is_prod_code(rel):
+                continue
+            fp = root / rel
+            if fp.is_file():
+                nlines = len(fp.read_text(encoding="utf-8", errors="replace").splitlines())
+                added_by_file[rel].update(range(1, nlines + 1))
     target_files = {f: lines for f, lines in added_by_file.items() if is_prod_code(f) and lines}
     if not target_files:
         return []
@@ -810,7 +821,7 @@ def cmd_pre_commit(root: pathlib.Path) -> int:
 
 _CAGE_BASH_TARGET = re.compile(r"(\.git/hooks|\.claude/(?!projects/)|tools/method/guardrails\.py)")
 _REFEREE_BASH_TARGET = re.compile(
-    r"(_lint_test\.cpp|governance/artefacts/(?:information_model|lifecycle_model)\.md|allowlist)"
+    r"(_lint_test\.cpp|governance/AGENTS\.md|governance/artefacts/(?:information_model|lifecycle_model)\.md|allowlist)"
 )
 _SHELL_MUTATORS = (
     re.compile(r"(^|[;&|\n\s])(rm|mv|cp|chmod|chown|tee|truncate|install)\b"),
@@ -1219,12 +1230,19 @@ def run_self_test() -> int:
             "agent-hook must allow git diff on architecture_lint_test.cpp",
         )
 
+        # 13. cpd-diff --working catches clones in untracked new files too
+        (td / "src" / "Gui" / "shot").mkdir(parents=True, exist_ok=True)
+        (td / "src" / "Gui" / "shot" / "untracked_copy.cpp").write_text(pasted_cpp, encoding="utf-8")
+        clones_untracked = run_cpd_diff(td, "working")
+        expect(len(clones_untracked) >= 1, f"cpd-diff --working must catch untracked file clone: {clones_untracked}")
+        (td / "src" / "Gui" / "shot" / "untracked_copy.cpp").unlink()
+
     if failures:
         print("SELF-TEST FAILED:", file=sys.stderr)
         for f in failures:
             print(f"  - {f}", file=sys.stderr)
         return 1
-    print("guardrails.py self-test: all 12 checks passed.")
+    print("guardrails.py self-test: all 13 checks passed.")
     return 0
 
 

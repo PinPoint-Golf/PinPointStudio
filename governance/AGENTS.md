@@ -15,6 +15,7 @@ How work is done here, for people and agents alike. This page is the whole of th
 9. **A personal, non-commercial product.** Licence questions are weighed accordingly; vendor software is never decompiled, bypassed or reached into.
 10. **Put decisions in plain words with a recommendation, and push back** when a request or an assumption looks wrong, before doing the work.
 11. **Rules live in `governance/`,** never only in an agent's private notes.
+12. **Hold the agreed scope.** Once the owner has agreed a plan, execute it as agreed: never use questions mid-flight to narrow scope, drop planned items or carve out exceptions to save effort. Raise a scope change only for a genuine technical blocker or data-loss risk discovered in the code — pause work, label it plainly as a **plan change** alongside the real cost of keeping the original scope, and wait for the go-ahead. Never start the next stage while the current one has open items or awaits review.
 
 ## How an issue is worked
 
