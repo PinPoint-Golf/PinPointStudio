@@ -32,7 +32,6 @@ constexpr int kCoalesceMs = 50;   // events for one session within this are read
 
 SessionListPresenter::SessionListPresenter(QObject *parent)
     : QObject(parent)
-    , m_read([](const QString &folder) { return SessionListReads::read(folder); })
 {
     m_pool.setMaxThreadCount(1);
 }
@@ -88,30 +87,22 @@ void SessionListPresenter::reload(const AthleteId &athlete)
     it->loading = true;
     it->entriesAgain = false;
     if (!was) emit loadingChanged();
-    QStringList folders;
     QVector<std::function<SessionIndexSummary()>> summaryReads;   // each takes its folder now (the identity map's)
-    for (const SessionIndexEntry &e : entries) {
-        folders.append(e.folder);
+    for (const SessionIndexEntry &e : entries)
         summaryReads.append(it->summary ? it->summary(e.id()) : std::function<SessionIndexSummary()>{});
-    }
-    const ReadFn read = m_read;
-    runRead([this, athlete, gen, entries, folders, summaryReads, read] {
+    runRead([this, athlete, gen, entries, summaryReads] {
         QVector<SessionIndexSummary> summaries;
-        QVector<SessionListFacts> facts;
-        summaries.reserve(folders.size());
-        facts.reserve(folders.size());
-        for (qsizetype i = 0; i < folders.size(); ++i) {
-            summaries.append(summaryReads.at(i) ? summaryReads.at(i)() : SessionIndexSummary{});
-            facts.append(read ? read(folders.at(i)) : SessionListFacts{});
-        }
-        if (m_synchronous) { landReload(athlete, gen, entries, summaries, facts); return; }
-        QMetaObject::invokeMethod(this, [this, athlete, gen, entries, summaries, facts] {
-            landReload(athlete, gen, entries, summaries, facts); }, Qt::QueuedConnection);
+        summaries.reserve(summaryReads.size());
+        for (const std::function<SessionIndexSummary()> &read : summaryReads)
+            summaries.append(read ? read() : SessionIndexSummary{});
+        if (m_synchronous) { landReload(athlete, gen, entries, summaries); return; }
+        QMetaObject::invokeMethod(this, [this, athlete, gen, entries, summaries] {
+            landReload(athlete, gen, entries, summaries); }, Qt::QueuedConnection);
     });
 }
 
 void SessionListPresenter::landReload(const AthleteId &athlete, int generation, const QList<SessionIndexEntry> &entries,
-                                      const QVector<SessionIndexSummary> &summaries, const QVector<SessionListFacts> &facts)
+                                      const QVector<SessionIndexSummary> &summaries)
 {
     auto it = m_groups.find(athlete);
     if (it == m_groups.end() || it->generation != generation) return;   // superseded: the newer one lands
@@ -122,7 +113,7 @@ void SessionListPresenter::landReload(const AthleteId &athlete, int generation, 
     for (qsizetype i = 0; i < entries.size(); ++i) {
         SessionIndexEntry e = entries.at(i);
         e.summary = summaries.value(i);
-        rows.append({ athlete, e, facts.value(i) });
+        rows.append({ athlete, e });
     }
     it->rows = std::move(rows);
     it->loading = false;
@@ -151,16 +142,16 @@ void SessionListPresenter::entriesChanged(const AthleteId &athlete)
     for (const SessionIndexEntry &e : entries) {
         const auto b = before.constFind(e.id());
         if (b == before.cend()) {
-            rows.append({ athlete, e, SessionListFacts{} });
+            rows.append({ athlete, e });
             toRead.append(e.id());
         } else {
             // The index lists the entry without its summary (enumerate does not read it): the row keeps the one it read.
             SessionIndexEntry kept = e;
             kept.summary = b->entry.summary;
-            rows.append({ athlete, kept, b->facts });
+            rows.append({ athlete, kept });
             // A folder that moved (a restore puts it back; a move gives it a new one) is read again.
             if (QDir::cleanPath(b->entry.folder) != QDir::cleanPath(e.folder) || b->entry.archived != e.archived
-                || !b->entry.summary.read || !b->facts.read)
+                || !b->entry.summary.read)
                 toRead.append(e.id());
         }
     }
@@ -188,28 +179,23 @@ void SessionListPresenter::readRow(const SessionId &session)
     std::optional<SessionListRow> r = row(session);
     if (!r) return;
     const int gen = ++m_rowGeneration[session];
-    const QString folder = r->entry.folder;
     const auto g = m_groups.constFind(r->owner);
     const std::function<SessionIndexSummary()> summaryRead =
         (g != m_groups.cend() && g->summary) ? g->summary(session) : std::function<SessionIndexSummary()>{};
-    const ReadFn read = m_read;
-    runRead([this, session, gen, folder, summaryRead, read] {
+    runRead([this, session, gen, summaryRead] {
         const SessionIndexSummary s = summaryRead ? summaryRead() : SessionIndexSummary{};
-        const SessionListFacts f = read ? read(folder) : SessionListFacts{};
-        if (m_synchronous) { landFacts(session, gen, s, f); return; }
-        QMetaObject::invokeMethod(this, [this, session, gen, s, f] { landFacts(session, gen, s, f); }, Qt::QueuedConnection);
+        if (m_synchronous) { landSummary(session, gen, s); return; }
+        QMetaObject::invokeMethod(this, [this, session, gen, s] { landSummary(session, gen, s); }, Qt::QueuedConnection);
     });
 }
 
-void SessionListPresenter::landFacts(const SessionId &session, int generation, const SessionIndexSummary &summary,
-                                     const SessionListFacts &facts)
+void SessionListPresenter::landSummary(const SessionId &session, int generation, const SessionIndexSummary &summary)
 {
     if (m_rowGeneration.value(session) != generation) return;   // a newer read was asked
     for (Group &g : m_groups)
         for (SessionListRow &r : g.rows)
             if (r.entry.id() == session) {
                 r.entry.summary = summary;
-                r.facts = facts;
                 emit rowChanged(session);
                 return;
             }

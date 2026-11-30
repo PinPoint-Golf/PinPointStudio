@@ -113,6 +113,8 @@ struct SessionIndexSummary {
                                         // included (what the folder takes, not what it held)
     SessionLeadWorkOn  workOn;
     analysis::SessionGates gates;       // FILE-SESS-05's `gates` (P-3b); `has` false: not summarised yet
+    qint64             modifiedMs = 0;  // the folder's modification time (epoch ms): the Sessions drawer's order (the folder
+                                        // last written first) and a row's last fallback date (the shot-ownership plan's phase 5)
 };
 
 // THE ONE FOLD. `swingFolders`: how many swings the session lists (-1: the shots given, as for a live row whose every shot

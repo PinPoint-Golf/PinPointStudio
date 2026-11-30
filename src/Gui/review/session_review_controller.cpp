@@ -218,7 +218,6 @@ SessionListModel::Row SessionReviewController::buildDiskRow(const pinpoint::Sess
 {
     // The entry's swing roll-up (P1: the swings' summary sidecars ONLY, never the fat swing.json parse, which runs to hundreds
     // of MB behind a session and used to freeze the app long enough for the compositor to offer to kill it).
-    const pinpoint::SessionListFacts &f = session.facts;
     const pinpoint::SessionSwingRollUp &sw = session.entry.summary.swings;
     const bool indexed = session.entry.summary.read && sw.indexed();
     const pinpoint::SessionSummary sum = pinpoint::summaryOf(sw, nowMs);
@@ -249,7 +248,7 @@ SessionListModel::Row SessionReviewController::buildDiskRow(const pinpoint::Sess
             const qint64 anchorMs =
                 id.startedAtUtc().isValid() ? id.startedAtUtc().toMSecsSinceEpoch()
                 : id.localDay().isValid()   ? QDateTime(id.localDay(), QTime(0, 0)).toMSecsSinceEpoch()
-                                            : f.modifiedMs;
+                                            : session.entry.summary.modifiedMs;
             row.dayLabel = pinpoint::relativeDayLabel(anchorMs, nowMs);
             // Leave timeLabel blank: the drawer renders "day · time" only when time is
             // non-empty, so an unknown fact reads honestly instead of showing a dir mtime
@@ -294,7 +293,7 @@ void SessionReviewController::refresh()
     QVector<pinpoint::SessionListRow> sessions =
         (m_list && athlete) ? m_list->rowsOf(athlete->id()) : QVector<pinpoint::SessionListRow>{};
     std::stable_sort(sessions.begin(), sessions.end(), [](const pinpoint::SessionListRow &a, const pinpoint::SessionListRow &b) {
-        return a.facts.modifiedMs > b.facts.modifiedMs;
+        return a.entry.summary.modifiedMs > b.entry.summary.modifiedMs;
     });
     for (const pinpoint::SessionListRow &session : std::as_const(sessions)) {
         // Skip the live session's own folder — it's already the synthesized row.

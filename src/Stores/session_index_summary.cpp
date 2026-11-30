@@ -24,6 +24,7 @@
 #include "../Diagnostics/derived/session_gates.h"
 #include "../Diagnostics/derived/work_ons.h"
 
+#include <QFileInfo>
 #include <QVector>
 
 namespace pinpoint {
@@ -31,7 +32,8 @@ namespace pinpoint {
 SessionIndexSummary SessionIndexSummaries::read(const QString &sessionFolder)
 {
     SessionIndexSummary out;
-    out.read = true;
+    out.read       = true;
+    out.modifiedMs = QFileInfo(sessionFolder).lastModified().toMSecsSinceEpoch();
     const QStringList swingDirs = SwingDocReader::findSwingDirs(sessionFolder);
     QVector<ShotSummaryInput> shots;
     for (const QString &sd : swingDirs) {

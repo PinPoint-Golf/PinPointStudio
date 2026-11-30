@@ -25,9 +25,9 @@
 // and keeps only its view state: order, filters, the live row, the selection, the checked rows.
 //
 // A ROW is one session of an athlete's SessionIndex: its entry (the typed SessionIndexEntry: identity, folder, status,
-// archived, and its summary — the swing roll-up, the size on disk, the lead work-on: proposal P1, refactor step 5.7a-P1),
-// and the one fact the entry does not hold, the folder's modification time (the kept read, Stores/session_list_reads.h).
-// The summary is read through the Athlete (SessionRepository::deferredSummary), off this thread. Typed throughout, no
+// archived, and its summary — the swing roll-up, the size on disk, the lead work-on: proposal P1, refactor step 5.7a-P1 —
+// and the folder's modification time, the drawer's order: the shot-ownership plan's phase 5). The summary is read through
+// the Athlete (SessionRepository::deferredSummary), off this thread. Typed throughout, no
 // QVariant shape: QML sees each screen's own model, never this.
 //
 // ONE GROUP PER ATHLETE it is told to follow (follow, below; setSource for a test with no Athlete). The drawer and the report list
@@ -43,13 +43,12 @@
 // the Archiving tab shown), or entriesChanged (an unheld trash).
 //
 // THREADS. The index is read on this (the GUI) thread: Athlete::index() is the identity map's, and so is the folder each
-// deferred summary takes. The summaries and the kept read run on a pool
+// deferred summary takes. The summaries run on a pool
 // thread of its own, one at a time; each result is posted back and dropped when a newer read of the same row (or group)
-// was asked since. A reload's facts all land together, so a list never shows half a scan. Reloads are coalesced: while one
+// was asked since. A reload's summaries all land together, so a list never shows half a scan. Reloads are coalesced: while one
 // runs, any number asked make one more.
 
 #include "../../DomainModel/athlete.h"           // SessionIndexEntry, through the Athlete (a view never names the repository)
-#include "../../Stores/session_list_reads.h"     // the kept read's value (SessionListFacts: the modification time)
 
 #include <QHash>
 #include <QList>
@@ -69,8 +68,7 @@ class Session;
 
 struct SessionListRow {
     AthleteId         owner;     // the group it is listed in (the athlete whose index holds it)
-    SessionIndexEntry entry;     // entry.summary.read false: its summary still to come
-    SessionListFacts  facts;     // facts.read false: still to come
+    SessionIndexEntry entry;     // entry.summary.read false: its summary (and the folder's modification time) still to come
 };
 
 class SessionListPresenter : public QObject
@@ -78,16 +76,13 @@ class SessionListPresenter : public QObject
     Q_OBJECT
 public:
     using IndexFn = std::function<QList<SessionIndexEntry>()>;
-    // The kept read of one folder; any thread. Default: SessionListReads::read.
-    using ReadFn  = std::function<SessionListFacts(const QString &folder)>;
     // A session's summary read, taken on this thread and run on the pool (Athlete::deferredSummary). Empty: none.
     using SummaryFn = std::function<std::function<SessionIndexSummary()>(const SessionId &session)>;
 
     explicit SessionListPresenter(QObject *parent = nullptr);
     ~SessionListPresenter() override;
 
-    void setReader(ReadFn read) { m_read = std::move(read); }
-    // Tests: the kept reads on the calling thread.
+    // Tests: the summary reads on the calling thread.
     void setSynchronous(bool on) { m_synchronous = on; }
 
     // A group: `athlete`'s sessions, as `index` lists them, their summaries read by `summary`. Replaces a group of that id
@@ -107,11 +102,11 @@ public:
     std::optional<SessionListRow> rowAt(const QString &folder) const;
 
 public slots:
-    // The group's index and every row's facts read again; the rows land together, then rowsChanged.
+    // The group's index and every row's summary read again; the rows land together, then rowsChanged.
     void reload(const pinpoint::AthleteId &athlete);
-    // The group's index read again: new rows added (their facts then read), gone ones dropped, the others' entries updated.
+    // The group's index read again: new rows added (their summaries then read), gone ones dropped, the others' entries updated.
     void entriesChanged(const pinpoint::AthleteId &athlete);
-    // One row's summary and facts read again.
+    // One row's summary read again.
     void reread(const pinpoint::SessionId &session);
     // The row goes (a trash, a move out).
     void forget(const pinpoint::SessionId &session);
@@ -119,7 +114,7 @@ public slots:
 signals:
     // A group's rows were added, removed or read again.
     void rowsChanged(const pinpoint::AthleteId &athlete);
-    // One row's entry or facts changed.
+    // One row's entry or summary changed.
     void rowChanged(const pinpoint::SessionId &session);
     void loadingChanged();
 
@@ -136,9 +131,8 @@ private:
     };
     void runRead(std::function<void()> work);
     void landReload(const AthleteId &athlete, int generation, const QList<SessionIndexEntry> &entries,
-                    const QVector<SessionIndexSummary> &summaries, const QVector<SessionListFacts> &facts);
-    void landFacts(const SessionId &session, int generation, const SessionIndexSummary &summary,
-                   const SessionListFacts &facts);
+                    const QVector<SessionIndexSummary> &summaries);
+    void landSummary(const SessionId &session, int generation, const SessionIndexSummary &summary);
     void readRow(const SessionId &session);
     // session_list_follow.cpp
     void followSession(const AthleteId &athlete, Session *session);
@@ -150,7 +144,6 @@ private:
     QSet<Session *>                  m_followedSessions;
     QSet<SessionId>                  m_pendingReads;
     bool                             m_flushArmed = false;
-    ReadFn                           m_read;
     QThreadPool                      m_pool;
     bool                             m_synchronous = false;
 };

@@ -114,7 +114,7 @@ void ArchiveController::rebuildSessions()
             t.name     = s.entry.identity.folderName();
             t.athlete  = QFileInfo(QFileInfo(t.dir).path()).fileName();
             t.dateMs   = s.entry.identity.localDay().isValid() ? s.entry.identity.localDay().startOfDay().toMSecsSinceEpoch()
-                                                               : s.facts.modifiedMs;
+                                                               : s.entry.summary.modifiedMs;
             t.bytes    = s.entry.summary.bytes;
             t.swings   = s.entry.summary.swings.swings;
             t.archived = s.entry.archived;
@@ -145,7 +145,7 @@ void ArchiveController::measureSoon()
         for (const pinpoint::SessionListRow &s : m_list->rowsOf(a))
             if (s.entry.summary.read && s.entry.summary.swings.swings > 0 && !s.entry.archived)
                 folders.append({ s.entry.identity.localDay().isValid()
-                                     ? s.entry.identity.localDay().startOfDay().toMSecsSinceEpoch() : s.facts.modifiedMs,
+                                     ? s.entry.identity.localDay().startOfDay().toMSecsSinceEpoch() : s.entry.summary.modifiedMs,
                                  QDir::cleanPath(s.entry.folder) });
     }
     std::sort(folders.begin(), folders.end(), [](const auto &x, const auto &y) {

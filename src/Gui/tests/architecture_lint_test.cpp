@@ -61,7 +61,7 @@
 //       folder_lock, logging), and, for (b) only, src/DomainModel (the interfaces and the owning
 //       objects). The tools (tools/) and the tests are not scanned. The rules directories keep their
 //       own message; everything else is reported as a P11 finding. A store door (a store's file work in a
-//       file of its own: session_list_reads and session_index_summary, the session store's; rule_data_reads,
+//       file of its own: session_index_summary, the session store's; rule_data_reads,
 //       RuleDataStore's) is part of its store, named so in the information model (§1.4, A5), and exempt with
 //       the rest of src/Stores (R9, the Solution Architect, 24 Nov 2026). From the close of steps 5–7 (J-88)
 //       to B1.17 the lint counted the session list's two doors by name; that list is deleted.
@@ -631,6 +631,9 @@ const QVector<StoreHeader> &storeHeaders()
         // The library's own files (DomainModel/library_files.h): only the composition root constructs it, for Housekeeping
         // (the shot-ownership plan's phase 5, stage 5.4).
         { "Stores/library_files_store", false },
+        // The settings-page converter's count and conversion run (DomainModel/library_conversion.h): constructed only by
+        // the composition root (the shot-ownership plan's phase 5, stage 5.6); deleted with the converter at step 3.0.
+        { "Stores/library_conversion_store", false },
         // The phase grid's file door (FILE-SHOT-07; platform refactor P-3): the model browser's folder read includes it (B1.14, R11).
         { "Stores/phase_grid_store", true },          { "Stores/ppsw_qt", false },
         { "Stores/recording_header", false },         { "Stores/recording_loader", true },
@@ -642,7 +645,7 @@ const QVector<StoreHeader> &storeHeaders()
         { "Stores/session_archiver", true },          { "Stores/session_diagnostics_files", true },
         // The diagnostics files' file work, moved out of session_diagnostics_files.h for the store (step 3.4a, J-42).
         { "Stores/session_diagnostics_io", true },    { "Stores/session_files", true },
-        { "Stores/session_index_summary", false },    { "Stores/session_list_reads", false },
+        { "Stores/session_index_summary", false },
         { "Stores/session_report_io", false },        { "Stores/session_store", true },
         { "Stores/studio_profile_store", false },     { "Stores/swing_doc", true },
         { "Stores/swing_doc_internal", false },       { "Stores/swing_folder_reanalysis", false },
@@ -1107,8 +1110,8 @@ const QVector<OwnScope> &ownershipScopes()
         { "Gui/print/",             { "4b",    LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
         { "Gui/report/",            { "4b",    "4b",      "4b",       "4d",   "4b",    LOCKED } },
         { "Gui/review/",            { LOCKED,  LOCKED,    "4c",       LOCKED, LOCKED,  LOCKED } },
-        { "Gui/session/",           { LOCKED,  LOCKED,    "5",        LOCKED, LOCKED,  LOCKED } },
-        { "Gui/settings/",          { "5",     "5",       "5",        LOCKED, LOCKED,  LOCKED } },
+        { "Gui/session/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
+        { "Gui/settings/",          { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
         { "Gui/setup/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
         { "Gui/shell/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
         { "Gui/shot/",              { LOCKED,  "4a",      "4a",       "4d",   LOCKED,  LOCKED } },

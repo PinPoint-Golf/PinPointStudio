@@ -118,6 +118,7 @@
 #include "../Stores/recording_loader.h"     // SwingStorePhaseGridReader (by ShotRef, step 2.4; P-3)
 #include "../Stores/athlete_store.h"        // AthleteRepository's adapter (step 2.3)
 #include "../Stores/library_files_store.h"  // the library's own files (phase 5, Q3): constructed here only
+#include "../Stores/library_conversion_store.h"   // the library's conversion to swing.ppsw (phase 5, Q1): constructed here only
 #include "../Core/bundled_fonts.h"        // the bundled font faces (Platform; EXT-13)
 #include "../App/housekeeping.h"             // the one application service that ends things for good (DEC-80)
 #include "../App/app.h"                      // `app` (D1) and the composition root's callables (D18 (c))
@@ -329,6 +330,9 @@ int main(int argc, char *argv[])
     // ArchiveController: their destructors join workers (the session-size and scan/measure watchers) whose copies of
     // the door still call it, so it must outlive both.
     const pinpoint::LibraryFilesStore libraryFiles;
+    // The library's conversion to swing.ppsw (the Storage panel's "Convert library"; phase 5, Q1): above AppSettings and
+    // LibraryConverter, whose destructor waits for the worker that calls it.
+    const pinpoint::LibraryConversionStore libraryConversion;
     AppSettings              appSettings;
     // THE PACKS AND NORMS, ONE OWNER (RuleData, refactor step 3.2; D5: DEC-170). Made here, on the GUI
     // thread, before anything grades, so no reader ever builds them first on a worker (audit B-03); its
@@ -364,6 +368,7 @@ int main(int argc, char *argv[])
     sessionStore.setCaptureEndReader(&pinpoint::SwingStoreRecordingRepository::captureEndOf);
     // Storage panel: convert a JSON-era library to swing.ppsw, verified swing by swing.
     LibraryConverter         libraryConverter(&appSettings);
+    libraryConverter.setConversion(&libraryConversion);
     // Archiving tab: move sessions out of the library and back, the trash, hours of capture left. Its "Empty now" and
     // the startup pass forward to housekeeping (below, once the athlete callables exist).
     ArchiveController        archiveController(&appSettings);

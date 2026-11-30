@@ -389,7 +389,6 @@ QVector<SessionReportListModel::Row> SessionReportListModel::rowsFrom(const QVec
     QVector<Row> out;
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     for (const pinpoint::SessionListRow &s : sessions) {
-        const pinpoint::SessionListFacts &f = s.facts;
         const pinpoint::SessionIndexSummary &sm = s.entry.summary;
         if (!sm.read || sm.swings.swings == 0) continue;   // not read yet, or nothing was hit: not a session to report on
 
@@ -408,7 +407,7 @@ QVector<SessionReportListModel::Row> SessionReportListModel::rowsFrom(const QVec
             const pinpoint::SessionIdentity &id = s.entry.identity;
             r.sortMs = id.startedAtUtc().isValid() ? id.startedAtUtc().toMSecsSinceEpoch()
                      : id.localDay().isValid()     ? QDateTime(id.localDay(), QTime(0, 0)).toMSecsSinceEpoch()
-                                                   : f.modifiedMs;
+                                                   : sm.modifiedMs;
         }
         r.dateLabel = QLocale::c().toString(QDateTime::fromMSecsSinceEpoch(r.sortMs).date(),
                                             QStringLiteral("ddd d MMM yyyy"));

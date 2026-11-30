@@ -57,6 +57,7 @@
 //   ctest --test-dir build/tests -R '^recording_repository_test$' --output-on-failure
 
 #include "../swing_store_repository.h"
+#include "../library_conversion_store.h"   // the library's conversion door (phase 5, Q1)
 #include "../session_store.h"                    // a legacy ShotRef resolves (Test 15)
 #include "../session_files.h"
 #include "../../DomainModel/recording_reader.h"   // ShotCaches (Test 8)
@@ -86,6 +87,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QUuid>
+
+#include <atomic>
 #include <functional>
 
 #include <cmath>
@@ -538,6 +542,46 @@ void writeJsonDoc(const QString &dir, const QJsonObject &root)
     QFile f(SwingStore::jsonPath(dir));
     if (f.open(QIODevice::WriteOnly))
         f.write(QJsonDocument(root).toJson());
+}
+
+// THE LIBRARY'S CONVERSION DOOR (the Storage panel's "Convert library"; the shot-ownership plan's phase 5, Q1): it counts a
+// library's JSON-era swings and converts them all, as the panel's own worker did — each one proven, its JSON gone — and
+// counts none after.
+void testLibraryConversion()
+{
+    std::printf("[Test 8b] the library's conversion door\n");
+    QTemporaryDir t;
+    const QString lib = t.path() + QStringLiteral("/library");
+    const QString session = lib + QStringLiteral("/Test-Golfer/2026-01-02_Test-Golfer_Swing_01");
+    QDir().mkpath(session);
+    QFile f(session + QStringLiteral("/session.json"));
+    if (f.open(QIODevice::WriteOnly))
+        f.write(QJsonDocument(QJsonObject{
+            { QStringLiteral("schema"), QStringLiteral("pinpoint.session/1") },
+            { QStringLiteral("sessionId"), QUuid::createUuid().toString(QUuid::WithoutBraces) },
+            { QStringLiteral("athleteId"), QUuid::createUuid().toString(QUuid::WithoutBraces) },
+            { QStringLiteral("type"), QStringLiteral("swing") }, { QStringLiteral("status"), QStringLiteral("ended") },
+            { QStringLiteral("startedAt"), QStringLiteral("2026-01-02T10:00:00.000Z") },
+            { QStringLiteral("endedAt"), QStringLiteral("2026-01-02T11:00:00.000Z") } }).toJson());
+    f.close();
+    QJsonObject legacy = cameraHeader();
+    legacy[QStringLiteral("schema")] = QStringLiteral("pinpoint.swing/1");
+    writeJsonDoc(session + QStringLiteral("/swing_0001"), legacy);
+    writeJsonDoc(session + QStringLiteral("/swing_0002"), legacy);
+
+    const LibraryConversionStore conversion;
+    check(conversion.pendingSwings(lib) == 2, "the library's two JSON-era swings are counted");
+    std::atomic_bool abort{ false };
+    int total = -1, steps = 0;
+    LibraryConversion::Progress progress;
+    progress.started = [&total](int n) { total = n; };
+    progress.step    = [&steps](int, int, const QString &) { ++steps; };
+    const LibraryConversion::Outcome out = conversion.convertAll(lib, abort, progress);
+    check(out.converted == 2 && out.failed == 0 && total == 2 && steps == 2, "both converted, the progress told each step");
+    check(SwingStore::info(session + QStringLiteral("/swing_0001")).format == SwingStore::Format::Ppsw
+              && !QFile::exists(SwingStore::jsonPath(session + QStringLiteral("/swing_0002"))),
+          "...each one's swing.ppsw in place, its JSON gone");
+    check(conversion.pendingSwings(lib) == 0, "...and none counted after");
 }
 
 void testConvertAndSidecar(RecordingRepository &repo)
@@ -1350,6 +1394,7 @@ int main()
     testDeviceOnly(repo);
     testAnalysisOnlyShotGetsAReading(repo);
     testConvertAndSidecar(repo);
+    testLibraryConversion();
     testReadOnlyRefused(repo);
     testCreateRefusesAnExistingDocument(repo);
     testReanalyseAndPersist(repo);

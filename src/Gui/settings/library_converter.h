@@ -18,12 +18,12 @@
 
 #pragma once
 
-// LibraryConverter — the Storage panel's "Convert library" action.
-//
-// Finds every JSON-era swing (swing.json) under the athlete library and converts it to swing.ppsw
-// through RecordingRepository::convert: the same verified conversion pps_convert_library runs, so
-// the in-app path and the tool cannot disagree. Each swing is proven against its original before
-// its JSON is deleted; a failure leaves that swing exactly as it was and is named in the app log.
+// LibraryConverter — the Storage panel's "Convert library" action: it shows the count and the progress, and words the
+// outcome. The disk work — finding every JSON-era swing under the athlete library and converting each to swing.ppsw through
+// RecordingRepository::convert, the same verified conversion pps_convert_library runs — is the library's conversion door
+// (DomainModel/library_conversion.h, implemented in src/Stores; the shot-ownership plan's phase 5, Q1), which the
+// composition root constructs and hands in (setConversion) and which outlives this object. Each swing is proven against its
+// original before its JSON is deleted; a failure leaves that swing exactly as it was and is named in the app log.
 //
 // Worker-thread, one swing at a time, cancellable between swings. Not part of AppSettings on
 // purpose: AppSettings compiles into test targets that have no business linking the writer.
@@ -36,6 +36,7 @@
 #include <memory>
 
 class AppSettings;
+namespace pinpoint { class LibraryConversion; }
 
 class LibraryConverter : public QObject {
     Q_OBJECT
@@ -51,8 +52,9 @@ public:
     explicit LibraryConverter(AppSettings *settings, QObject *parent = nullptr);
     ~LibraryConverter() override;
 
-    // Each convert() run makes its own door to the swing files, over a session reader of its own, on
-    // its worker (step 2.4): it never touches the app's identity map off the GUI thread.
+    // The library's conversion door (not owned; it outlives this object, whose destructor waits for its worker). Each
+    // convert() run works through it on its worker, over a session reader of its own (step 2.4).
+    void setConversion(const pinpoint::LibraryConversion *conversion) { m_conversion = conversion; }
 
     int     pending() const { return m_pending; }
     bool    running() const { return m_running; }
@@ -72,6 +74,7 @@ private:
     void progress(int done, int failed, const QString &lastError);
 
     AppSettings *m_settings = nullptr;
+    const pinpoint::LibraryConversion *m_conversion = nullptr;
 
     int     m_pending = -1;
     bool    m_running = false;

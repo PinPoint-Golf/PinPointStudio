@@ -2902,7 +2902,6 @@ target_sources(PinPointStudio PRIVATE
     src/Analysis/dtl_overlay_payload.h
     src/Analysis/swing_analysis_detail.h
     src/Stores/session_archiver.h
-    src/Stores/session_list_reads.h   # the one session list's kept read (5.7a; cut in 5.7a-P1)
     src/Stores/session_index_summary.h   # the index entry's summary reads (5.7a-P1)
     src/DomainModel/session_roll_up.h
     src/Vocabulary/Analysis/swing_analysis.h

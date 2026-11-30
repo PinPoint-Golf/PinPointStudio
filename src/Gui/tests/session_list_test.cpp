@@ -170,9 +170,14 @@ struct Gate {
     void clear() { QMutexLocker l(&m); reads.clear(); }
 };
 
-static SessionListPresenter::ReadFn gatedReader(Gate *g)
+// A group's summary reads held at a gate (each counted by its session): a reload in flight, as the app's pool runs it.
+static SessionListPresenter::SummaryFn gatedSummary(Gate *g, Athlete *a)
 {
-    return [g](const QString &folder) { g->wait(folder); return SessionListReads::read(folder); };
+    return [g, a](const SessionId &id) -> std::function<SessionIndexSummary()> {
+        const std::function<SessionIndexSummary()> inner = a ? a->deferredSummary(id) : std::function<SessionIndexSummary()>{};
+        const QString key = id.toString();
+        return [g, inner, key] { g->wait(key); return inner ? inner() : SessionIndexSummary{}; };
+    };
 }
 
 static void spin(int ms)
@@ -415,8 +420,8 @@ int main(int argc, char **argv)
     std::printf("=== L7 a trash while a reload is in flight ===\n");
     {
         SessionListPresenter P;   // as the app runs it: its kept reads on its pool
-        P.setReader(gatedReader(&gateP));
         P.follow(C);
+        P.setSource(C->id(), [C] { return C->index(); }, gatedSummary(&gateP, C));
         P.reload(C->id());
         settle(P, C->id());
         SessionReportListModel cReports;
@@ -468,9 +473,9 @@ int main(int argc, char **argv)
 
         // (c) A first load: the group has no rows yet when the trash comes.
         SessionListPresenter Q;
-        Q.setReader(gatedReader(&gateQ));
         gateQ.set(false);
         Q.follow(C);
+        Q.setSource(C->id(), [C] { return C->index(); }, gatedSummary(&gateQ, C));
         Q.reload(C->id());
         Session *s2 = C->sessionAt(c2);
         const SessionId id2 = s2 ? s2->id() : SessionId{};
@@ -487,9 +492,8 @@ int main(int argc, char **argv)
     std::printf("=== L8 reloads coalesced ===\n");
     {
         SessionListPresenter R;
-        R.setReader(gatedReader(&gateR));
         int indexed = 0;
-        R.setSource(C->id(), [&indexed, C] { ++indexed; return C->index(); });
+        R.setSource(C->id(), [&indexed, C] { ++indexed; return C->index(); }, gatedSummary(&gateR, C));
         int landed = 0;
         QObject::connect(&R, &SessionListPresenter::rowsChanged, &app, [&landed] { ++landed; });
         gateR.set(false);
@@ -501,10 +505,14 @@ int main(int argc, char **argv)
         gateR.set(true);
         settle(R, C->id());
         check(QStringLiteral("L8 %1 reloads: the index read %2 times (at most 2)").arg(kBurst).arg(indexed), indexed >= 1 && indexed <= 2);
-        check(QStringLiteral("L8 each folder read at most twice (%1)").arg(gateR.maxReads()), gateR.maxReads() >= 1 && gateR.maxReads() <= 2);
+        check(QStringLiteral("L8 each session read at most twice (%1)").arg(gateR.maxReads()), gateR.maxReads() >= 1 && gateR.maxReads() <= 2);
         check(QStringLiteral("L8 the rows land at most twice (%1)").arg(landed), landed >= 1 && landed <= 2);
-        check("L8 the rows are C's", R.rowsOf(C->id()).size() == 1 && R.rowsOf(C->id()).first().facts.read);
-        check("L8 a source with no summary read leaves the summary unread (NA)", !R.rowsOf(C->id()).first().entry.summary.read);
+        check("L8 the rows are C's, read", R.rowsOf(C->id()).size() == 1 && R.rowsOf(C->id()).first().entry.summary.read);
+        // The drawer's order and a row's last fallback date: the folder's modification time, on the row's summary (phase 5).
+        const QVector<SessionListRow> rowsR = R.rowsOf(C->id());
+        const SessionIndexEntry e = rowsR.isEmpty() ? SessionIndexEntry{} : rowsR.first().entry;
+        check("L8 the row carries its folder's modification time",
+              e.summary.modifiedMs > 0 && e.summary.modifiedMs == QFileInfo(e.folder).lastModified().toMSecsSinceEpoch());
     }
 
     std::printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);

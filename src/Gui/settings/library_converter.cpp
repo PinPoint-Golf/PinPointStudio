@@ -20,29 +20,10 @@
 
 #include "../app/app_settings.h"
 #include "../../Core/pp_debug.h"
-#include "../../Stores/swing_store.h"
-#include "../../DomainModel/recording_repository.h"
-#include "../../Stores/session_store.h"
-#include "../../Stores/swing_store_repository.h"
+#include "../../DomainModel/library_conversion.h"   // the library's conversion door (phase 5, Q1)
 
-#include <QFileInfo>
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
-
-namespace {
-
-// The JSON-era swings: a swing.json and no swing.ppsw beside it (a pair is a conversion that did
-// not finish, and convertToPpsw starts it again from the JSON — so it counts as pending too).
-QStringList jsonSwings(const QString &root)
-{
-    QStringList out;
-    for (const QString &d : pinpoint::SwingStore::swingDirsUnder(root))
-        if (QFileInfo::exists(pinpoint::SwingStore::jsonPath(d)))
-            out << d;
-    return out;
-}
-
-} // namespace
 
 LibraryConverter::LibraryConverter(AppSettings *settings, QObject *parent)
     : QObject(parent), m_settings(settings)
@@ -60,7 +41,7 @@ LibraryConverter::~LibraryConverter()
 
 void LibraryConverter::count()
 {
-    if (m_running || !m_settings) return;
+    if (m_running || !m_settings || !m_conversion) return;
     const QString root = m_settings->athleteLibraryPath();
     if (root.isEmpty()) return;
 
@@ -69,7 +50,8 @@ void LibraryConverter::count()
         m_pending = m_watcher.result();
         emit changed();
     });
-    m_watcher.setFuture(QtConcurrent::run([root]() -> int { return int(jsonSwings(root).size()); }));
+    const pinpoint::LibraryConversion *conversion = m_conversion;
+    m_watcher.setFuture(QtConcurrent::run([conversion, root]() -> int { return conversion->pendingSwings(root); }));
 }
 
 void LibraryConverter::progress(int done, int failed, const QString &lastError)
@@ -84,7 +66,7 @@ void LibraryConverter::progress(int done, int failed, const QString &lastError)
 
 void LibraryConverter::convert()
 {
-    if (m_running || !m_settings) return;
+    if (m_running || !m_settings || !m_conversion) return;
     const QString root = m_settings->athleteLibraryPath();
     if (root.isEmpty()) return;
 
@@ -113,35 +95,21 @@ void LibraryConverter::convert()
         if (m_pending < 0) count();
     });
 
-    m_watcher.setFuture(QtConcurrent::run([root, abort, self]() -> int {
-        // This run's own door (step 2.4): a session reader of its own on this worker, so translating
-        // each folder to its ShotRef (DEC-90) never touches the app's identity map off its thread.
-        pinpoint::SessionStore                  sessions;
-        pinpoint::SwingStoreRecordingRepository door(sessions);
-        pinpoint::RecordingRepository          *repo = &door;
-        const QStringList dirs = jsonSwings(root);
-        QMetaObject::invokeMethod(self, [self, n = int(dirs.size())] {
-            if (self) { self->m_total = n; self->progress(0, 0, {}); }
-        }, Qt::QueuedConnection);
-
-        int converted = 0, failed = 0, done = 0;
-        for (const QString &d : dirs) {
-            if (abort->load()) break;
-            const pinpoint::ConversionResult r = repo->convert(repo->shotOfFolder(d), /*deleteJson=*/true);
-            ++done;
-            QString err;
-            if (r.outcome == pinpoint::ConversionResult::Outcome::Converted) {
-                ++converted;
-            } else if (r.outcome == pinpoint::ConversionResult::Outcome::Failed) {
-                ++failed;
-                err = r.error;
-                ppWarn() << "[LibraryConverter] left as JSON:" << d << "—" << r.error;
-            }
+    const pinpoint::LibraryConversion *conversion = m_conversion;
+    m_watcher.setFuture(QtConcurrent::run([conversion, root, abort, self]() -> int {
+        // The progress posted to this object on its own thread, as each swing is done.
+        pinpoint::LibraryConversion::Progress progress;
+        progress.started = [self](int n) {
+            QMetaObject::invokeMethod(self, [self, n] {
+                if (self) { self->m_total = n; self->progress(0, 0, {}); }
+            }, Qt::QueuedConnection);
+        };
+        progress.step = [self](int done, int failed, const QString &err) {
             QMetaObject::invokeMethod(self, [self, done, failed, err] {
                 if (self) self->progress(done, failed, err);
             }, Qt::QueuedConnection);
-        }
-        return converted;
+        };
+        return conversion->convertAll(root, *abort, progress).converted;
     }));
 }
 

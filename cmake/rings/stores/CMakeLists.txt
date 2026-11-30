@@ -27,6 +27,7 @@ add_library(pp_stores STATIC
     ${_st}/athlete_store.cpp
     ${_st}/ball_track_writer.cpp
     ${_st}/firing_reader_store.cpp
+    ${_st}/library_conversion_store.cpp   # the library's conversion to swing.ppsw (phase 5, Q1; goes with step 3.0)
     ${_st}/library_files_store.cpp   # the library's own files (shot-ownership plan phase 5, Q3)
     ${_st}/phase_grid_store.cpp
     ${_st}/recording_header.cpp
@@ -36,7 +37,6 @@ add_library(pp_stores STATIC
     ${_st}/series_store.cpp
     ${_st}/session_archiver.cpp
     ${_st}/session_index_summary.cpp
-    ${_st}/session_list_reads.cpp
     ${_st}/session_store.cpp
     ${_st}/studio_profile_store.cpp
     # The analysis block and its one projection, pure JSON, in the Analysis folder (#379 step 15): built here, as before.

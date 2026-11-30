@@ -78,7 +78,6 @@ Gui/media/tts_controller.cpp | A5 | 4 | P11: downloaded LLM, STT or TTS models (
 Gui/monitor/profiler_controller.cpp | A5 | 2 | P11: a settings or monitoring object sizes the library or writes the app's logs (EXT-03, not domain); the platform refactor (settings, monitoring), outside steps 1-8 (05 §2)  # not domain (§8.3)
 Gui/monitor/resource_monitor_controller.cpp | A5 | 1 | P11: a settings or monitoring object sizes the library or writes the app's logs (EXT-03, not domain); the platform refactor (settings, monitoring), outside steps 1-8 (05 §2)  # not domain (§8.3)
 Gui/print/pdf_document_writer.cpp | A5 | 1 | P11: reads a bundled resource (an ICC profile, artwork, a mesh, a shader): EXT-13, not domain (DEC-188); no step 1-8 moves it  # not domain (§8.3)
-Gui/settings/library_converter.cpp | A5 | 5 | P11: the JSON-era library converter reads and converts swing files through the stores from the settings page; step 3.0 deletes it with the legacy-read paths (Mark, 15 Nov 2026)  # step 3.0
 Gui/swing3d/swing_hull_geometry.cpp | A5 | 1 | P11: reads a bundled resource (an ICC profile, artwork, a mesh, a shader): EXT-13, not domain (DEC-188); no step 1-8 moves it  # not domain (§8.3)
 LLM/LocalLlmEngine.cpp | A5 | 2 | P11: downloaded LLM, STT or TTS models (EXT-09, EXT-11; not domain); no step 1-8 moves it  # not domain (§8.3)
 LaunchMonitor/gcquad_monitor.cpp | A5 | 6 | P11: a launch-monitor connector reads the device's own files (EXT-01, not domain); the platform refactor (capture), outside steps 1-8 (05 §1)  # not domain (§8.3)
