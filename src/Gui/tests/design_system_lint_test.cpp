@@ -35,7 +35,7 @@
 //       Theme.sp(n), a typeset u(n) or a literal n >= 4. Space is Theme.gap(n) (typeset: g(n)).
 //       Negative margins (hit areas) and nudges under 4 px are size, not space, and pass.
 //
-// Deliberate exceptions live in design_system_allowlist.txt beside this file — one line per
+// Deliberate exceptions live in governance/allowlists/design_system_allowlist.txt — one line per
 // file and rule, with the number of findings allowed and the REASON. A file that grows past its
 // count fails; a file that drops below it is reported so the count can be tightened.
 //
@@ -503,7 +503,7 @@ int main()
     if (g_fail)
         std::printf("\n  Use the shared component (governance/artefacts/design_system/components/) or the Theme token.\n"
                     "  If none fits, that is a design-system change: ask Mark first — never a local copy.\n"
-                    "  A deliberate exception goes in src/Gui/tests/design_system_allowlist.txt WITH its reason.\n");
+                    "  A deliberate exception goes in governance/allowlists/design_system_allowlist.txt WITH its reason.\n");
 
     std::printf("\n%s (%d failure%s)\n", g_fail == 0 ? "PASS" : "FAIL", g_fail, g_fail == 1 ? "" : "s");
     return g_fail == 0 ? 0 : 1;

@@ -156,7 +156,7 @@
 // LaunchMonitor's inferred reads are in their own folder, LaunchMonitor/inferred/, Rules by its directory
 // rule (R5), so src/LaunchMonitor itself holds only the connectors.
 //
-// THE ALLOW-LIST. Today's violations live in architecture_allowlist.txt beside this file, generated
+// THE ALLOW-LIST. Today's violations live in governance/allowlists/architecture_allowlist.txt, generated
 // once from the tree at the start of Step G — one line per file and rule, with the number of findings
 // allowed, WHY, and the refactor step that removes it (`# step 3`, or a sub-step such as `# step 3.0`;
 // `# platform refactor (capture)` or `# platform refactor (settings)` for the refactor after step 8, 05 §1 / §2;
@@ -2366,7 +2366,7 @@ int main()
                 qPrintable(steps.join(QStringLiteral(", "))));
     if (g_fail)
         std::printf("\n  Follow the target architecture (docs/implementation/swe-audit/03-target-architecture.md).\n"
-                    "  A new entry in src/Gui/tests/architecture_allowlist.txt is an architecture decision: ask Mark first.\n");
+                    "  A new entry in governance/allowlists/architecture_allowlist.txt is an architecture decision: ask Mark first.\n");
 
     std::printf("\n%s (%d failure%s)\n", g_fail == 0 ? "PASS" : "FAIL", g_fail, g_fail == 1 ? "" : "s");
     return g_fail == 0 ? 0 : 1;

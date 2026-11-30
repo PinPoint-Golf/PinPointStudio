@@ -740,6 +740,53 @@ def inspect_staged_diff(root: pathlib.Path) -> Tuple[List[str], List[str], List[
 
 # ── 4. Pre-commit entry point ────────────────────────────────────────────────
 
+BLAST_MAX_PROD_FILES = 25
+BLAST_MAX_SUBSYSTEMS = 4
+BLAST_MAX_PROD_LINES = 1500
+
+
+def assess_blast_radius(root: pathlib.Path, mode: str = "staged") -> Dict[str, object]:
+    """Summarize non-test file count, top-level src/ subsystems, and changed lines."""
+    args = ["diff", "--numstat", "-M"]
+    if mode == "staged":
+        args.append("--cached")
+    else:
+        args.append("HEAD")
+    out = run_git(args, root)
+    prod_files = 0
+    prod_lines = 0
+    subsystems: Set[str] = set()
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+        added_s, deleted_s, rel = parts[0], parts[1], parts[-1]
+        if is_test_file(rel):
+            continue
+        if any(rel.startswith(r) for r in PROD_ROOTS):
+            prod_files += 1
+            if added_s.isdigit():
+                prod_lines += int(added_s)
+            if deleted_s.isdigit():
+                prod_lines += int(deleted_s)
+            if rel.startswith("src/"):
+                segs = rel.split("/")
+                if len(segs) >= 2:
+                    subsystems.add(segs[1])
+    reasons: List[str] = []
+    if prod_files >= BLAST_MAX_PROD_FILES:
+        reasons.append(f"{prod_files} non-test files (>= {BLAST_MAX_PROD_FILES})")
+    if len(subsystems) >= BLAST_MAX_SUBSYSTEMS:
+        reasons.append(f"{len(subsystems)} src/ subsystems ({', '.join(sorted(subsystems))})")
+    if prod_lines >= BLAST_MAX_PROD_LINES:
+        reasons.append(f"{prod_lines} non-test lines changed (>= {BLAST_MAX_PROD_LINES})")
+    return {
+        "prod_files": prod_files,
+        "subsystems": sorted(subsystems),
+        "prod_lines": prod_lines,
+        "warnings": reasons,
+    }
+
 
 def cmd_pre_commit(root: pathlib.Path) -> int:
     allow_guardrail = os.environ.get("ALLOW_GUARDRAIL_EDIT") == "1"
@@ -754,6 +801,7 @@ def cmd_pre_commit(root: pathlib.Path) -> int:
     referee_touched = [rel for _, rel in staged if is_referee(rel)]
     commented_assertions, removed_assertions, store_hits = inspect_staged_diff(root)
     clones = run_cpd_diff(root, "staged")
+    blast = assess_blast_radius(root, "staged")
 
     # Always print the raw facts sheet
     print("\n=== Guardrail Facts Sheet ===")
@@ -761,12 +809,21 @@ def cmd_pre_commit(root: pathlib.Path) -> int:
         f"Allowlist delta:      -{al_stats['removed']} deleted, {al_stats['lowered']} lowered, "
         f"+{al_stats['added']} added, {al_stats['raised']} raised, {al_stats['retagged']} re-tagged"
     )
+    print(
+        f"Blast radius:         {blast['prod_files']} non-test file(s), "
+        f"{len(blast['subsystems'])} src/ subsystem(s), {blast['prod_lines']} non-test line(s)"
+    )
     print(f"Cage files touched:   {', '.join(cage_touched) if cage_touched else 'none'}")
     print(f"Referee files:        {', '.join(referee_touched) if referee_touched else 'none'}")
     print(f"Commented assertions: {len(commented_assertions)}")
     print(f"Removed assertions:   {len(removed_assertions)}")
     print(f"New copy-paste:       {len(clones)} clone(s)")
     print(f"New store/IO tokens:  {len(store_hits)} outside DomainModel/Stores")
+
+    if blast["warnings"]:
+        print("\n[Note] Large blast radius (confirm scope before approving):")
+        for w in blast["warnings"]:
+            print(f"  ! {w}")
 
     if removed_assertions:
         print("\n[Note] Removed test assertions (review before approving):")
@@ -1080,8 +1137,9 @@ def run_self_test() -> int:
             "    out.insert(QStringLiteral(\"detail\"), liveAnalysisDetail(*a, t0));\n"
             "}\n"
         )
+        (td / "governance" / "allowlists").mkdir(parents=True, exist_ok=True)
         (td / "src" / "Stores" / "writer.cpp").write_text(orig_cpp, encoding="utf-8")
-        (td / "src" / "Gui" / "tests" / "architecture_allowlist.txt").write_text(base_al, encoding="utf-8")
+        (td / "governance" / "allowlists" / "architecture_allowlist.txt").write_text(base_al, encoding="utf-8")
         (td / "src" / "Gui" / "tests" / "sample_test.cpp").write_text(
             "void t() { QVERIFY(1 == 1); }\n", encoding="utf-8"
         )
@@ -1156,7 +1214,7 @@ def run_self_test() -> int:
             {
                 "tool_name": "Edit",
                 "tool_input": {
-                    "file_path": str(td / "src/Gui/tests/architecture_allowlist.txt"),
+                    "file_path": str(td / "governance/allowlists/architecture_allowlist.txt"),
                     "old_string": "Gui/bar.cpp | A5 | 2 | writes things  # step 3.0",
                     "new_string": "Gui/bar.cpp | A5 | 2 | writes things  # kept",
                 },
@@ -1169,7 +1227,7 @@ def run_self_test() -> int:
             {
                 "tool_name": "Edit",
                 "tool_input": {
-                    "file_path": str(td / "src/Gui/tests/architecture_allowlist.txt"),
+                    "file_path": str(td / "governance/allowlists/architecture_allowlist.txt"),
                     "old_string": "Gui/bar.cpp | A5 | 2 | writes things  # step 3.0\n",
                     "new_string": "",
                 },
@@ -1237,12 +1295,23 @@ def run_self_test() -> int:
         expect(len(clones_untracked) >= 1, f"cpd-diff --working must catch untracked file clone: {clones_untracked}")
         (td / "src" / "Gui" / "shot" / "untracked_copy.cpp").unlink()
 
+        # 14. Blast-radius warning triggers when >= 4 src/ subsystems are touched
+        for sub in ("Core", "Analysis", "DomainModel", "App"):
+            (td / "src" / sub).mkdir(parents=True, exist_ok=True)
+            (td / "src" / sub / "probe.cpp").write_text(f"int f_{sub}() {{ return 1; }}\n", encoding="utf-8")
+        subprocess.run(["git", "add", "src/Core/probe.cpp", "src/Analysis/probe.cpp",
+                        "src/DomainModel/probe.cpp", "src/App/probe.cpp"], cwd=td, check=True)
+        blast = assess_blast_radius(td, "staged")
+        expect(len(blast["subsystems"]) == 4 and len(blast["warnings"]) >= 1,
+               f"blast radius must warn on 4 subsystems: {blast}")
+        subprocess.run(["git", "reset", "-q", "--hard", "HEAD"], cwd=td, check=True)
+
     if failures:
         print("SELF-TEST FAILED:", file=sys.stderr)
         for f in failures:
             print(f"  - {f}", file=sys.stderr)
         return 1
-    print("guardrails.py self-test: all 13 checks passed.")
+    print("guardrails.py self-test: all 14 checks passed.")
     return 0
 
 

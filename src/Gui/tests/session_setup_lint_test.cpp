@@ -60,8 +60,8 @@
 //       file (every .qml and .js under src/Gui outside tests/) holds no decision. R-QML-4 has three
 //       exceptions: the calibration screens (calibration/, #291), the Consistency grade words (#219,
 //       the Design Lead's) and the frozen files on the list. Every file this check
-//       counts rules in is frozen at its count in the exception list beside this file,
-//       qml_rule_allowlist.txt (its owner is the Solution Architect), each line naming the issues that
+//       counts rules in is frozen at its count in governance/allowlists/qml_rule_allowlist.txt
+//       (its owner is the Solution Architect), each line naming the issues that
 //       empty it (`path | W12 | count | WHY  # #issue [#issue …]`; a calibration line names #291). A
 //       count above its line fails; one below is reported so the line can be lowered; the list only
 //       shrinks. A file with no line is allowed none.

@@ -512,24 +512,24 @@ pp_add_test(session_setup_lint_test
     INCLUDE ${GUI} ${SRC}
     LINK    Qt6::Core
     COMPILE_OPTIONS -DPP_QML_ROOT="${GUI}"
-                    -DPP_QML_RULE_ALLOWLIST="${CMAKE_CURRENT_SOURCE_DIR}/qml_rule_allowlist.txt")
+                    -DPP_QML_RULE_ALLOWLIST="${SRC}/../governance/allowlists/qml_rule_allowlist.txt")
 
 # Design-system lint (governance/artefacts/design_system/README.md, #133). Reads every screen's QML and fails on a
 # hand-drawn control, a raw text input, a popup that draws its own surface, a literal colour, or space
-# that ignores the Density setting — outside the reasoned exceptions in design_system_allowlist.txt.
+# that ignores the Density setting — outside the reasoned exceptions in governance/allowlists/design_system_allowlist.txt.
 pp_add_test(design_system_lint_test
     SOURCES design_system_lint_test.cpp
     INCLUDE ${GUI} ${SRC}
     LINK    Qt6::Core
     COMPILE_OPTIONS -DPP_QML_ROOT="${GUI}"
-                    -DPP_DS_ALLOWLIST="${CMAKE_CURRENT_SOURCE_DIR}/design_system_allowlist.txt")
+                    -DPP_DS_ALLOWLIST="${SRC}/../governance/allowlists/design_system_allowlist.txt")
 
 # Architecture lint (docs/implementation/swe-audit/03-target-architecture.md §2, §11; refactor Step G).
 # Reads every C++ and QML source under src/ and fails on an include into an outer ring (A1), QML creating
 # a session/athlete-scoped type (A2), folder-name parsing (A3), a session/athlete file name outside its
 # owner (A4), file I/O in a rules directory (A5), QVariantMap/QVariantList on the QML boundary (A6), a
 # function over 300 lines in rings 1-2 (A7) and Analysis past the Recording contract (A8) — outside the
-# tagged entries in architecture_allowlist.txt — and an include that breaks R-CTX-1, the contexts' order and the hub's
+# tagged entries in governance/allowlists/architecture_allowlist.txt — and an include that breaks R-CTX-1, the contexts' order and the hub's
 # contracts (A9), which has no allow-list line. A13, the ownership lint locked by scope (the shot-ownership plan's phase
 # 2b), has none either; it also reads the Python under tools/. Plain C++ on Qt Core: no Python needed on any builder.
 pp_add_test(architecture_lint_test
@@ -538,7 +538,7 @@ pp_add_test(architecture_lint_test
     LINK    Qt6::Core
     COMPILE_OPTIONS -DPP_SRC_ROOT="${SRC}"
                     -DPP_TOOLS_ROOT="${SRC}/../tools"
-                    -DPP_ARCH_ALLOWLIST="${CMAKE_CURRENT_SOURCE_DIR}/architecture_allowlist.txt")
+                    -DPP_ARCH_ALLOWLIST="${SRC}/../governance/allowlists/architecture_allowlist.txt")
 
 # The names QML reads are the names C++ gives it (R-QML-1: the context globals are only devices, settings, logging and
 # `app`): main.cpp registers exactly the ruled globals, no production QML or JS reads one of the five names that moved
@@ -667,8 +667,10 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} -I ${SRC}/../tools/method/im_changelog_merge.py --self-test)
     add_test(NAME guardrails_selftest
              COMMAND ${Python3_EXECUTABLE} -I ${SRC}/../tools/method/guardrails.py --self-test)
+    add_test(NAME health_pulse_selftest
+             COMMAND ${Python3_EXECUTABLE} -I ${SRC}/../tools/method/health_pulse.py --self-test)
     set_tests_properties(im_excerpt_selftest im_changelog_merge_selftest PROPERTIES TIMEOUT 60)
-    set_tests_properties(guardrails_selftest PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    set_tests_properties(guardrails_selftest health_pulse_selftest PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     # tools/refactor/move_files.py (platform refactor B1.2), the move tool every scripted move rests on: its rules,
     # refusals and --verify, proved on a fixture git repository it builds in a temporary directory (never this tree).
     # Exit 77, a skip, where there is no git.

@@ -6,6 +6,7 @@ What this folder holds, and how a rule here changes. Start with [`AGENTS.md`](AG
 |---|---|---|
 | [`AGENTS.md`](AGENTS.md) | The non-negotiables, how an issue is worked, and the read-on-demand index | Every session |
 | [`controls/`](controls/) | Area references: the rules for one stage or kind of work (build, test, commit, review, release, plan, decide, kinds of work), and the product rules in [`controls/product/`](controls/product/) (screens, analysis and data, diagnostics and coaching, capture and session). Each rule keeps its id (AG-15, BT-2, UI-1 …) | When doing that kind of work |
+| [`allowlists/`](allowlists/) | Approved exception registers for the automated lints (`architecture_allowlist.txt`, `design_system_allowlist.txt`, `qml_rule_allowlist.txt`) | When lowering or retiring an exception |
 | [`artefacts/`](artefacts/README.md) | The reference documents a change is checked against: requirements, use cases, the information model, the lifecycle model, the design system, sign conventions, the normative reference, the sensor frame contract, the test strategy | On demand; the large ones by excerpt |
 | [`procedures/`](procedures/README.md) | Step-by-step procedures: releases, signing, sweeps, cut-overs, capture and corpus protocols | When doing that task |
 | [`guidance/`](guidance/) | Advice and lessons learned: not rules | When they bite |
@@ -14,7 +15,7 @@ What this folder holds, and how a rule here changes. Start with [`AGENTS.md`](AG
 
 The rules that matter most are checked by tests, not by memory: `architecture_lint_test`, `design_system_lint_test`, `design_system_tokens_check`, `session_setup_lint_test` (W12: no rule in QML), `qml_reactivity_test`, `namespace_collision_test`, `store_isolation_lint_test`, `headless_probe_test` and `run_headless_selftest`, and `artefact_paths_check`. Their table, with where each one's rules are written, is in [`controls/test.md`](controls/test.md), "The checks".
 
-The lint allowlists are the register of approved exceptions, each line with its reason: `src/Gui/tests/architecture_allowlist.txt` (`architecture_lint_test`), `src/Gui/tests/design_system_allowlist.txt` (`design_system_lint_test`) and `src/Gui/tests/qml_rule_allowlist.txt` (`session_setup_lint_test`). A line is never added to make a test pass: the code is fixed, or the owner agrees the exception.
+The lint allowlists are the register of approved exceptions, each line with its reason: [`allowlists/architecture_allowlist.txt`](allowlists/architecture_allowlist.txt) (`architecture_lint_test`), [`allowlists/design_system_allowlist.txt`](allowlists/design_system_allowlist.txt) (`design_system_lint_test`) and [`allowlists/qml_rule_allowlist.txt`](allowlists/qml_rule_allowlist.txt) (`session_setup_lint_test`). A line is never added to make a test pass: the code is fixed, or the owner agrees the exception.
 
 ## Changing a rule
 

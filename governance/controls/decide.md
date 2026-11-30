@@ -10,7 +10,7 @@ These are agreed briefly with the owner **before** the work is built. Propose, t
 |---|---|---|
 | **Information-model change** | the owner | `information_model.md` §1.2 (what counts, and how to propose).[^im-hard] |
 | **Design-system change**: a new component; a new style, size or kind variant; a changed look or behaviour of an existing component; a new or changed token; retiring a component or token; any change no ruling covers | the owner | `governance/artefacts/design_system/README.md`, "The non-negotiables" (what counts, and how to propose). Using existing components and tokens on a screen, moving them, removing a component from a screen, or changing words, when a Design Lead ruling already covers it, takes the lighter route instead ([UI-20](decide.md)). Retiring a component or token from the design system is not light.[^ds-hard][^ui-20] |
-| **An allowlist line** in `src/Gui/tests/architecture_allowlist.txt` or `design_system_allowlist.txt` | the owner | Never add one to make a test pass: fix the code, or ask[^allow] |
+| **An allowlist line** in `governance/allowlists/architecture_allowlist.txt`, `design_system_allowlist.txt` or `qml_rule_allowlist.txt` | the owner | Never add one to make a test pass: fix the code, or ask[^allow] |
 | **A norm becoming proven, a fault edge, coaching wording** | the owner | [DC-1](decide.md), DC-2 |
 | **Scope**: work into or out of a plan, a release, a change of release route | the owner | the current plan |
 

@@ -72,7 +72,7 @@ import tempfile
 CPP_EXT = ('.h', '.hpp', '.cpp', '.cc', '.c', '.mm', '.m')
 STEM_EXT = ('.h', '.cpp', '.mm')
 LINT = 'src/Gui/tests/architecture_lint_test.cpp'
-ALLOWLIST = 'src/Gui/tests/architecture_allowlist.txt'
+ALLOWLIST = 'governance/allowlists/architecture_allowlist.txt'
 CONTEXT = 'tools/refactor/context_check.py'
 SCAN_DIRS = ('src/', 'tests/', 'tools/', 'cmake/', 'packaging/', '.github/', 'docs/developer/', 'docs/design/',
              'governance/')
