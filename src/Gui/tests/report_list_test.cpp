@@ -716,7 +716,7 @@ int main(int argc, char **argv)
         // log (the source keys leave report_meta.json only once report_input.json reads back: session_report_io.h).
         makeLegacy(a, QStringLiteral("A's legacy note"));
         const QByteArray identityBefore = swingsIdentity(a);
-        const auto ra = pinpoint::SessionArchiveRun::keepReportCurrent(a, fpFn, [&] { return archiveIt(a, archiveRoot); });
+        const auto ra = pinpoint::session_report_io::keepReportCurrentAt(a, fpFn, [&] { return archiveIt(a, archiveRoot); });
         check(ra.ok && pinpoint::SessionArchiver::isArchived(a), "archived for real (verified copy, stubs, marker)");
         check(swingsIdentity(a) != identityBefore, "the stubs moved the swings' identity");
         check(stateIs(a) == QLatin1String("current"), "…and the report still reads current");
@@ -726,7 +726,7 @@ int main(int argc, char **argv)
                       && lr.record.fingerprint == fp(a),
                   "5.6a an unopened legacy record re-stamped by the archive: its note kept in report_meta.json, no report_input.json written");
         }
-        const auto rb = pinpoint::SessionArchiveRun::keepReportCurrent(b, fpFn, [&] { return archiveIt(b, archiveRoot); });
+        const auto rb = pinpoint::session_report_io::keepReportCurrentAt(b, fpFn, [&] { return archiveIt(b, archiveRoot); });
         check(rb.ok && stateIs(b) == QLatin1String("stale"), "an out-of-date report stays out of date");
         const auto rc = archiveIt(c, archiveRoot);
         check(rc.ok && stateIs(c) == QLatin1String("stale"), "control: without the re-stamp, archiving reads out of date");
@@ -745,7 +745,7 @@ int main(int argc, char **argv)
         auto m = readReportMeta(a);
         m->sends.append({ at(10, 23, 9, 0), QStringLiteral("smtp"), m->sha256 });
         writeReportMeta(a, *m);
-        const auto r2 = pinpoint::SessionArchiveRun::keepReportCurrent(a, fpFn, [&] { return restoreIt(a); });
+        const auto r2 = pinpoint::session_report_io::keepReportCurrentAt(a, fpFn, [&] { return restoreIt(a); });
         check(r2.ok && !pinpoint::SessionArchiver::isArchived(a), "restored for real");
         check(stateIs(a) == QLatin1String("current"), "…and the report still reads current");
         const auto after = readReportMeta(a);

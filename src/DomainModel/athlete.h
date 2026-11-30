@@ -259,6 +259,19 @@ public:
     // no-golfer `unknown/` folder an older build captured into, held where it is (R-UNASSIGNED-4; J-66).
     void                 setOtherFolders(const QStringList &folders) { m_otherFolders = folders; }
     QStringList          otherFolders() const { return m_otherFolders; }
+    // THE SESSION FOLDERS NO GOLFER HOLDS (the library census's, held by the Unassigned owner where they are: the
+    // shot-ownership plan's phase 5): whether `sessionFolder` is one of them (exact folder; path text only).
+    bool                 holdsUnheld(const QString &sessionFolder) const;
+    // THE SESSIONS THAT ARE ITS OWN: index() less the census's folders (another golfer's, held for archive, restore,
+    // trash and move only). What "its latest session", "today's session" and the athlete level read; index() is what
+    // its list shows.
+    QList<SessionIndexEntry> ownIndex() const;
+    // THE REPOSITORY'S SIDE (the census's give-back): a session the Unassigned owner held because no golfer held it, taken
+    // back by its golfer (listed again: its athlete.json reads again). As a move lets it go: its Session, if loaded, let go
+    // first whatever views hold it (its diagnostics write what they kept; a view still bound reads a live object until
+    // the event loop runs), then sessionMovedOut here and sessionMovedIn on `golfer`, so every list follows and the
+    // golfer loads its own — one Session per id.
+    void                 givenBackTo(const SessionId &id, Athlete &golfer);
 
     // OBJ-SESSION-INDEX (DEC-136): every session of the athlete, through SessionRepository. Reads only.
     QList<SessionIndexEntry> index() const;
@@ -368,7 +381,10 @@ private:
 
     // Whether an index entry is this athlete's session: its file names this athlete — or, for Unassigned, no athlete at
     // all (a no-golfer session an older build wrote: R-UNASSIGNED-4).
-    bool owns(const SessionIndexEntry &e) const { return e.athlete == m_id || (isUnassigned() && e.athlete.isNull()); }
+    // A session folder no golfer holds is the Unassigned owner's too, by its exact folder (the census's: SessionOwner::unheld),
+    // whichever golfer its session file names (phase 5).
+    bool owns(const SessionIndexEntry &e) const;
+    SessionId unheldIdAt(const QString &sessionFolder);     // …its id, as the index holds it (null: none)
 
     // The Session object for a session the repository holds, made once; `startedHere` marks the one this
     // run's startSession made. Null when the repository does not hold it or it is not this athlete's.

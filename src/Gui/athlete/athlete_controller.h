@@ -22,7 +22,9 @@
 #include "../../DomainModel/athlete.h"   // Athlete, AthleteActivity, SessionOwner (domain, inward)
 #include "../session/session_list_presenter.h"   // the one session list: each athlete's activity (step 5.7b)
 
+#include <QFutureWatcher>
 #include <QHash>
+#include <QVector>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -288,9 +290,9 @@ public:
     ~AthleteController() override;
 
     // The composition root hands in its callables over the athletes (D18 (c); main.cpp; a test, its own over
-    // a scratch library) and the session repository (the Wrist reference's edge translation, and the drawer's
-    // session delete until step 3.4b). Until then there are no athletes. Reads the library at once.
-    void setCallables(const pinpoint::AthleteCallables &athletes, pinpoint::SessionRepository *sessions);
+    // a scratch library). Until then there are no athletes. Reads the library at once — and the library census, on a
+    // worker (runCensus).
+    void setCallables(const pinpoint::AthleteCallables &athletes);
 
     // THE ONE SESSION LIST (main.cpp's; a test's own): every listed athlete is followed in it and read once, and the
     // activity is its rows'. Null (a test of the record alone): every activity is 0.
@@ -298,15 +300,17 @@ public:
     // Re-lists the library's athletes; a new one is followed and read (the others follow their events). The picker asks
     // on opening; a library change asks too.
     Q_INVOKABLE void refreshActivity();
-    // Tests: the activity recomputed at once on every change of the list (no coalescing on the event loop).
+    // THE LIBRARY CENSUS (the shot-ownership plan's phase 5; AthleteRepository::census): the session folders no golfer
+    // holds, found on a worker and handed to the Unassigned owner here; then the athletes re-listed and the Unassigned
+    // owner's group read again, and censusLanded. One at a time: asked again while one runs, it runs once more after.
+    // refreshActivity asks (the picker shown, the library moved); so does the Archiving tab when it is shown.
+    void runCensus();
+    // Tests: the activity recomputed at once on every change of the list (no coalescing on the event loop), and the
+    // census run in line.
     void setSynchronousActivity(bool on) { m_syncActivity = on; }
 
     // ── C++ only (not QML) ───────────────────────────────────────────────────────────────────────
     pinpoint::Athlete     *currentAthlete() const { return m_current; }
-    // The session repository the composition root handed in (the app's one SessionStore), for a view
-    // controller that acts on one of the current athlete's sessions by its SessionId — the session trash
-    // (step 2.6) — until step 3's Athlete::trashSession takes it over.
-    pinpoint::SessionRepository *sessionRepository() const { return m_sessions; }
     // The current athlete's folder (D4: where its athlete.json is found; a settings athlete's: today's
     // derivation), "" when none. What the work-ons, the report list and the carousel follow.
     QString                currentFolder() const { return m_current ? m_current->folder() : QString(); }
@@ -523,6 +527,7 @@ signals:
     // but its folder kept because another athlete shares it. main.cpp posts it as a notice.
     void deleteNotice(const QString &title, const QString &detail);
     void clubDistancesChanged();
+    void censusLanded();   // runCensus's hand-over done: the athletes re-listed
     // A session moved to a golfer: where it was and where it now is (the views that showed it reload).
     void sessionMoved(const QString &fromDir, const QString &toDir);
 
@@ -557,7 +562,6 @@ private:
     QString      m_currentHandedness;
 
     pinpoint::AthleteCallables   m_athletesDoor;   // the composition root's (D18 (c)); empty: no athletes
-    pinpoint::SessionRepository *m_sessions = nullptr;
     QList<pinpoint::AthleteId>   m_ids;     // the last list(), in its order
     QPointer<pinpoint::Athlete>  m_current;
     const pinpoint::AppState *m_appState = nullptr;   // the switch rule (R-APP-1), from main.cpp
@@ -565,4 +569,7 @@ private:
     QHash<QString, pinpoint::AthleteActivity> m_activity;   // uuid → as the list's rows last gave it
     bool m_activityArmed = false;
     bool m_syncActivity = false;
+    QFutureWatcher<QVector<pinpoint::UnheldSession>> m_censusWatcher;   // runCensus's worker
+    bool m_censusAgain = false;
+    void censusFound(const QVector<pinpoint::UnheldSession> &found);
 };

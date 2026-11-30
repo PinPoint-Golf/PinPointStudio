@@ -54,6 +54,9 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QPair>
+#include <QStringList>
+#include <QVector>
 
 namespace pinpoint {
 
@@ -88,6 +91,27 @@ public:
         if (result) *result = { WriteResult::Status::Failed, QStringLiteral("This library has no Unassigned owner.") };
         return nullptr;
     }
+
+    // THE LIBRARY CENSUS (the owner's ruling, 30 Nov 2026: R-UNASSIGNED-4 widened; the shot-ownership plan's phase 5): the
+    // session folders no golfer holds, for the Unassigned owner to hold where they are. In three steps, so the walk never
+    // runs on the owner's thread and the top level is read once:
+    //   censusInput()   OWNER THREAD, after list(): the top level as list() read it — each listed golfer's folder (an
+    //                   athlete.json's, or a settings record's) and every other top-level folder (none, or an unreadable
+    //                   athlete.json), never the trash, Unassigned's own folder or the no-golfer `unknown/` (held as before)
+    //   census(input)   ANY THREAD, reads only: a session folder is one with a readable session.json, or swing folders
+    //                   holding a document; it is unheld when it sits directly in the library root with its own session.json,
+    //                   or one level inside a top-level folder that is not a golfer's when one of that folder's sessions
+    //                   names a golfer, or in a golfer's folder while its session.json names someone else. Never deeper.
+    //                   A session whose id a golfer's own folder holds (a copy) is logged and never handed back.
+    //   holdUnheld(found)   OWNER THREAD: the Unassigned owner holds exactly these folders (listed by list() while it holds
+    //                   any). A golfer listed again takes its own back at the next list().
+    virtual LibraryCensusInput     censusInput() { return {}; }
+    virtual QVector<UnheldSession> census(const LibraryCensusInput &input) const { Q_UNUSED(input); return {}; }
+    virtual void                   holdUnheld(const QVector<UnheldSession> &found) { Q_UNUSED(found); }
+
+    // Each session of `owner`'s SessionIndex with its day (SessionDate): what housekeeping's age and space rules read. Reads
+    // only, keeps no state: SAFE FROM A WORKER THREAD.
+    virtual QList<SessionDate> readSessionDates(const SessionOwner &owner) const { Q_UNUSED(owner); return {}; }
 
     // Reads only, keeps no state: safe from a worker thread.
     virtual AthleteActivity readActivity(const SessionOwner &owner) const = 0;

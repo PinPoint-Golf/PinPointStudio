@@ -368,7 +368,8 @@ inline WriteResult migrate(const QString &sessionDir, bool *migrated = nullptr)
 // `rewrite` is re-stamped after it succeeds (FILE-SESS-07's fingerprint only, through `write`: the derived facts, never
 // FILE-SESS-13); one already out of date stays so, and a failed rewrite re-stamps nothing. `rewrite` returns something
 // with `ok` (SessionArchiveResult). `read` and `write` are the session's records' read and FILE-SESS-07's write (the
-// repository's, by id: SessionArchiveRun::keepReportCurrent; or this file's, by folder: keepReportCurrentAt).
+// repository's; or this file's, by folder: keepReportCurrentAt — the rule's test seam: the app's restamp is the Session's,
+// Session::archiveLanded / restoreLanded through restampedRecord).
 template <typename Read, typename Write, typename Rewrite>
 auto keepCurrent(Read &&read, Write &&write, const std::function<QString()> &fingerprintNow, Rewrite &&rewrite)
 {

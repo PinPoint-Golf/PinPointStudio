@@ -100,6 +100,11 @@ public:
     AthleteRemoval      trash(const AthleteId &id) override;
     Athlete            *unassigned(bool create, WriteResult *result = nullptr) override;
     AthleteActivity     readActivity(const SessionOwner &owner) const override;
+    // THE LIBRARY CENSUS (athlete_repository.h; the shot-ownership plan's phase 5).
+    LibraryCensusInput     censusInput() override;
+    QVector<UnheldSession> census(const LibraryCensusInput &input) const override;
+    void                   holdUnheld(const QVector<UnheldSession> &found) override;
+    QList<SessionDate>     readSessionDates(const SessionOwner &owner) const override;
     // Worker-safe, as readActivity: a session reader of its own, its summaries through its deferredSummary with the
     // summary reads set below (none set: every entry's summary.read stays false).
     QList<SessionIndexEntry> readIndexWithSummaries(const SessionOwner &owner) const override;
@@ -160,7 +165,17 @@ private:
         QStringList     otherFolders;  // Unassigned: the no-golfer `unknown/` folder its sessions are also in
     };
 
-    QList<Found> scan() const;
+    // The library's athletes; `census`, when given, is filled with the top level as read (censusInput's).
+    QList<Found> scan(LibraryCensusInput *census = nullptr) const;
+    // A golfer listed again (its athlete.json back) takes back the folders the Unassigned owner held for it: they leave
+    // m_unheld, and each one's golfer is returned (handBack, after the golfer is held, lets the Unassigned owner's Session
+    // go and announces it).
+    struct GivenBack {
+        UnheldSession session;
+        AthleteId     golfer;
+    };
+    QVector<GivenBack> giveBackUnheld(const LibraryCensusInput &listed);
+    void               handBack(const QVector<GivenBack> &given);
     // The Unassigned owner as found (R-UNASSIGNED-2): its folder and the record its file holds (or, held in memory, the
     // name alone), with the no-golfer `unknown/` folder when there is one.
     Found        unassignedFound(const QJsonObject &file, bool readOnly) const;
@@ -179,6 +194,8 @@ private:
     QHash<AthleteId, Athlete *>           m_held;        // the identity map: one Athlete per id (DEC-52)
     std::vector<std::unique_ptr<Athlete>> m_owned;       // every Athlete ever handed out, for the store's life
     QHash<AthleteId, QJsonObject>         m_files;       // each library athlete's athlete.json as last read
+    LibraryCensusInput                    m_censusInput; // the top level as the last list() read it (censusInput)
+    QVector<UnheldSession>                m_unheld;      // the census's: the session folders no golfer holds (holdUnheld)
     QHash<AthleteId, QString>             m_settingsKey; // each settings athlete's group name
     ShotDoors                             m_shotDoors;
     DiagnosticsDoors                      m_diagnosticsDoors;

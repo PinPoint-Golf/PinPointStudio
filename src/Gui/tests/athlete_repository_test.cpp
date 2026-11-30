@@ -46,6 +46,8 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
+#include <QMap>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -117,6 +119,52 @@ int athleteFilesUnder(const QString &root)
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden))
         if (QFileInfo::exists(AthleteFiles::athleteFile(d.filePath(e)))) ++n;
     return n;
+}
+
+// Every file and folder under `root`, with its size and mtime: two snapshots equal = nothing written (phase 5's holding).
+QMap<QString, QString> treeOf(const QString &root)
+{
+    QMap<QString, QString> out;
+    QDirIterator it(root, QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString p = it.next();
+        const QFileInfo fi(p);
+        out.insert(QDir(root).relativeFilePath(p), fi.isDir() ? QStringLiteral("dir")
+                                                              : QStringLiteral("%1/%2").arg(fi.size()).arg(fi.lastModified().toMSecsSinceEpoch()));
+    }
+    return out;
+}
+
+// An earlier run of the app over `root`: a golfer and one ended session with a swing; then the golfer's athlete.json gone
+// (lost, or unreadable over the share). The session's folder ("" on a failure); its id, the golfer's folder and the
+// athlete.json's bytes as they were.
+QString sessionOfAGoneGolfer(const QString &root, SessionId *id = nullptr, QString *golferFolder = nullptr,
+                             QByteArray *golferFile = nullptr)
+{
+    SessionStore earlier;
+    AthleteStore golfers([root] { return root; }, &earlier);
+    Athlete *golfer = golfers.create(named(QStringLiteral("Gone Golfer"))).athlete;
+    Session *s = golfer ? golfer->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type")) : nullptr;
+    if (!s || !earlier.allocateSwing(s->id()).ok() || !s->end().ok())
+        return {};
+    if (id) *id = s->id();
+    if (golferFolder) *golferFolder = golfer->folder();
+    if (golferFile) *golferFile = readBytes(AthleteFiles::athleteFile(golfer->folder()));
+    const QString folder = s->entry()->folder;
+    return QFile::remove(AthleteFiles::athleteFile(golfer->folder())) ? folder : QString();
+}
+
+// `from` copied whole to `to` (a session folder copied by hand, as a backup is copied back).
+bool copyTree(const QString &from, const QString &to)
+{
+    QDirIterator it(from, QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    if (!QDir().mkpath(to)) return false;
+    while (it.hasNext()) {
+        const QString p = it.next();
+        const QString dest = to + QLatin1Char('/') + QDir(from).relativeFilePath(p);
+        if (QFileInfo(p).isDir() ? !QDir().mkpath(dest) : !QFile::copy(p, dest)) return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -244,12 +292,24 @@ private slots:
         QVERIFY(!a->record().toMap().contains(QStringLiteral("lastSessionAt")));                     // S2 derived, not the record's
         QCOMPARE(clean(a->folder()), clean(legacyFolder));                                           // S3 today's derivation
         QCOMPARE(a->index().size(), 1);
+        // A session of theirs with a session file naming them: theirs, never the Unassigned owner's (no athlete.json until
+        // M1, but the settings record lists the folder: the census leaves it alone, phase 5).
+        const QString theirs = legacyFolder + QStringLiteral("/2026-10-25_Chris-Marriott_Wrist_01");
+        QVERIFY(QDir().mkpath(theirs + QStringLiteral("/swing_0001")));
+        QVERIFY(writeBytes(SessionFiles::sessionFile(theirs), QJsonDocument(QJsonObject{
+            { QStringLiteral("schema"), QStringLiteral("pinpoint.session/1") },
+            { QStringLiteral("sessionId"), QUuid::createUuid().toString(QUuid::WithoutBraces) },
+            { QStringLiteral("athleteId"), uuid }, { QStringLiteral("type"), QStringLiteral("wrist") },
+            { QStringLiteral("status"), QStringLiteral("ended") },
+            { QStringLiteral("startedAt"), QStringLiteral("2026-10-25T10:00:00.000Z") },
+            { QStringLiteral("endedAt"), QStringLiteral("2026-10-25T11:00:00.000Z") } }).toJson()));
 
         AthleteController &c = lib.makeController();                                                // S4 a read writes nothing:
         QVERIFY(!c.clubsFor(uuid).isEmpty());                                                        //    the standard bag shown…
         QSettings s = ppSettings();
         QVERIFY(!s.contains(QStringLiteral("athletes/%1/clubs").arg(uuid)));                         //    …not written
         QCOMPARE(athleteFilesUnder(lib.root()), 0);                                                  //    and no athlete.json (M1's)
+        QVERIFY(!lib.athletes->list().contains(unassignedAthleteId()));                               //    the census held none
 
         QVERIFY(c.updateAthlete(uuid, QStringLiteral("notes"), QStringLiteral("hello")));            // S5 an edit goes to settings
         QCOMPARE(ppSettings().value(QStringLiteral("athletes/%1/notes").arg(uuid)).toString(), QStringLiteral("hello"));
@@ -525,7 +585,7 @@ private slots:
             athletes.setShotDoors({ &againRecordings, {} });
             AthleteController again;
             again.setSynchronousActivity(true);
-            again.setCallables(callablesOver(athletes), &sessions);
+            again.setCallables(callablesOver(athletes));
             QCOMPARE(again.currentUuid(), uuid);
             QCOMPARE(clean(again.wristReferenceSwingDir()), clean(sw.swingFolder));
         }
@@ -730,6 +790,195 @@ private slots:
         QVERIFY(held);                                                                                 // U9 held where it is (J-66)
         QCOMPARE(held->id(), s.id);
         QCOMPARE(u->index().size(), 1);
+    }
+
+    // UH1 (the shot-ownership plan's phase 5; the owner's ruling, 30 Nov 2026): a session whose golfer's athlete.json is gone
+    // (lost, or unreadable over the share) is held by the Unassigned owner where it is, listed in its group of the one
+    // session list, under the id its golfer gave it.
+    void sessionWhoseGolferFileIsGoneIsHeldByUnassigned()
+    {
+        AthleteTestLibrary lib;
+        QString golferFolder;
+        QByteArray golferFile;
+        SessionId id;
+        const QString folder = sessionOfAGoneGolfer(lib.root(), &id, &golferFolder, &golferFile);
+        QVERIFY(!folder.isEmpty());
+        const QMap<QString, QString> before = treeOf(lib.root());
+        AthleteController &c = lib.makeController();
+        c.refreshActivity();
+        Athlete *u = lib.athletes->load(unassignedAthleteId());
+        QVERIFY2(u, "no athlete holds the session");                                                     // UH1 held…
+        Session *held = u->sessionAt(folder);
+        QVERIFY2(held, "the Unassigned owner does not hold the session");
+        QCOMPARE(held->id(), id);                                                                        // …under its id
+        bool listedRow = false;
+        for (const SessionListRow &r : lib.list.rowsOf(unassignedAthleteId()))
+            listedRow = listedRow || (clean(r.entry.folder) == clean(folder) && r.entry.id() == id);
+        QVERIFY2(listedRow, "the Unassigned owner's group does not list it");                           // …and listed
+        // UH2 holding writes nothing: the census, the hold and the load leave every file as it was (its session.json still
+        // naming its golfer), and no record of the Unassigned owner is made — nor its folder, by its athlete-level files
+        // (Home's swing summary of it is kept in memory while the library holds no record of it).
+        QVERIFY(lib.athletes->writeCache(*u, AthleteRepository::Cache::Tendencies,
+                                         QJsonObject{ { QStringLiteral("schema"), 1 } }).ok());
+        QCOMPARE(treeOf(lib.root()), before);
+        QVERIFY(!QFileInfo::exists(lib.root() + QStringLiteral("/(unassigned)")));
+
+        // UH3 its athlete.json back while the session is on screen under the Unassigned owner (a view holds a use of it):
+        // the golfer takes it back at the next list, under the same id — the Unassigned owner's Session let go, as a move
+        // lets it go, so there is one Session, the golfer's — and the Unassigned owner, holding nothing now, leaves the
+        // picker; its group follows (the session moved out of it).
+        held->addUse();
+        QSignalSpy movedOut(u, &Athlete::sessionMovedOut);
+        QFile back(AthleteFiles::athleteFile(golferFolder));
+        QVERIFY(back.open(QIODevice::WriteOnly) && back.write(golferFile) == golferFile.size());
+        back.close();
+        c.refreshActivity();
+        bool gone = true;
+        for (const AthleteRow &r : c.athletes())
+            gone = gone && r.uuid != unassignedAthleteId().toString();
+        QVERIFY(gone);
+        QVERIFY(!u->holdsUnheld(folder) && !u->loadedSession(id));
+        QCOMPARE(movedOut.count(), 1);
+        QVERIFY(lib.list.rowsOf(unassignedAthleteId()).isEmpty());
+        Athlete *golfer = nullptr;
+        for (const AthleteId &a : lib.athletes->list())
+            if (Athlete *g = lib.athletes->load(a); g && !g->isUnassigned()) golfer = g;
+        QVERIFY(golfer);
+        Session *own = golfer->sessionAt(folder);
+        QVERIFY(own && own->id() == id && own != held);
+    }
+
+    // UH7 the library moved (SET-03 re-pointed): the Unassigned owner holds nothing of the old library's — neither what it
+    // held, nor what a census started before the move finds when it lands.
+    void theLibraryMovedHoldsNothingOfTheOldOne()
+    {
+        AthleteTestLibrary lib;
+        QTemporaryDir second;
+        QString root = lib.root();
+        const QString folder = sessionOfAGoneGolfer(lib.root());
+        QVERIFY(!folder.isEmpty());
+        SessionStore sessions;
+        AthleteStore athletes([&root] { return root; }, &sessions);
+        athletes.holdUnheld(athletes.census(athletes.censusInput()));
+        Athlete *u = athletes.load(unassignedAthleteId());
+        QVERIFY(u && u->holdsUnheld(folder));
+        root = second.path();                                                                           // moved
+        QVERIFY(!athletes.list().contains(unassignedAthleteId()));
+        QVERIFY(!u->holdsUnheld(folder));
+        root = lib.root();                                                                              // a census started here…
+        const LibraryCensusInput input = athletes.censusInput();
+        root = second.path();                                                                           // …lands after a move
+        athletes.holdUnheld(athletes.census(input));
+        QVERIFY(!athletes.list().contains(unassignedAthleteId()) && !u->holdsUnheld(folder));
+    }
+
+    // UH8 the census on its worker, as the app runs it (not in line): the session is held once it lands (censusLanded).
+    void theCensusRunsOnAWorker()
+    {
+        AthleteTestLibrary lib;
+        const QString folder = sessionOfAGoneGolfer(lib.root());
+        QVERIFY(!folder.isEmpty());
+        AthleteController c;
+        QSignalSpy landed(&c, &AthleteController::censusLanded);
+        c.setCallables(callablesOver(*lib.athletes));   // the census asked here, on a worker
+        QVERIFY(landed.count() == 1 || landed.wait(10000));
+        Athlete *u = lib.athletes->load(unassignedAthleteId());
+        QVERIFY(u && u->holdsUnheld(folder) && u->sessionAt(folder));
+        QVERIFY(lib.athletes->list().contains(unassignedAthleteId()));
+    }
+
+    // UH6 a session no golfer holds is trashed through the Unassigned owner's Session, as its drawer trashes it: the whole
+    // folder into the library's own trash, and gone from the Unassigned owner's index at once.
+    void aSessionNoGolferHoldsIsTrashedThroughItsSession()
+    {
+        AthleteTestLibrary lib;
+        const QString folder = sessionOfAGoneGolfer(lib.root());
+        QVERIFY(!folder.isEmpty());
+        AthleteController &c = lib.makeController();
+        c.refreshActivity();
+        Athlete *u = lib.athletes->load(unassignedAthleteId());
+        Session *held = u ? u->sessionAt(folder) : nullptr;
+        QVERIFY(held);
+        QString where;
+        QVERIFY(u->trashSession(held->id(), &where).ok());
+        QVERIFY(!QFileInfo::exists(folder));
+        QVERIFY(where.contains(SwingPaths::trashFolderName()));
+        QVERIFY(u->index().isEmpty());
+    }
+
+    // UH9 (the review's RV10) a capture with no golfer chosen continues ITS OWN session of today: never a session another
+    // golfer recorded today that the Unassigned owner holds only because this machine cannot list that golfer (held for
+    // archive, restore, trash and move only).
+    void unassignedContinuesItsOwnSessionOfToday()
+    {
+        AthleteTestLibrary lib;
+        Athlete *u = lib.athletes->unassigned(/*create=*/true);
+        QVERIFY(u);
+        Session *own = u->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
+        QVERIFY(own && lib.sessions.allocateSwing(own->id()).ok() && own->end().ok());
+        const SessionId ownId = own->id();
+        const QString type = own->entry()->identity.type();
+        QTest::qWait(20);
+        Athlete *other = lib.athletes->create(named(QStringLiteral("Cabin Golfer"))).athlete;
+        Session *theirs = other ? other->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type")) : nullptr;
+        QVERIFY(theirs && lib.sessions.allocateSwing(theirs->id()).ok() && theirs->end().ok());   // later, the same day
+        const QString theirFolder = theirs->entry()->folder;
+        QVERIFY(QFile::remove(AthleteFiles::athleteFile(other->folder())));   // not listed on this machine
+        AthleteController &c = lib.makeController();
+        c.refreshActivity();
+        QVERIFY(u->holdsUnheld(theirFolder));
+        QCOMPARE(u->todaysSession(type), ownId);
+        WriteResult why;
+        Session *resumed = u->resumeSession(ownId, type, &why);
+        QVERIFY2(resumed && resumed->id() == ownId, qPrintable(why.error));
+        QVERIFY(resumed->end().ok());
+    }
+
+    // UH4 a copy of a golfer's session dropped into the library root (a backup copied back by hand) never takes the
+    // golfer's session's place: the copy is held by nobody, and the golfer's session stays where it is.
+    void aCopyOfAGolfersSessionNeverTakesItsPlace()
+    {
+        AthleteTestLibrary lib;
+        Athlete *golfer = lib.athletes->create(named(QStringLiteral("Kept Golfer"))).athlete;
+        QVERIFY(golfer);
+        Session *s = golfer->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
+        QVERIFY(s && lib.sessions.allocateSwing(s->id()).ok() && s->end().ok());
+        const QString folder = s->entry()->folder;
+        QVERIFY(copyTree(folder, lib.root() + QStringLiteral("/backup-copy")));
+        AthleteController &c = lib.makeController();
+        c.refreshActivity();
+        QCOMPARE(clean(lib.sessions.open(s->id())->folder), clean(folder));
+        QVERIFY(!lib.athletes->list().contains(unassignedAthleteId()));
+        QCOMPARE(golfer->sessionAt(folder), s);
+    }
+
+    // UH5 another computer records a golfer whose athlete.json this one cannot read: its session, in progress, is held by
+    // the Unassigned owner here — and a capture started here with no golfer never ends it.
+    void unassignedStartNeverEndsAGolfersSessionItHolds()
+    {
+        AthleteTestLibrary lib;
+        QString folder;
+        {
+            SessionStore other;
+            AthleteStore golfers([&lib] { return lib.root(); }, &other);
+            Athlete *golfer = golfers.create(named(QStringLiteral("Away Golfer"))).athlete;
+            QVERIFY(golfer);
+            Session *s = golfer->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
+            QVERIFY(s && other.allocateSwing(s->id()).ok());
+            folder = s->entry()->folder;
+            QFile f(AthleteFiles::athleteFile(golfer->folder()));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write("{ \"schema\": ") > 0);   // half a file, as a share read gives it
+        }
+        AthleteController &c = lib.makeController();
+        c.refreshActivity();
+        Athlete *u = lib.athletes->load(unassignedAthleteId());
+        QVERIFY(u && u->sessionAt(folder) && u->sessionAt(folder)->inProgress());
+        const QByteArray file = readBytes(SessionFiles::sessionFile(folder));
+        Session *mine = u->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
+        QVERIFY(mine && mine->inProgress());
+        QCOMPARE(readBytes(SessionFiles::sessionFile(folder)), file);                                    // still in progress
+        QVERIFY(u->sessionAt(folder)->inProgress());
+        QVERIFY(mine->end().ok());
     }
 
     // P1–P4: the picker lists Unassigned only while its SessionIndex holds a session (R-UNASSIGNED-3; DEC-198, (a)).

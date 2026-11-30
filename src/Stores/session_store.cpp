@@ -106,8 +106,10 @@ WriteResult locked(const QString &folder, const QString &holder)
 }
 WriteResult written() { return { WriteResult::Status::Written, {} }; }
 WriteResult unchanged() { return { WriteResult::Status::Unchanged, {} }; }
-WriteResult readOnly(const QString &folder)
+WriteResult readOnly(const QString &folder, const QString &why = {})
 {
+    if (!why.isEmpty())
+        return { WriteResult::Status::ReadOnly, QStringLiteral("The session %1 is not changed: %2").arg(folder, why) };
     return { WriteResult::Status::ReadOnly,
              QStringLiteral("The session %1 was saved by a newer PinPoint Studio and is not changed by this one.")
                  .arg(folder) };
@@ -294,11 +296,41 @@ QList<SessionIndexEntry> SessionStore::enumerate(const SessionOwner &owner)
     for (const SessionIndexEntry &e : enumerateFolder(athleteFolder(owner), owner.athlete)) {
         if (e.identity.isNull())
             continue;   // a legacy session with no athlete to name it (no athlete selected): as before step 2.7a
-        if (e.hasSessionFile && !owner.athlete.isNull() && !e.athlete.isNull() && e.athlete != owner.athlete)
-            ppWarn() << "[SessionStore] the session file of" << e.folder << "names another athlete ("
-                     << e.athlete.toString() << ") - listed, not re-owned";
+        // A SESSION FILE NAMING ANOTHER ATHLETE is not this athlete's (phase 5): the library census hands it to the
+        // Unassigned owner (it is never re-owned: its file keeps naming its golfer).
+        if (e.hasSessionFile && !owner.athlete.isNull() && !e.athlete.isNull() && e.athlete != owner.athlete) {
+            ppInfo() << "[SessionStore] the session file of" << e.folder << "names another athlete ("
+                     << e.athlete.toString() << ") - not listed here";
+            continue;
+        }
         entries.append(e);
     }
+    // THE SESSION FOLDERS NO GOLFER HOLDS (the Unassigned owner's; the census's: SessionOwner::unheld; phase 5), held where
+    // they are and read only: nothing is written into them by being held. One older than step 2 is named as its golfer would
+    // name it (the census's legacy owner); one whose golfer cannot be named is held read-only, so the id guessed for it is
+    // never written. A session whose id is already held from another folder (a golfer's own) is never re-pointed.
+    if (isUnassigned(owner.athlete))
+        for (const UnheldSession &u : owner.unheld) {
+            if (!QFileInfo(u.folder).isDir())
+                continue;   // trashed or moved since the census: gone from here until the next one
+            QJsonObject       file;
+            SessionIndexEntry e = readFolder(u.folder, u.legacyOwner.isNull() ? owner.athlete : u.legacyOwner, file, false);
+            if (e.identity.isNull())
+                continue;
+            if (const QString at = heldFolder(e.id()); !at.isEmpty() && !sameFolder(at, e.folder)) {
+                ppWarn() << "[SessionStore] the session in" << e.folder << "is a copy of" << at << "- not held here";
+                continue;
+            }
+            if (!e.hasSessionFile && u.legacyOwner.isNull()) {
+                e.readOnly    = true;
+                e.readOnlyWhy = QStringLiteral("it has no session file and no golfer's record names it (its folder has "
+                                               "no athlete.json and its swings record no golfer), so it is shown under "
+                                               "Unassigned and kept as it is");
+                ppWarn() << "[SessionStore] the session in" << e.folder << "has no session file and no golfer can be named"
+                         << "for it: held read-only (its id is not written)";
+            }
+            entries.append(hold(e, file).entry);
+        }
     return entries;
 }
 
@@ -354,8 +386,14 @@ SessionId SessionStore::todaysSession(const SessionOwner &owner, const QString &
         return a.identity.nOfDay() > b.identity.nOfDay();
     };
     const QList<SessionIndexEntry> all = enumerate(owner);
+    // Only the owner's own: never a session the Unassigned owner holds for the census (another golfer's, held for archive,
+    // restore, trash and move only: phase 5), which it could not resume.
+    const auto census = [&owner](const SessionIndexEntry &e) {
+        return std::any_of(owner.unheld.cbegin(), owner.unheld.cend(),
+                           [&e](const UnheldSession &u) { return sameFolder(u.folder, e.folder); });
+    };
     for (const SessionIndexEntry &e : all) {
-        if (e.readOnly || e.identity.localDay() != day || e.identity.type() != type)
+        if (e.readOnly || e.identity.localDay() != day || e.identity.type() != type || census(e))
             continue;
         if (!best || later(e, *best))
             best = &e;
@@ -472,7 +510,7 @@ void SessionStore::unpublish(const SessionId &id)
 WriteResult SessionStore::write(Held &h)
 {
     if (h.entry.readOnly)
-        return readOnly(h.entry.folder);
+        return readOnly(h.entry.folder, h.entry.readOnlyWhy);
 
     QJsonObject o = h.file;   // keys this build does not know are kept
     const auto  set = [&o](const char *key, const QString &value) {
@@ -648,7 +686,7 @@ WriteResult SessionStore::resume(const SessionId &id, const QString &type)
         if (it == m_held.constEnd())
             return failed(QStringLiteral("That session is not known."));
         if (it->entry.readOnly)
-            return readOnly(it->entry.folder);
+            return readOnly(it->entry.folder, it->entry.readOnlyWhy);
         // MD-05 (DEC-134): only a session started today, of the same type, as today's "extend".
         if (it->entry.identity.localDay() != today() || it->entry.identity.type() != type)
             return failed(QStringLiteral("Only a session of the same type started today can be continued."));
@@ -705,7 +743,7 @@ WriteResult SessionStore::end(const SessionId &id)
     // Athlete::trashSession: DEC-143; the rule itself DEC-93's, unchanged).
     h.createdHere = false;
     if (h.entry.readOnly)
-        return readOnly(h.entry.folder);
+        return readOnly(h.entry.folder, h.entry.readOnlyWhy);
 
     const SessionIndexEntry before = h.entry;
     h.entry.status      = SessionStatus::Ended;
@@ -726,7 +764,7 @@ SwingAllocation SessionStore::allocateSwing(const SessionId &id)
         return out;
     }
     if (it->entry.readOnly) {
-        out.result = readOnly(it->entry.folder);
+        out.result = readOnly(it->entry.folder, it->entry.readOnlyWhy);
         return out;
     }
     const QString folder = it->entry.folder;
@@ -792,6 +830,8 @@ WriteResult SessionStore::checkNotLive(const Held &h, bool refuseReadOnly) const
         return live();
     if (refuseReadOnly && (state == FileState::Unreadable || (state == FileState::Read && fresh.readOnly)))
         return readOnly(folder);
+    if (refuseReadOnly && !h.entry.readOnlyWhy.isEmpty())
+        return readOnly(folder, h.entry.readOnlyWhy);   // held read-only for its own reason (a session no golfer holds)
     return unchanged();
 }
 
@@ -1301,6 +1341,9 @@ WriteResult SessionStore::migrateReport(const SessionId &id, bool *migrated)
     if (folder.isEmpty())
         return failed(kNotHeld);
     if (m_isTool)   // FILE-SESS-13's split is the app's, when it opens the session: never a tool's, reading or writing
+        return { WriteResult::Status::Unchanged, {} };
+    // A session held read-only for its own reason (one no golfer holds and none can be named: phase 5) is kept as it is.
+    if (const auto it = m_held.constFind(id); it != m_held.constEnd() && !it->entry.readOnlyWhy.isEmpty())
         return { WriteResult::Status::Unchanged, {} };
     return session_report_io::migrate(folder, migrated);
 }

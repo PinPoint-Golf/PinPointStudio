@@ -104,6 +104,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QList>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -120,10 +121,41 @@ enum class SessionStatus { InProgress, Ended };
 // Whose sessions, and where they are found. UNTIL STEP 2.3 the athlete's folder is today's derivation
 // — the library, then the athlete's name sanitised (the uuid when there is no name) — made in ONE
 // place, the store; 2.3's Athlete::folder() replaces `name` and `libraryRoot`.
+// A SESSION FOLDER NO GOLFER HOLDS (the owner's ruling, 30 Nov 2026: R-UNASSIGNED-4 widened; the shot-ownership plan's
+// phase 5), found by the library census (AthleteRepository::census) and held by the Unassigned owner WHERE IT IS: holding it
+// writes nothing, and its session file keeps naming its own golfer. `names`: the golfer its session file names (null: none,
+// or it has no session file). `legacyOwner`: for a session with no session file (older than step 2), the athlete its id is
+// derived from, as its golfer would derive it — its folder's athlete.json, else the athlete its swings record; null when
+// none can be named, and it is then held read-only (an id guessed from Unassigned's is never written into it).
+struct UnheldSession {
+    QString   folder;
+    AthleteId names;
+    AthleteId legacyOwner;
+    SessionId id;            // as the index holds it: its session file's, or D3's from `legacyOwner` (else the Unassigned owner's)
+};
+
 struct SessionOwner {
     AthleteId athlete;        // null only when no athlete is selected (the folder is then "unknown")
     QString   name;           // as typed
     QString   libraryRoot;    // SET-03, athleteLibraryPath; empty = the app-data fallback
+    // The Unassigned owner's only: the session folders no golfer holds (the census's), listed with its own.
+    QVector<UnheldSession> unheld;
+};
+
+// THE LIBRARY CENSUS'S INPUT (AthleteRepository::censusInput): the library's top level as list() read it.
+struct LibraryCensusInput {
+    QString                           libraryRoot;
+    QList<QPair<QString, AthleteId>>  golferFolders;   // each listed golfer's folder (athlete.json's, or a settings record's)
+    QStringList                       otherFolders;    // every other top-level folder (no athlete.json, or an unreadable one)
+};
+
+// A SESSION'S DAY, FOR HOUSEKEEPING'S AGE AND SPACE RULES (AthleteRepository::readSessionDates; the shot-ownership plan's
+// phase 5): its folder, its day's start (SessionIdentity's), else its folder's modification time, and its archive marker.
+struct SessionDate {
+    SessionId id;
+    QString   folder;
+    qint64    dateMs   = 0;
+    bool      archived = false;
 };
 
 // OBJ-SESSION-INDEX's entry (MD-07: DEC-136): what a list of sessions needs, read without loading the
@@ -143,6 +175,8 @@ struct SessionIndexEntry {
                                            // backfilled by migration M2 (J-18: Mark, 15 Nov 2026; FILE-SESS-01)
     bool            hasSessionFile = false;   // false: read from its name (D3), never written by a read
     bool            readOnly = false;         // a newer build's session file: every write refuses it
+    QString         readOnlyWhy;              // why, when it is read-only for another reason (phase 5: a session no
+                                              // golfer holds whose golfer cannot be named); empty: a newer build's
     bool            archived = false;         // its archive marker (archived.json, FILE-SESS-06) is there:
                                               // the library holds its stubs, the archive the rest (step 2.6)
     SessionIndexSummary summary;              // P1: the swing roll-up, the size on disk, the lead work-on. NOT filled by
@@ -304,6 +338,9 @@ public:
     // the empty discard is Session::end's (DEC-143).
     virtual WriteResult end(const SessionId &id) = 0;
 
+    // The athlete's SessionIndex: every session in its folder but one whose session file names another athlete (that one
+    // no golfer holds: the Unassigned owner's, phase 5); for the Unassigned owner also the no-golfer `unknown/` sessions
+    // and the census's folders (SessionOwner::unheld), held where they are.
     virtual QList<SessionIndexEntry> enumerate(const SessionOwner &owner) = 0;
     // THE ENTRY'S SUMMARY (P1; refactor step 5.7a-P1): the read that fills SessionIndexEntry::summary — the swings' cheap
     // summaries folded (rollUpSwings), every file in the folder, and work-on 1 of the session's summary (FILE-SESS-05,

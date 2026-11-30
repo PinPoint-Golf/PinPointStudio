@@ -632,7 +632,7 @@ private slots:
         }
         AthleteController b;                                   // a fresh reload() sees all of it
         b.setSynchronousActivity(true);
-        b.setCallables(callablesOver(*lib.athletes), &lib.sessions);
+        b.setCallables(callablesOver(*lib.athletes));
         ReportDetails d = b.reportDetails(QStringLiteral("  nick henn "));
         QCOMPARE(d.uuid, uuid);
         QCOMPARE(d.greeting, QStringLiteral("Nicky"));

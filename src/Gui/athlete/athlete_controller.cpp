@@ -41,6 +41,7 @@
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
 
@@ -104,12 +105,16 @@ AthleteController::AthleteController(QObject *parent)
 {
 }
 
-AthleteController::~AthleteController() = default;
+AthleteController::~AthleteController()
+{
+    m_censusWatcher.disconnect();
+    if (m_censusWatcher.isRunning())
+        m_censusWatcher.waitForFinished();   // reads only: let it finish, nothing lands
+}
 
-void AthleteController::setCallables(const pinpoint::AthleteCallables &athletes, pinpoint::SessionRepository *sessions)
+void AthleteController::setCallables(const pinpoint::AthleteCallables &athletes)
 {
     m_athletesDoor = athletes;
-    m_sessions     = sessions;
     refreshActivity();
 }
 
@@ -347,8 +352,45 @@ void AthleteController::sortAthletes(QList<AthleteRow> &list)
     });
 }
 
+void AthleteController::runCensus()
+{
+    if (!m_athletesDoor.censusInput || !m_athletesDoor.census || !m_athletesDoor.holdUnheld)
+        return;
+    if (m_censusWatcher.isRunning()) {
+        m_censusAgain = true;
+        return;
+    }
+    const pinpoint::LibraryCensusInput input = m_athletesDoor.censusInput();   // the top level, on this thread
+    if (m_syncActivity) {
+        censusFound(m_athletesDoor.census(input));
+        return;
+    }
+    const auto census = m_athletesDoor.census;
+    m_censusWatcher.disconnect();
+    connect(&m_censusWatcher, &QFutureWatcher<QVector<pinpoint::UnheldSession>>::finished, this,
+            [this] { censusFound(m_censusWatcher.result()); });
+    m_censusWatcher.setFuture(QtConcurrent::run([census, input] { return census(input); }));
+}
+
+void AthleteController::censusFound(const QVector<pinpoint::UnheldSession> &found)
+{
+    m_athletesDoor.holdUnheld(found);
+    reload();   // the Unassigned owner listed while it holds any, and followed (followAll)
+    // Its group read again: the folders it holds may have changed.
+    const pinpoint::AthleteId u = pinpoint::unassignedAthleteId();
+    if (m_list && m_ids.contains(u) && m_list->loaded(u) && !m_list->loading(u))
+        m_list->reload(u);
+    applyActivity();
+    emit censusLanded();
+    if (m_censusAgain) {
+        m_censusAgain = false;
+        runCensus();
+    }
+}
+
 void AthleteController::refreshActivity()
 {
+    runCensus();   // the session folders no golfer holds (phase 5), on a worker; lands with a re-list of its own
     reload();   // re-listed: a new athlete is followed and read (followAll)
     // The picker shown, or the library moved: every group already read is read again, as 5.7a's screens ask when shown — a
     // session nobody holds, or one another machine wrote into the library, has no event. Coalesced in the list while a

@@ -879,56 +879,6 @@ SessionArchiveResult SessionArchiveRun::restoreInOwnRun(const QString &sessionDi
     });
 }
 
-SessionArchiveResult SessionArchiveRun::keepReportCurrent(const QString &sessionDir, const ReportFingerprintFn &fingerprint,
-                                                          const std::function<SessionArchiveResult()> &rewrite)
-{
-    if (!fingerprint)
-        return rewrite();
-    SessionArchiveRun run;   // this job's own (a worker thread: never the app's identity map)
-    const SessionId id = run.openSession(sessionDir);
-    if (id.isNull())
-        return rewrite();
-    SessionRepository &repo = run.sessions();
-    return session_report_io::keepCurrent([&] { return repo.readReport(id); },
-                                          [&](const ReportRecord &rec) { return repo.writeReportRecord(id, rec); },
-                                          [&] { return fingerprint(sessionDir); }, rewrite);
-}
-
-QList<SessionArchiveRun::LibrarySession> SessionArchiveRun::scanLibrary(const QString &root, bool withBytes)
-{
-    QList<LibrarySession> out;
-    SessionArchiveRun run;   // this scan's own (a worker thread: never the app's identity map)
-    const QDir r(root);
-    // The library's top level through its one listing: never the trash, on any platform (#242).
-    for (const QString &athlete : SwingPaths::libraryFolders(root)) {
-        const QDir a(r.filePath(athlete));
-        for (const QString &session : a.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-            const QString dir = a.filePath(session);
-            const int swings = int(SwingPaths::swingFolders(dir).size());
-            if (swings == 0) continue;
-            LibrarySession s;
-            s.dir = QDir::cleanPath(dir);
-            s.name = session;
-            s.athlete = athlete;
-            s.dateMs   = QFileInfo(dir).lastModified().toMSecsSinceEpoch();
-            s.archived = SessionArchiver::isArchived(dir);
-            if (const auto e = run.sessions().open(run.openSession(dir))) {
-                if (e->identity.localDay().isValid())
-                    s.dateMs = e->identity.localDay().startOfDay().toMSecsSinceEpoch();
-                s.archived = e->archived;
-            }
-            if (withBytes)
-                s.bytes = SessionArchiver::folderBytes(dir);
-            s.swings = swings;
-            out << s;
-        }
-    }
-    std::sort(out.begin(), out.end(), [](const LibrarySession &x, const LibrarySession &y) {
-        return x.dateMs != y.dateMs ? x.dateMs > y.dateMs : x.dir > y.dir;
-    });
-    return out;
-}
-
 SessionId SessionArchiveRun::openSession(const QString &sessionDirIn, const AthleteId &owner)
 {
     if (sessionDirIn.isEmpty())

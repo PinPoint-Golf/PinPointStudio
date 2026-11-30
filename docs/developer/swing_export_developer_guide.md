@@ -814,7 +814,7 @@ under every naming pattern, and D3's name-based `SessionId`).
 | `nextSessionCounter(athleteDir, base)` | one past the highest `_NN` of that base under the athlete folder |
 | `swingFolderName(n)` / `swingNumberOf(name)` | `swing_0007` ↔ 7 (0 for a name that is not a swing folder) |
 | `swingFolders(sessionDir)` | the one `swing_*` listing of a session's swing folders |
-| `libraryFolders(libraryRoot)` | the one listing of a library's top level (athlete folders and any other folder there), by name, never the trash. `visitLibrarySwings`, `SessionArchiveRun::scanLibrary` and `AthleteStore::scan` start from it. The trash is skipped **by name**, not by its dot: macOS and Linux hide a dot-named folder from a `QDir` listing and Windows does not (#242). A test passes `QDir::Hidden` as a second argument to list the top level as Windows does |
+| `libraryFolders(libraryRoot)` | the one listing of a library's top level (athlete folders and any other folder there), by name, never the trash. `visitLibrarySwings` and `AthleteStore::scan` (the athletes, and the library census's top level) start from it. The trash is skipped **by name**, not by its dot: macOS and Linux hide a dot-named folder from a `QDir` listing and Windows does not (#242). A test passes `QDir::Hidden` as a second argument to list the top level as Windows does |
 | `trashFolderName()` / `isTrashFolder(name)` | `.pinpoint-trash`, spelled once; the test every top-level walk uses to skip it |
 | `trashPath(path[, where, useOsTrash])` | the OS trash, or the library-local `.pinpoint-trash` on a volume without one; `useOsTrash` false goes straight to the library-local one (the tests' seam, `SessionStore::setOsTrashForTest`) |
 
@@ -924,6 +924,21 @@ owner**'s, a full `Session` started, resumed, ended and allocated through its `A
 (`ShotProcessor::captureAthlete` falls back to the composition root's `unassigned` callable, whose record is written
 at the first Start in `<library>/(unassigned)/`). A library re-pointed mid-session that does not list the golfer
 starts under that library's Unassigned too[^j67]. The swing header records no golfer, as before.
+**SESSIONS NO GOLFER HOLDS** (the shot-ownership plan's phase 5): the Unassigned owner also holds, where they are,
+the session folders the **library census** finds no golfer holding (`AthleteRepository::censusInput` on the owner's
+thread, `census` on a worker, `holdUnheld` back): a session with a readable `session.json`, or swing folders holding a
+document, that sits directly in the library root, one level inside a top-level folder with no readable `athlete.json`
+when one of its sessions names a golfer (a golfer whose `athlete.json` is gone or cannot be read over the share), or in
+a golfer's folder while its `session.json` names someone else. Never deeper, and never the trash: the corpus, scratch
+and release trees keep their sessions deeper, so none is picked up. A session whose id a golfer's own folder holds (a copy) is logged and never held.
+Holding writes nothing: its `session.json` keeps naming its golfer, no `(unassigned)/athlete.json` is made, a session
+older than step 2 gets no `session.json` (its id is the one its golfer would give it: `athlete.json`, else its swings'
+recorded athlete; one no golfer can be named for is held read-only, and a write says why). It is held for archive,
+restore, trash and move only: never fired, migrated or caught up there (its derived files are its golfer's, judged with
+the golfer's cohort, so a share that could not read an `athlete.json` for a moment never re-grades them). A golfer listed
+again takes its folders back at the next list, under the same ids. `AthleteController::runCensus` runs it at launch, when the picker
+opens and when the library moves; the Archiving tab asks when shown; housekeeping runs it before its walk, which is
+every listed athlete's index (`readSessionDates`), the Unassigned owner's included.
 
 **The folder is fixed for the session's life** (E-01): `allocateSwing` takes only the `SessionId`, so a
 rename, midnight or a changed pattern or type cannot move it; nothing relocates (D7). The 0.3 stopgap

@@ -104,7 +104,7 @@ struct ReportRead {
 };
 
 // THE "CURRENT" RULE (session_report_design.md §8.2): a report is current only when its PDF is still there and was
-// made from what the session holds now. An archive's restamp (SessionArchiveRun::keepReportCurrent) asks this;
+// made from what the session holds now. An archive's restamp (Session::archiveLanded, restampedRecord) asks this;
 // report_meta.h's reportState states the same rule over the report's flat view (and says None / Stale apart).
 inline bool reportIsCurrent(const ReportRead &r, const QString &currentFingerprint)
 {

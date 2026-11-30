@@ -312,10 +312,10 @@ std::vector<SessionIndexEntry> AthleteDiagnostics::entriesToRead() const
         QSet<SessionId> clean;
         for (const AthleteSessionSummary &s : m_summaries)
             if (!m_dirty.contains(s.id)) clean.insert(s.id);
-        for (const SessionIndexEntry &e : m_athlete->index())
+        for (const SessionIndexEntry &e : m_athlete->ownIndex())
             if (!e.id().isNull() && !clean.contains(e.id())) out.push_back(e);
     } else {
-        for (const SessionIndexEntry &e : m_athlete->index())
+        for (const SessionIndexEntry &e : m_athlete->ownIndex())
             if (m_dirty.contains(e.id())) out.push_back(e);
     }
     return out;
@@ -323,7 +323,7 @@ std::vector<SessionIndexEntry> AthleteDiagnostics::entriesToRead() const
 
 SessionId AthleteDiagnostics::sessionIdOf(const QString &folderName)
 {
-    for (const SessionIndexEntry &e : m_athlete->index())
+    for (const SessionIndexEntry &e : m_athlete->ownIndex())
         if (e.identity.folderName() == folderName) return e.id();
     return {};
 }
@@ -377,7 +377,7 @@ void AthleteDiagnostics::ensure()
         for (AthleteSessionSummary &s : m_summaries)
             if (!m_dirty.contains(s.id)) kept.insert(s.id, std::move(s));
         m_summaries.clear();
-        for (const SessionIndexEntry &e : m_athlete->index()) {
+        for (const SessionIndexEntry &e : m_athlete->ownIndex()) {
             if (e.id().isNull())
                 continue;
             if (auto it = kept.find(e.id()); it != kept.end()) {
@@ -579,7 +579,7 @@ ClubBaselineComputation AthleteDiagnostics::clubBaselineFor(const SessionId &ses
     }
     // Strictly earlier days, newest first by day and place in the day (SessionIdentity's), never a folder's name.
     std::vector<SessionIndexEntry> earlier;
-    for (const SessionIndexEntry &e : m_athlete->index())
+    for (const SessionIndexEntry &e : m_athlete->ownIndex())
         if (e.id() != session && e.identity.localDay().isValid() && e.identity.localDay() < out.day)
             earlier.push_back(e);
     std::sort(earlier.begin(), earlier.end(), [](const SessionIndexEntry &a, const SessionIndexEntry &b) {

@@ -23,20 +23,19 @@
 //   · the library's sessions, with their size and whether they are archived: every library athlete's rows of the one
 //     session list (SessionListPresenter, refactor step 5.7a, R-QML-6: a view over each Athlete's SessionIndex), rebuilt
 //     when it changes, so an archive, a restore, a trash or a move made anywhere shows here at once;
-//   · archive / restore one session — through SessionRepository::archive / restore BY ITS SessionId (step
-//     2.6): each job makes a SessionArchiveRun of its own (it runs on a worker, never the app's identity
-//     map), translates the row's folder to the SessionId once, at this edge, and the repository refuses a
-//     session its session file says is in progress (SessionArchiver: verified copy, stubs, marker);
+//   · archive / restore one session — through its Session (Housekeeping::archiveSession / restoreSession: Session::
+//     archiveJob or restoreJob on this thread, the job on the worker, the result landed back on the Session; refactor
+//     5.6b); a session no golfer holds is the Unassigned owner's (the library census, asked when the tab is shown: the
+//     shot-ownership plan's phase 5), so every row has a Session;
 //   · space: the free space as HOURS of capture at the swing size THIS library actually records
 //     (measured over its most recent swings, not assumed);
 //   · housekeeping at startup and "Empty now" FORWARD TO HOUSEKEEPING (refactor step 3.8; src/App/housekeeping.h, the
 //     one application service that ends things for good: DEC-80, DEC-137), which the composition root hands in
 //     (setHousekeeping). Every piece of the pass is OFF until the user sets it: empty the library's .pinpoint-trash of
 //     entries older than N days; archive sessions older than N days; archive the oldest sessions while free space is
-//     below a floor — a session an Athlete holds through its Session (the app's instance, Session::archiveJob on this
-//     thread, the job on the worker, the result posted back: EVT-18), a folder no Athlete holds through today's archive
-//     in a run of its own (Mark's N1), which now refuses it: with no Session, no Shot can write its stubs or keep its
-//     review (the shot-ownership plan's phase 5). The trash is emptied by ONE purge
+//     below a floor — each through its Session (the app's instance, Session::archiveJob on this thread, the job on the
+//     worker, the result posted back: EVT-18), the Unassigned owner's for a session no golfer holds (the census runs
+//     first: the shot-ownership plan's phase 5). The trash is emptied by ONE purge
 //     (Housekeeping::purge), for "Empty now" and the retention pass alike. This controller reads the settings, runs
 //     the pass on its worker and words the outcome; it decides nothing.
 //
@@ -105,9 +104,8 @@ public:
     // Archiving it is refused, by hand or by housekeeping.
     void setLiveSessionDir(const QString &dir);
     // SessionReportModel::fingerprintFunction, asked on this thread as each job starts: archive and restore keep a report
-    // that was current, current (S-D6): a held session's through its Session's own archive and restore commands (refactor
-    // 5.6b, through housekeeping's archiveSession / restoreSession), a folder no Athlete holds through its run's own
-    // repository (SessionArchiveRun::keepReportCurrent).
+    // that was current, current (S-D6): through the Session's own archive and restore commands (refactor 5.6b, through
+    // housekeeping's archiveSession / restoreSession).
     // The one session list, and the library's athletes it is to follow (the composition root's: each library athlete
     // followed in the list, their ids returned). Both outlive this controller.
     void setSessionList(pinpoint::SessionListPresenter *list,
@@ -116,6 +114,10 @@ public:
     {
         m_fingerprint = std::move(snapshot);
     }
+    // THE LIBRARY CENSUS (the shot-ownership plan's phase 5): asked when the tab is shown (refresh), so a session no golfer
+    // holds is listed under the Unassigned owner; when it lands (athletesMoved) the library's athletes are taken again.
+    void setCensus(std::function<void()> census) { m_census = std::move(census); }
+    void athletesMoved();
 
 signals:
     void changed();
@@ -140,6 +142,7 @@ private:
     QVariantList m_sessions;
     pinpoint::SessionListPresenter *m_list = nullptr;
     std::function<QList<pinpoint::AthleteId>()> m_libraryAthletes;
+    std::function<void()>                       m_census;
     QList<pinpoint::AthleteId> m_athletes;   // the groups this tab lists
     bool    m_rebuildArmed = false;
     bool    m_measureArmed = false;

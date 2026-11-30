@@ -52,6 +52,10 @@ inline pinpoint::AthleteCallables callablesOver(pinpoint::AthleteStore &store)
         },
         [&store](const pinpoint::SessionOwner &owner) { return store.readActivity(owner); },
         [&store](bool create, pinpoint::WriteResult *result) { return store.unassigned(create, result); },
+        [&store] { return store.censusInput(); },
+        [&store](const pinpoint::LibraryCensusInput &input) { return store.census(input); },
+        [&store](const QVector<pinpoint::UnheldSession> &found) { store.holdUnheld(found); },
+        [&store](const pinpoint::SessionOwner &owner) { return store.readSessionDates(owner); },
     };
 }
 
@@ -86,7 +90,7 @@ struct AthleteTestLibrary {
     {
         controller = std::make_unique<AthleteController>();
         controller->setSynchronousActivity(true);
-        controller->setCallables(callablesOver(*athletes), &sessions);
+        controller->setCallables(callablesOver(*athletes));
         controller->setSessionList(&list);
         return *controller;
     }

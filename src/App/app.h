@@ -73,6 +73,13 @@ struct AthleteCallables {
     // THE UNASSIGNED OWNER (refactor step 5.1; information_model.md §5.11; DEC-198; J-67): AthleteRepository::unassigned
     // — `create` true writes its record at the first need (a capture's Start, a move); false hands it only when listed.
     std::function<Athlete *(bool create, WriteResult *result)>    unassigned;
+    // THE LIBRARY CENSUS (phase 5; AthleteRepository::censusInput, census, holdUnheld): the input on the athletes' thread,
+    // the census on any thread, the holding back on the athletes' thread. And each session's day (readSessionDates), any
+    // thread: housekeeping's walk.
+    std::function<LibraryCensusInput()>                                              censusInput;
+    std::function<QVector<UnheldSession>(const LibraryCensusInput &)>                census;
+    std::function<void(const QVector<UnheldSession> &)>                              holdUnheld;
+    std::function<QList<SessionDate>(const SessionOwner &)>                          readSessionDates;
 };
 
 class App : public QObject, public ShotCommandDoor

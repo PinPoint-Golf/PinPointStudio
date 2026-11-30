@@ -287,7 +287,7 @@ struct Rig {
             [this](bool create, pinpoint::WriteResult *result) { return athleteStore.unassigned(create, result); },
         };
         rig.load();
-        athleteController.setCallables(callables, &sessionStore);
+        athleteController.setCallables(callables);
 
         imuManager    = std::make_unique<ImuManager>(&eventBuffer, &appSettings);
         imuManager->attachRig(&rig, &rig, rig.parts());

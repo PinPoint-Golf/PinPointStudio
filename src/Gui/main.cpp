@@ -512,6 +512,12 @@ int main(int argc, char *argv[])
         [&athleteStore](const pinpoint::SessionOwner &owner) { return athleteStore.readActivity(owner); },   // thread-safe
         // THE UNASSIGNED OWNER (step 5.1; §5.11; DEC-198; J-67): its record written at the first need when `create`.
         [&athleteStore](bool create, pinpoint::WriteResult *result) { return athleteStore.unassigned(create, result); },
+        // THE LIBRARY CENSUS (the shot-ownership plan's phase 5): the top level and the hand-over on this thread, the walk
+        // on any (reads only); and each session's day for housekeeping's walk (any thread).
+        [&athleteStore] { return athleteStore.censusInput(); },
+        [&athleteStore](const pinpoint::LibraryCensusInput &input) { return athleteStore.census(input); },
+        [&athleteStore](const QVector<pinpoint::UnheldSession> &found) { athleteStore.holdUnheld(found); },
+        [&athleteStore](const pinpoint::SessionOwner &owner) { return athleteStore.readSessionDates(owner); },
     };
     // HOUSEKEEPING (refactor step 3.8; DEC-80, DEC-137): the one application service that ends things for good — the one
     // purge, the startup pass (a session an Athlete holds archived through its Session) — and the library's size for the
@@ -529,7 +535,9 @@ int main(int argc, char *argv[])
     appSettings.setLibrarySizer(housekeeping.librarySize());
     archiveController.setHousekeeping(&housekeeping);
     AthleteController       athleteController;
-    athleteController.setCallables(athleteCallables, &sessionStore);
+    athleteController.setCallables(athleteCallables);   // the library census runs on a worker from here (phase 5)
+    archiveController.setCensus([&athleteController] { athleteController.runCensus(); });
+    QObject::connect(&athleteController, &AthleteController::censusLanded, &archiveController, &ArchiveController::athletesMoved);
     // THE ONE SESSION LIST (refactor step 5.7a; R-QML-6): a view over each followed Athlete's SessionIndex, following its
     // events, read by the Sessions drawer, the report list and the Archiving tab. Declared after the athlete store, so it
     // goes first; before the three screens' later locals, so it outlives them. The current athlete is followed (and read)
@@ -560,8 +568,8 @@ int main(int argc, char *argv[])
                 sessionList.follow(a);
                 ids.append(id);
             }
-        // The Unassigned owner, held in memory while the library holds no record of it (§5.11): its sessions too, as the
-        // library walk listed them (never made here: create false).
+        // The Unassigned owner, held in memory while the library holds no record of it (§5.11): its sessions too — the
+        // no-golfer ones and those no golfer holds (the census's: phase 5) — never made here (create false).
         if (pinpoint::Athlete *u = athleteStore.unassigned(/*create=*/false); u && !ids.contains(u->id())) {
             sessionList.follow(u);
             ids.append(u->id());

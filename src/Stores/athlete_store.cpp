@@ -22,6 +22,10 @@
 #include "athlete_files.h"
 #include "session_store.h"
 #include "swing_paths.h"
+#include "swing_store.h"               // SwingStore::hasDocument: a swing folder holding a document (the census)
+#include "swing_store_repository.h"    // legacyOwnerOf: a session older than step 2 named as its golfer would name it
+#include "session_files.h"             // the session file's name (the census)
+#include "../Core/same_folder.h"
 #include "../Core/atomic_write.h"
 #include "../Core/pp_debug.h"
 #include "../Core/pp_settings.h"
@@ -85,10 +89,11 @@ SessionOwner AthleteStore::ownerFor(const AthleteId &id, const QString &token) c
 
 // ── Reading ──────────────────────────────────────────────────────────────────────────────────────
 
-QList<AthleteStore::Found> AthleteStore::scan() const
+QList<AthleteStore::Found> AthleteStore::scan(LibraryCensusInput *census) const
 {
     QList<Found> out;
     QSet<AthleteId> seen;
+    QStringList others;   // top-level folders that are no golfer's (the census's: phase 5)
 
     // The library's athlete.json files, by folder name, through the top level's one listing: never the trash, on any
     // platform (#242).
@@ -97,11 +102,17 @@ QList<AthleteStore::Found> AthleteStore::scan() const
         const QString dir = lib.filePath(name);
         // The one reader of the file (AthleteFiles::read; R-PERS-1, J-40).
         const AthleteFiles::Read rd = AthleteFiles::read(dir);
-        if (rd.state == AthleteFiles::Read::State::Missing)
-            continue;   // not an athlete's folder (yet): a settings athlete's, the corpus, a scratch folder
+        if (rd.state == AthleteFiles::Read::State::Missing) {
+            // Not an athlete's folder (yet): a settings athlete's, the corpus, a scratch folder — or a golfer's whose
+            // athlete.json has gone. The census looks inside (not Unassigned's own, nor the no-golfer `unknown/`).
+            if (name != SessionStore::unassignedFolderName() && !sameFolder(dir, SessionStore::legacyNoGolferFolder(lib.path())))
+                others << dir;
+            continue;
+        }
         if (!rd.isRead()) {
-            // Kept as it is for someone to look at: never listed, never overwritten.
+            // Kept as it is for someone to look at: never listed, never overwritten. Its sessions: the census's.
             ppWarn() << "[AthleteStore]" << rd.why;
+            others << dir;
             continue;
         }
         const QJsonObject &o  = rd.json;
@@ -139,8 +150,13 @@ QList<AthleteStore::Found> AthleteStore::scan() const
     }
 
     // THE UNASSIGNED OWNER HELD IN MEMORY (R-UNASSIGNED-4; J-66, J-67): no record of it yet, but the no-golfer `unknown/`
-    // folder an older build captured into holds a session of it. Listed, and nothing written (a read never writes):
-    // its athlete.json is written at the first write — a capture's Start or a move (unassigned(true)).
+    // folder an older build captured into holds a session of it, or the census found session folders no golfer holds
+    // (phase 5). Listed, and nothing written (a read never writes): its athlete.json is written at the first write — a
+    // capture's Start or a move (unassigned(true)).
+    if (!seen.contains(unassignedAthleteId()) && !m_unheld.isEmpty()) {
+        seen.insert(unassignedAthleteId());
+        out.append(unassignedFound({}, false));
+    }
     if (!seen.contains(unassignedAthleteId())) {
         const Found u = unassignedFound({}, false);
         if (!u.otherFolders.isEmpty()) {
@@ -175,6 +191,19 @@ QList<AthleteStore::Found> AthleteStore::scan() const
         out.append(fd);
     }
     s.endGroup();
+    if (census) {
+        census->libraryRoot = lib.path();
+        census->golferFolders.clear();
+        for (const Found &f : std::as_const(out))
+            if (!isUnassigned(f.id))
+                census->golferFolders.append({ f.folder, f.id });
+        // A settings athlete's folder has no athlete.json (until M1): it is that golfer's, never the census's.
+        census->otherFolders.clear();
+        for (const QString &o : std::as_const(others))
+            if (std::none_of(census->golferFolders.cbegin(), census->golferFolders.cend(),
+                             [&o](const QPair<QString, AthleteId> &g) { return sameFolder(g.first, o); }))
+                census->otherFolders << o;
+    }
     return out;
 }
 
@@ -193,6 +222,7 @@ AthleteStore::Found AthleteStore::unassignedFound(const QJsonObject &file, bool 
     const QString legacy = SessionStore::legacyNoGolferFolder(m_root ? m_root() : QString());
     if (!legacy.isEmpty())
         fd.otherFolders << legacy;
+    fd.owner.unheld = m_unheld;   // the census's session folders no golfer holds (phase 5)
     return fd;
 }
 
@@ -298,14 +328,197 @@ Athlete *AthleteStore::hold(const Found &f)
     return a;
 }
 
+namespace {
+// Whether a census's session folder is in `root` (directly, or one level inside a top-level folder: the census's two
+// depths), however it is spelled. False for another library's, after the library moved.
+bool inLibrary(const QString &folder, const QString &root)
+{
+    const QString parent = QFileInfo(QDir::cleanPath(folder)).path();
+    return !root.isEmpty() && (sameFolder(parent, root) || sameFolder(QFileInfo(parent).path(), root));
+}
+
+QVector<UnheldSession> onlyIn(const QVector<UnheldSession> &found, const QString &root)
+{
+    QVector<UnheldSession> out;
+    for (const UnheldSession &u : found)
+        if (inLibrary(u.folder, root))
+            out.append(u);
+    return out;
+}
+} // namespace
+
 QList<AthleteId> AthleteStore::list()
 {
+    // The library moved: what the Unassigned owner held for the old one is not this library's (the next census finds
+    // this one's).
+    m_unheld = onlyIn(m_unheld, libraryDir());
+    LibraryCensusInput listed;
+    QList<Found> found = scan(&listed);
+    // A golfer listed again takes its own folders back from the Unassigned owner, in this same turn (phase 5).
+    const QVector<GivenBack> given = giveBackUnheld(listed);
+    if (!given.isEmpty())
+        found = scan(&listed);
+    m_censusInput = listed;
     QList<AthleteId> ids;
-    for (const Found &f : scan()) {
+    for (const Found &f : std::as_const(found)) {
         hold(f);
         ids.append(f.id);
     }
+    // The Unassigned owner handed out before and not listed now (it holds nothing): what it holds is brought up to date
+    // too, so a folder given back is no longer its (phase 5).
+    if (m_held.contains(unassignedAthleteId()) && !ids.contains(unassignedAthleteId()))
+        hold(unassignedFound({}, false));
+    handBack(given);   // the golfers held now: the Unassigned owner's Sessions for them let go, and announced
     return ids;
+}
+
+// ── The library census (athlete_repository.h; the owner's ruling, 30 Nov 2026; the shot-ownership plan's phase 5) ──────
+
+QVector<AthleteStore::GivenBack> AthleteStore::giveBackUnheld(const LibraryCensusInput &listed)
+{
+    QVector<GivenBack>     given;
+    QVector<UnheldSession> kept;
+    for (const UnheldSession &u : std::as_const(m_unheld)) {
+        const QString parent = QFileInfo(QDir::cleanPath(u.folder)).path();
+        const auto golfer = std::find_if(listed.golferFolders.cbegin(), listed.golferFolders.cend(),
+                                         [&parent](const QPair<QString, AthleteId> &g) { return sameFolder(g.first, parent); });
+        // Its golfer's own again: in a listed golfer's folder, its session file naming that golfer (or none: older than
+        // step 2, named for the folder's golfer).
+        if (golfer != listed.golferFolders.cend() && (u.names.isNull() || u.names == golfer->second))
+            given.append({ u, golfer->second });
+        else
+            kept.append(u);
+    }
+    if (!given.isEmpty())
+        m_unheld = kept;
+    return given;
+}
+
+void AthleteStore::handBack(const QVector<GivenBack> &given)
+{
+    Athlete *unassigned = m_held.value(unassignedAthleteId());
+    for (const GivenBack &g : given) {
+        ppInfo() << "[AthleteStore] given back to its golfer:" << g.session.folder;
+        Athlete *golfer = m_held.value(g.golfer);
+        if (!unassigned || !golfer || !m_sessions)
+            continue;   // nobody followed the Unassigned owner: nothing to let go or announce
+        // Its id as its golfer names it (its session file's; for one older than step 2, D3's from the golfer).
+        const SessionId id = m_sessions->openFolder(g.session.folder,
+                                                    g.session.legacyOwner.isNull() ? g.golfer : g.session.legacyOwner);
+        if (!id.isNull())
+            unassigned->givenBackTo(id, *golfer);
+    }
+}
+
+LibraryCensusInput AthleteStore::censusInput()
+{
+    list();   // the top level as it reads now
+    return m_censusInput;
+}
+
+void AthleteStore::holdUnheld(const QVector<UnheldSession> &found)
+{
+    // Only this library's: a census started before the library moved lands with the old one's folders.
+    m_unheld = onlyIn(found, libraryDir());
+    list();   // the Unassigned owner held (listed while it holds any) with exactly these folders
+}
+
+QVector<UnheldSession> AthleteStore::census(const LibraryCensusInput &input) const
+{
+    // A reader of its own (readActivity's rule): this store's identity map is untouched; any thread.
+    SessionStore                  reader;
+    SwingStoreRecordingRepository door(reader);   // legacyOwnerOf: the athlete a session older than step 2 is named for
+    struct Candidate {
+        UnheldSession session;
+        SessionId     id;
+    };
+    QSet<SessionId>   held;
+    QList<Candidate>  candidates;
+    // In each golfer's folder: every session is held there, but one whose session file names someone else.
+    for (const QPair<QString, AthleteId> &g : input.golferFolders)
+        for (const SessionIndexEntry &e : reader.enumerateFolder(g.first, g.second)) {
+            if (e.identity.isNull())
+                continue;
+            if (e.hasSessionFile && !e.athlete.isNull() && e.athlete != g.second)
+                candidates.append({ { e.folder, e.athlete, {}, e.id() }, e.id() });
+            else
+                held.insert(e.id());
+        }
+    // A folder is a session when it has a session file, or swing folders holding a document (never a name alone).
+    const auto firstSwingWithDocument = [](const QString &dir) -> QString {
+        for (const QString &name : SwingPaths::swingFolders(dir))
+            if (SwingStore::hasDocument(dir + QLatin1Char('/') + name))
+                return dir + QLatin1Char('/') + name;
+        return {};
+    };
+    for (const QString &top : input.otherFolders) {
+        // A session dropped into the library root: its own session file.
+        if (QFileInfo::exists(SessionFiles::sessionFile(top))) {
+            const SessionId id = reader.openFolder(top, {});
+            if (const auto e = reader.open(id); e && e->hasSessionFile)
+                candidates.append({ { e->folder, e->athlete, {}, id }, id });
+            continue;
+        }
+        // One level inside a folder that is no golfer's — only when one of its sessions names a golfer (a golfer folder
+        // whose athlete.json has gone, or cannot be read), so a corpus, scratch or release tree is never picked up.
+        QList<Candidate> inside;
+        bool namesGolfer = false;
+        for (const QString &name : QDir(top).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            const QString dir = top + QLatin1Char('/') + name;
+            if (QFileInfo::exists(SessionFiles::sessionFile(dir))) {
+                const SessionId id = reader.openFolder(dir, {});
+                const auto e = reader.open(id);
+                if (!e || !e->hasSessionFile)
+                    continue;
+                namesGolfer = namesGolfer || (!e->athlete.isNull() && !isUnassigned(e->athlete));
+                inside.append({ { e->folder, e->athlete, {}, id }, id });
+                continue;
+            }
+            const QString swing = firstSwingWithDocument(dir);
+            if (swing.isEmpty())
+                continue;
+            const AthleteId owner = door.legacyOwnerOf(top, swing);   // athlete.json, else the athlete its swings record
+            const SessionId id    = reader.openFolder(dir, owner.isNull() ? unassignedAthleteId() : owner);
+            if (!id.isNull())
+                inside.append({ { QDir::cleanPath(dir), {}, owner, id }, id });
+        }
+        if (namesGolfer)
+            candidates.append(inside);
+    }
+    QVector<UnheldSession> out;
+    QSet<SessionId>        taken;
+    for (const Candidate &c : std::as_const(candidates)) {
+        if (held.contains(c.id) || taken.contains(c.id)) {
+            ppWarn() << "[AthleteStore] the session in" << c.session.folder << "is a copy of one already held - not held again";
+            continue;
+        }
+        taken.insert(c.id);
+        out.append(c.session);
+    }
+    std::sort(out.begin(), out.end(), [](const UnheldSession &a, const UnheldSession &b) { return a.folder < b.folder; });
+    if (!out.isEmpty())
+        ppInfo() << "[AthleteStore] the library census: session folders no golfer holds:" << out.size();
+    return out;
+}
+
+QList<SessionDate> AthleteStore::readSessionDates(const SessionOwner &owner) const
+{
+    // A reader of its own (readActivity's rule); any thread.
+    SessionStore reader;
+    QList<SessionDate> out;
+    for (const SessionIndexEntry &e : reader.enumerate(owner)) {
+        if (SwingPaths::swingFolders(e.folder).isEmpty())
+            continue;   // nothing was hit in it: nothing to archive (as the Archiving tab lists them)
+        SessionDate d;
+        d.id       = e.id();
+        d.folder   = QDir::cleanPath(e.folder);
+        // Its day's start, else its folder's modification time (as the Archiving tab dates a row).
+        d.dateMs   = e.identity.localDay().isValid() ? e.identity.localDay().startOfDay().toMSecsSinceEpoch()
+                                                     : QFileInfo(e.folder).lastModified().toMSecsSinceEpoch();
+        d.archived = e.archived;
+        out.append(d);
+    }
+    return out;
 }
 
 Athlete *AthleteStore::load(const AthleteId &id)
@@ -671,6 +884,10 @@ WriteResult AthleteStore::writeCache(const Athlete &athlete, Cache which, const 
         return failed(QStringLiteral("this tool reads only: nothing is written"));
     if (athlete.folder().isEmpty())
         return failed(QStringLiteral("The athlete has no folder for its derived files."));
+    // THE UNASSIGNED OWNER HELD IN MEMORY (J-67; phase 5): no record of it in the library yet, so its derived files are
+    // kept in memory only — a read (the census's holding, its sessions' firing) never makes its folder.
+    if (athlete.isUnassigned() && !QFileInfo::exists(AthleteFiles::athleteFile(athlete.folder())))
+        return { WriteResult::Status::Unchanged, {} };
     QString why;
     if (!AthleteFiles::writeCache(cachePath(athlete.folder(), which, keys), root, &why))
         return failed(why);

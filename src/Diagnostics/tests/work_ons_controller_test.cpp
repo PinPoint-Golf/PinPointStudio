@@ -2077,13 +2077,15 @@ static void checkShotFilter(const QString &root)
     }
 }
 
-// ── A session whose judged rows cannot be read (refactor 3.7-f, DEC-195; J-51) ────────────────────────────────────────
-// Its file names another athlete id (J-a3: the cabin's, on the Mac), so this athlete's level reads its summary but can hold
-// no Session for its rows. Under every club it counts as it is; under a club choice its rows are not read — and it is
-// never dropped without a word: the warning counts it, and every club again says nothing.
+// ── A session in the golfer's folder whose file names another athlete (J-a3: the cabin's, on the Mac) ─────────────────
+// Refactor 3.7-f (DEC-195; J-51) listed it in this athlete's index, which could hold no Session for its rows, so a club
+// choice warned that its rows were missing. Since the shot-ownership plan's phase 5 (the owner's ruling, 30 Nov 2026: a
+// session in a golfer's folder whose session.json names someone else is one no golfer holds) it is the Unassigned owner's,
+// held where it is: not this golfer's at all — so it is not counted here under every club or a club choice, and no rows go
+// missing (it is not dropped without a word: it is listed under Unassigned, athlete_repository_test UH1).
 static void checkRowsMissing(const QString &root)
 {
-    std::printf("\nrows missing under a club choice\n");
+    std::printf("\na session naming another athlete is not this golfer's (phase 5)\n");
     const qint64 day = 86'400'000LL, t0 = 1'781'000'000'000LL;
     const QString golfer = root + QStringLiteral("/rowsMissing");
     QDir().mkpath(golfer);
@@ -2107,8 +2109,8 @@ static void checkRowsMissing(const QString &root)
     c.setSynchronous(true);
     c.setAthleteDir(golfer);
     c.waitForIdle();
-    check(c.sessionCount() == 2 && c.notSummedUpNote().isEmpty() && c.summarySubtitle() == QStringLiteral("From 24 swings over 2 sessions"),
-          "every club: both sessions' summaries are read, and nothing is said");
+    check(c.sessionCount() == 1 && c.notSummedUpNote().isEmpty() && c.summarySubtitle() == QStringLiteral("From 12 swings over 1 session"),
+          "every club: only this golfer's own session is counted, and nothing is said");
     const QVariantList scopes = c.clubScopes();
     const QString key = scopes.isEmpty() ? QString() : scopes.first().toMap().value(QStringLiteral("value")).toString();
     c.setClubScope(key);
@@ -2116,13 +2118,9 @@ static void checkRowsMissing(const QString &root)
     const QStringList missing = c.owner() ? c.owner()->rowsMissing() : QStringList();
     std::printf("      %s: missing %s; \"%s\"; %s\n", qPrintable(key), qPrintable(missing.join(QStringLiteral(", "))),
                 qPrintable(c.notSummedUpNote()), qPrintable(c.summarySubtitle()));
-    check(!key.isEmpty() && missing == QStringList{ cabin }, "a club choice: the cabin session's rows cannot be read through any Session here");
-    check(c.notSummedUpNote().startsWith(QStringLiteral("1 session ")) && c.summarySubtitle() == QStringLiteral("From 12 swings over 1 session"),
-          "…so the choice reads the one session it can, and the warning counts the other: never dropped without a word");
-    c.setClubScope(QStringLiteral("all"));
-    c.waitForIdle();
-    check(c.notSummedUpNote().isEmpty() && c.summarySubtitle() == QStringLiteral("From 24 swings over 2 sessions"),
-          "every club again: both counted, nothing said");
+    check(!key.isEmpty() && missing.isEmpty() && c.notSummedUpNote().isEmpty()
+              && c.summarySubtitle() == QStringLiteral("From 12 swings over 1 session"),
+          "a club choice: no rows missing, nothing said: the other athlete's session is not this golfer's");
 }
 
 // ── Home's note says what is really happening (refactor 4-e; J-51) ───────────────────────────────────────────────────────
@@ -2310,7 +2308,7 @@ static void checkSwitchEmpties(const QString &root)
 
 // R2-B1 (S-D6): the report's left-out stamp comes off each session's OWN athlete level (athleteLevelOfSession, main.cpp's
 // door), so archiving one golfer's session keeps another golfer's correct report current — through the stamps the
-// archive's fingerprint function takes (report_athlete_stamps.h) and keepReportCurrent, the archive's own re-stamp.
+// archive's fingerprint function takes (report_athlete_stamps.h) and keepReportCurrentAt, the restamp rule by folder.
 static void checkReportStampsAcrossAthletes(const QString &root)
 {
     std::printf("\nthe report's stamps across two golfers (R2-B1)\n");

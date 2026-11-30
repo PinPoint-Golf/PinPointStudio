@@ -26,7 +26,6 @@
 
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QFileInfo>
 #include <QPointer>
 #include <QStorageInfo>
@@ -38,9 +37,6 @@
 
 namespace {
 
-// Housekeeping's walk of the library (SessionArchiveRun::scanLibrary): its own, not this tab's list, which is the one
-// session list's rows since refactor step 5.7a.
-using SessionRow = pinpoint::SessionArchiveRun::LibrarySession;
 using pinpoint::SessionArchiver;
 
 // A row as the tab shows it: every session with a swing, newest first by its day.
@@ -190,8 +186,10 @@ void ArchiveController::refresh()
     if (!m_settings) return;
     const QString root = m_settings->athleteLibraryPath();
     if (root.isEmpty()) return;
-    // The sessions: every library athlete's rows of the one session list, read again (the tab shown, a job landed: a folder
-    // nobody holds has no event).
+    // The sessions: every library athlete's rows of the one session list, read again (the tab shown, a job landed), and the
+    // library census asked (a session no golfer holds: the Unassigned owner's; athletesMoved when it lands).
+    if (m_census)
+        m_census();
     if (m_list && m_libraryAthletes) {
         m_athletes = m_libraryAthletes();
         for (const pinpoint::AthleteId &a : std::as_const(m_athletes)) m_list->reload(a);
@@ -210,6 +208,20 @@ void ArchiveController::refresh()
             s.trashBytes += QFileInfo(e).isDir() ? double(SessionArchiver::folderBytes(e)) : double(QFileInfo(e).size());
         }
     }));
+}
+
+void ArchiveController::athletesMoved()
+{
+    // Only once the tab has listed (refresh): the library's athletes taken again, a new one (the Unassigned owner, holding
+    // a session no golfer holds) followed and read by the list; its rows arrive with rowsChanged.
+    if (!m_list || !m_libraryAthletes || m_athletes.isEmpty())
+        return;
+    m_athletes = m_libraryAthletes();
+    for (const pinpoint::AthleteId &a : std::as_const(m_athletes))
+        if (!m_list->loaded(a) && !m_list->loading(a))
+            m_list->reload(a);
+    rebuildSessions();
+    measureSoon();
 }
 
 void ArchiveController::setProgress(double p, const QString &status)
@@ -275,27 +287,6 @@ pinpoint::SessionArchiveProgress reporter(std::shared_ptr<std::atomic_bool> abor
     };
 }
 
-// THE EDGE (DEC-90): the folder a row carries, to its SessionId in the run's own repository, once.
-pinpoint::SessionId sessionFor(pinpoint::SessionArchiveRun &run, const QString &sessionDir)
-{
-    const pinpoint::SessionId id = run.openSession(sessionDir);
-    if (id.isNull())
-        ppWarn() << "[Archive] the session of" << sessionDir << "cannot be named (no session file, and no"
-                 << "athlete recorded for it)";
-    return id;
-}
-
-// One session archived through its repository, by SessionId, in a run of its own (SessionArchiveRun::archiveInOwnRun:
-// moved there unchanged in refactor step 3.8). The repository refuses one its session file says is in progress.
-pinpoint::SessionArchiveResult archiveOne(const QString &sessionDir, const QString &location, bool keepRaw,
-                                          const pinpoint::SessionArchiveProgress &progress)
-{
-    pinpoint::SessionArchiveOptions opt;
-    opt.archiveRoot = location;
-    opt.keepRaw     = keepRaw;
-    // No Session holds the folder, so no Shot can write its stubs (the shot-ownership plan's phase 5): refused, unchanged.
-    return pinpoint::SessionArchiveRun::archiveInOwnRun(sessionDir, opt, pinpoint::ShotArchiveCommandSet{}, progress);
-}
 } // namespace
 
 bool ArchiveController::archiveSession(const QString &sessionDir)
@@ -319,21 +310,17 @@ bool ArchiveController::archiveSession(const QString &sessionDir)
             QMetaObject::invokeMethod(p, [p, v, s] { if (p) p->setProgress(v, s); }, Qt::QueuedConnection);
         };
         const pinpoint::SessionArchiveProgress progress = reporter(abort, QStringLiteral("Archiving"), name, post);
-        // A FOLDER NO ATHLETE HOLDS (rare since step 5.1): today's path, its report kept current through the run's own
-        // repository (S-D6).
-        const pinpoint::Housekeeping::UnheldAct unheld = [&] {
-            return pinpoint::SessionArchiveRun::keepReportCurrent(sessionDir, fp, [&] {
-                return archiveOne(sessionDir, location, keepRaw, progress);
-            });
-        };
-        // THROUGH THE HELD SESSION'S OWN COMMANDS (refactor step 5.6b, as housekeeping archives one: Session::archiveJob on
-        // this controller's thread, the job here, archiveLanded back there — EVT-18, and the report kept current by the
-        // Session's own restamp).
+        // THROUGH THE SESSION'S OWN COMMANDS (refactor step 5.6b, as housekeeping archives one: Session::archiveJob on this
+        // controller's thread, the job here, archiveLanded back there — EVT-18, and the report kept current by the Session's
+        // own restamp). A session no golfer holds is the Unassigned owner's (phase 5): there is no other path.
         pinpoint::SessionArchiveOptions opt;
         opt.archiveRoot = location;
         opt.keepRaw     = keepRaw;
-        const auto r = housekeeping ? housekeeping->archiveSession(sessionDir, opt, self, abort.get(), progress, fp, unheld)
-                                    : unheld();
+        pinpoint::SessionArchiveResult r;
+        if (housekeeping)
+            r = housekeeping->archiveSession(sessionDir, opt, self, abort.get(), progress, fp);
+        else
+            r.error = QObject::tr("No session holds these swings.");
         if (!r.ok) {
             ppWarn() << "[Archive] archiving" << sessionDir << "failed:" << r.error;
             return QObject::tr("%1 was not archived: %2").arg(name, r.error);
@@ -356,16 +343,13 @@ void ArchiveController::restoreSession(const QString &sessionDir)
             QMetaObject::invokeMethod(p, [p, v, s] { if (p) p->setProgress(v, s); }, Qt::QueuedConnection);
         };
         const pinpoint::SessionArchiveProgress progress = reporter(abort, QStringLiteral("Restoring"), name, post);
-        const pinpoint::Housekeeping::UnheldAct unheld = [&] {   // a folder no Athlete holds: today's path
-            return pinpoint::SessionArchiveRun::keepReportCurrent(sessionDir, fp, [&] {
-                pinpoint::SessionArchiveRun run;   // this job's own (a worker thread)
-                // No Session holds it, so no Shot can keep its review (phase 5): refused before anything moves.
-                return run.sessions().restore(sessionFor(run, sessionDir), pinpoint::ShotArchiveCommandSet{}, progress);
-            });
-        };
-        // Through the held Session's own commands (refactor step 5.6b): Session::restoreJob, then restoreLanded.
-        const auto r = housekeeping ? housekeeping->restoreSession(sessionDir, self, abort.get(), progress, fp, unheld)
-                                    : unheld();
+        // Through the Session's own commands (refactor step 5.6b): Session::restoreJob, then restoreLanded — the Unassigned
+        // owner's for a session no golfer holds (phase 5).
+        pinpoint::SessionArchiveResult r;
+        if (housekeeping)
+            r = housekeeping->restoreSession(sessionDir, self, abort.get(), progress, fp);
+        else
+            r.error = QObject::tr("No session holds these swings.");
         if (!r.ok) {
             ppWarn() << "[Archive] restoring" << sessionDir << "failed:" << r.error;
             return QObject::tr("%1 was not restored: %2").arg(name, r.error);
@@ -431,28 +415,11 @@ void ArchiveController::runHousekeeping()
     const pinpoint::Housekeeping housekeeping = *m_housekeeping;   // a copy for the worker: it keeps no state
     const QString root = plan.libraryRoot;
     plan.freeBytes = [root] { return QStorageInfo(root).bytesAvailable(); };
-    // Today's walk of the library and today's archive of a folder no Athlete holds (Mark's N1), both this tab's.
-    pinpoint::LibraryWalk walk;
-    walk.scan = [](const QString &libraryRoot) {
-        QList<pinpoint::LibraryWalk::Folder> out;
-        for (const SessionRow &s : pinpoint::SessionArchiveRun::scanLibrary(libraryRoot, /*withBytes=*/false))
-            out.append({ s.dir, s.dateMs, s.archived });
-        return out;
-    };
-    walk.archiveUnheld = [](const QString &folder, const pinpoint::SessionArchiveOptions &options) {
-        // No Session holds it, so no Shot can write its stubs (phase 5): refused, the library unchanged.
-        return pinpoint::SessionArchiveRun::archiveInOwnRun(folder, options, pinpoint::ShotArchiveCommandSet{});
-    };
 
-    startJob(tr("Housekeeping…"), [plan, housekeeping, fp, walk](ArchiveController *self, std::shared_ptr<std::atomic_bool> abort) {
-        // Each archive of a folder no Athlete holds keeps a report that was current, current (S-D6), through its run's
-        // own repository; a held session's through its Session (plan.keepReport).
-        const pinpoint::Housekeeping::ArchiveWrap wrap =
-            [fp](const QString &dir, const std::function<pinpoint::SessionArchiveResult()> &archive) {
-                return pinpoint::SessionArchiveRun::keepReportCurrent(dir, fp, archive);
-            };
-        // The Athletes and their Sessions are reached on this controller's (the GUI) thread; the archives run here.
-        const pinpoint::Housekeeping::Report r = housekeeping.run(plan, walk, self, abort.get(), wrap);
+    startJob(tr("Housekeeping…"), [plan, housekeeping](ArchiveController *self, std::shared_ptr<std::atomic_bool> abort) {
+        // The Athletes and their Sessions are reached on this controller's (the GUI) thread; the census's walk and the
+        // archives run here. Each report current before its archive is kept current by its Session (plan.keepReport).
+        const pinpoint::Housekeeping::Report r = housekeeping.run(plan, self, abort.get());
         QStringList done;
         if (r.trashRemoved)
             done << QObject::tr("%1 trash items older than %2 days removed").arg(r.trashRemoved).arg(plan.trashRetentionDays);

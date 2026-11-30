@@ -60,6 +60,9 @@
 //   NOGOLF  no Session (a folder no athlete of the library holds): an empty adapter, judging nothing — pointing it at
 //           the folder writes no file there
 //   UNASSIGNED (step 5.1) a capture with no golfer is the Unassigned owner's full Session: judged, no club baseline
+//   GONE    (phase 5) a golfer's athlete.json unreadable at the census: their judged session is held by the Unassigned owner
+//           for archive, restore, trash and move only — never fired or caught up there, nothing of it written; the golfer
+//           takes it back when the file reads again, nothing re-graded
 //   REPORT  (refactor 3.7-d) the session report's adapter, set up as SessionReportModel sets it: the owner's rows AS
 //           THE GOLFER ANNOTATED THEM on the launch monitor board (a club override is the row's club; a reading left out
 //           leaves its monitor-driven rows not assessable), the work-on list over them; it holds a use of the Session
@@ -94,10 +97,12 @@
 #include "../../Stores/rule_data_install.h"
 #include "../../Stores/session_archiver.h"
 #include "../../Stores/session_files.h"   // the archive marker (RESTORE, 5.6b)
+#include "../../Stores/athlete_store.h"   // UNHELD: the library census (phase 5)
 #include "../../Stores/session_store.h"
 #include "../../Stores/swing_paths.h"
 #include "../../App/athlete_catch_up.h"
 #include "../derived/session_results.h"
+#include "../derived/club_distances.h"   // UNHELD: a frozen club baseline (clubBaselineToJson)
 #include "../../DomainModel/summary_rules.h"
 #include "../../Diagnostics/engine/fire_findings.h"
 #include "../../Stores/swing_store.h"
@@ -119,6 +124,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QMap>
 #include <QJsonDocument>
 #include <QStandardPaths>
 #include <QPointer>
@@ -262,6 +268,7 @@ struct Rig {
     std::unique_ptr<WorkPool>                      pool;
     std::unique_ptr<SessionDiagnosticsAdapters>    adapters;   // the screens' door (main.cpp's diagnosticsAdapters)
     std::unique_ptr<Athlete>                       athlete;    // destroyed first
+    Athlete                                       *held = nullptr;   // GONE: an athlete a repository holds, in its place
 
     explicit Rig(int writeDebounceMs = 0, RuleData *rules = nullptr)
     {
@@ -270,7 +277,8 @@ struct Rig {
         recordings = std::make_unique<SwingStoreRecordingRepository>(store);
         reader     = std::make_shared<SwingStoreRecordingReader>(store);
         receiver   = std::make_unique<WorkReceiver>([this](const WorkAddress &a) {
-            return diagnosticsWorkTarget(athlete ? athlete->loadedSession(SessionId::fromString(a.owner)) : nullptr, a);
+            Athlete *on = held ? held : athlete.get();
+            return diagnosticsWorkTarget(on ? on->loadedSession(SessionId::fromString(a.owner)) : nullptr, a);
         });
         pool     = std::make_unique<WorkPool>();
         adapters = std::make_unique<SessionDiagnosticsAdapters>();
@@ -1338,6 +1346,148 @@ static void testUnassigned()
               && d && !d->clubBaselineWaiting() && !d->holdsClubBaseline());
 }
 
+// GONE (the shot-ownership plan's phase 5; the owner's ruling, 30 Nov 2026): a share hiccup at launch — a golfer's
+// athlete.json cannot be read for the census — and their judged session, its club baseline frozen, is held by the
+// Unassigned owner where it is. It is held for archive, restore, trash and move only: never fired or caught up there, so
+// no file of it is written while the Unassigned owner holds it (its derived files are the golfer's, judged with the
+// golfer's cohort, which the Unassigned owner has not). When the athlete.json reads again the golfer takes it back, and
+// nothing was re-graded: every file of the session folder exactly as it was (bytes and time).
+static QMap<QString, QByteArray> filesOf(const QString &folder)
+{
+    QMap<QString, QByteArray> out;
+    QDirIterator it(folder, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        out.insert(QDir(folder).relativeFilePath(path),
+                   fileBytes(path) + QByteArray("@") + QByteArray::number(QFileInfo(path).lastModified().toMSecsSinceEpoch()));
+    }
+    return out;
+}
+
+// What a derived file says, without the time it was written: equal = the same findings (judged alike).
+static QByteArray findingsOf(const QString &path)
+{
+    QJsonObject o = QJsonDocument::fromJson(fileBytes(path)).object();
+    for (const QString &k : { QStringLiteral("session"), QStringLiteral("derivedFrom") })
+        if (o.value(k).isObject()) {
+            QJsonObject inner = o.value(k).toObject();
+            inner.remove(QStringLiteral("writtenAtMs"));
+            o.insert(k, inner);
+        }
+    return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+
+static void testGolferFileGone()
+{
+    std::printf("\nGONE — a golfer's athlete.json unreadable at the census: their session held by Unassigned, never re-graded\n");
+    Rig rig;
+    AthleteRecord golferRecord;   // the golfer's cohort: the facts their derived files are judged with
+    golferRecord.name = kName;
+    golferRecord.sex  = QStringLiteral("female");
+    golferRecord.dob  = QStringLiteral("1990-05-01");
+    rig.athlete->setStored(golferRecord, rig.athleteFolder(), SessionOwner{ kAthlete, kName, rig.dir.path() },
+                           Athlete::Source::Library, false);
+    Session *s = endedSession(rig);
+    SessionDiagnostics *d = s ? s->diagnostics() : nullptr;
+    const QString folder = s && s->entry() ? s->entry()->folder : QString();
+    const SessionId id = s ? s->id() : SessionId();
+    analysis::ClubBaselineSnapshot snap;
+    snap.frozenAt = QStringLiteral("2026-11-01T10:00:00Z");
+    analysis::ClubBaselineEntry seven;
+    seven.club = QStringLiteral("7 IRON");
+    seven.carryMean = 150.0;
+    seven.carrySd = 6.0;
+    seven.n = 24;
+    snap.clubs.insert(seven.club, seven);
+    const bool frozen = s && s->freezeClubBaseline(analysis::clubBaselineToJson(snap), false).ok();
+    Rig::settled(d);
+    check(QStringLiteral("GONE pre: the golfer's ended session, judged with their cohort, its club baseline frozen"),
+          d && int(d->keptShots().size()) == kShots && frozen && QFile::exists(folder + QStringLiteral("/club_baseline.json"))
+              && QFile::exists(folder + QStringLiteral("/diagnostics.json")));
+    if (!d) return;
+    // Judged again by the golfer with the baseline it now holds (loaded afresh, as the next launch loads it), so its files
+    // are current for the golfer before the hiccup.
+    rig.athlete->releaseSession(id);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    Session *again = rig.athlete->sessionAt(folder);
+    Rig::settled(again ? again->diagnostics() : nullptr);
+    if (again) rig.athlete->releaseSession(id);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const QMap<QString, QByteArray> before = filesOf(folder);
+    const QByteArray diagBefore = findingsOf(folder + QStringLiteral("/diagnostics.json"));
+    const QByteArray sumBefore  = findingsOf(folder + QStringLiteral("/work_ons.json"));
+
+    // The app again; the golfer's folder has no readable athlete.json (this rig's never had one): the census finds the
+    // session, and the athlete repository's Unassigned owner — held in memory, with the app's doors — holds it.
+    rig.athlete.reset();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    AthleteStore athletes([&rig] { return rig.dir.path(); }, &rig.store);
+    athletes.setShotDoors({ rig.recordings.get(), rig.reader });
+    athletes.setDiagnosticsDoors(appDiagnosticsDoors(rig.pool.get(), rig.receiver.get(), RuleData::installed(), rig.store,
+                                                     *rig.recordings));
+    const QVector<UnheldSession> found = athletes.census(athletes.censusInput());
+    check(QStringLiteral("GONEa the census finds it, naming its golfer"),
+          found.size() == 1 && QDir::cleanPath(found.first().folder) == QDir::cleanPath(folder) && found.first().names == kAthlete);
+    athletes.holdUnheld(found);
+    Athlete *unassigned = athletes.load(unassignedAthleteId());
+    rig.held = unassigned;
+    Session *held = unassigned ? unassigned->sessionAt(folder) : nullptr;
+    check(QStringLiteral("GONEb the Unassigned owner holds it under its golfer's id — for archive, restore, trash and move only: "
+                         "no diagnostics of its own"),
+          held && held->id() == id && !held->diagnostics());
+    // Home's catch-up on the Unassigned owner, as the work-ons scan asks it for every session it holds.
+    AthleteCallables callables;
+    callables.listAthletes = [&athletes] { return athletes.list(); };
+    callables.loadAthlete  = [&athletes](const AthleteId &a) { return athletes.load(a); };
+    {
+        AthleteCatchUp catchUp(callables);
+        catchUp.runSessions(unassignedAthleteId(), { id });
+        check(QStringLiteral("GONEc the catch-up runs to its end"), pump([&catchUp] { return !catchUp.running(); }, 60000));
+        spin(200);
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(QStringLiteral("GONEd nothing of it written while the Unassigned owner holds it: every file (diagnostics.json, "
+                         "work_ons.json, club_baseline.json, session.json, every swing's) exactly as it was"),
+          filesOf(folder) == before);
+    check(QStringLiteral("GONEe no folder or record of the Unassigned owner made"),
+          !QFileInfo::exists(rig.dir.path() + QStringLiteral("/(unassigned)")));
+
+    // The athlete.json reads again: the golfer takes the session back under the same id, and nothing was re-graded.
+    const QJsonObject file{ { QStringLiteral("schema"), QStringLiteral("pinpoint.athlete/1") },
+                            { QStringLiteral("athleteId"), kAthlete.toString() },
+                            { QStringLiteral("record"), QJsonObject::fromVariantMap(golferRecord.toMap()) } };
+    {
+        QFile f(rig.athleteFolder() + QStringLiteral("/athlete.json"));
+        check(QStringLiteral("GONE the golfer's athlete.json reads again"),
+              f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(file).toJson()) > 0);
+    }
+    const bool listed = athletes.list().contains(kAthlete);
+    Athlete *golfer = athletes.load(kAthlete);
+    rig.held = golfer;
+    Session *own = golfer ? golfer->sessionAt(folder) : nullptr;
+    Rig::settled(own ? own->diagnostics() : nullptr);
+    check(QStringLiteral("GONEf the golfer takes it back under the same id, the Unassigned owner holding nothing"),
+          listed && own && own->id() == id && unassigned && !unassigned->holdsUnheld(folder) && !unassigned->loadedSession(id));
+    // The golfer's own load fires its session (DEC-02: every loaded session's diagnostics run) and writes its two derived
+    // files again with a new write time — as any load of the golfer's does, hiccup or not: their findings are unchanged.
+    QMap<QString, QByteArray> after = filesOf(folder), kept = before;
+    for (const QString &f : { QStringLiteral("diagnostics.json"), QStringLiteral("work_ons.json") }) {
+        after.remove(f);
+        kept.remove(f);
+    }
+    check(QStringLiteral("GONEg nothing was re-graded: diagnostics.json and work_ons.json hold the same findings, and every "
+                         "other file of the session is exactly as it was"),
+          after == kept && !diagBefore.isEmpty() && findingsOf(folder + QStringLiteral("/diagnostics.json")) == diagBefore
+              && findingsOf(folder + QStringLiteral("/work_ons.json")) == sumBefore);
+    after = filesOf(folder);
+    if (after != before)
+        for (auto it = after.constBegin(); it != after.constEnd(); ++it)
+            if (before.value(it.key()) != it.value()) std::printf("      written again: %s\n", qPrintable(it.key()));
+    if (own) golfer->releaseSession(own->id());
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    rig.held = nullptr;
+}
+
 static void testReport()
 {
     std::printf("\nREPORT — the session report's adapter (refactor 3.7-d)\n");
@@ -1744,6 +1894,7 @@ int main(int argc, char **argv)
     testArchiveStub();
     testNoGolfer();
     testUnassigned();
+    testGolferFileGone();
     testReport();
     testTrashDuringMake();
     testSigmaDoor();

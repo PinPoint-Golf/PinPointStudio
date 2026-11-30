@@ -440,50 +440,29 @@ bool SessionReviewController::trashSession(const QString &sessionId)
         ppWarn() << "[SessionReviewController] refused: the live session cannot be trashed:" << sessionId;
         return false;
     }
-    // THROUGH THE SESSION REPOSITORY, BY SessionId (refactor step 2.6; brief §4.4): the row's folder is
-    // translated once, here at the edge (DEC-90) — its session file's id, or, for a session older than
-    // step 2, D3's from the athlete whose sessions the drawer lists (the id the athlete's index holds it
-    // under, J-39). The repository refuses a session its session file says is in progress (here, on the
-    // other computer, or left open by a crash) and one another writer holds locked; it moves the whole
-    // folder to the OS trash, else the library's own (a share has none), recoverable either way. On a
-    // refusal or a failure everything stays in place.
-    pinpoint::SessionRepository *sessions = m_athlete ? m_athlete->sessionRepository() : nullptr;
-    pinpoint::Athlete           *athlete  = m_athlete ? m_athlete->currentAthlete() : nullptr;
-    const QString                folder   = QDir::cleanPath(QFileInfo(sessionId).absoluteFilePath());
-    // A SESSION ITS ATHLETE HOLDS IS TRASHED BY ITS ATHLETE (refactor step 3.4b-ii; DEC-71: Athlete::trashSession,
-    // EVT-20): the same refusals and the same move, through the same repository, and the Athlete lets its Session
-    // (and its Shots) go. A session no Athlete holds — another golfer's folder — keeps the path below (N1).
-    if (pinpoint::Session *held = athlete ? athlete->sessionAt(folder) : nullptr) {
-        QString where;
-        const pinpoint::WriteResult t = athlete->trashSession(held->id(), &where);
-        if (!t.ok()) {
-            ppWarn() << "[SessionReviewController] could not move session to trash:" << sessionId << "-" << t.error;
-            return false;
-        }
-        if (m_reviewActive && QFileInfo(sessionId).absoluteFilePath() == m_loadedSessionDir)
-            resumeLive();
-        return true;   // its row goes with EVT-20 (the one session list follows it)
-    }
-    if (!sessions) {
-        ppWarn() << "[SessionReviewController] no session repository: cannot trash" << sessionId;
+    // A SESSION IS TRASHED BY THE ATHLETE THAT HOLDS IT (refactor step 3.4b-ii; DEC-71: Athlete::trashSession, EVT-20): the
+    // row's folder translated once, here at the edge (DEC-90), to the Session the drawer's athlete holds — a session no
+    // golfer holds is the Unassigned owner's, listed in its drawer (the shot-ownership plan's phase 5). Its repository
+    // refuses a session its session file says is in progress (here, on the other computer, or left open by a crash) and
+    // one another writer holds locked; it moves the whole folder to the OS trash, else the library's own (a share has
+    // none), recoverable either way, and the Athlete lets its Session (and its Shots) go. On a refusal or a failure
+    // everything stays in place.
+    pinpoint::Athlete *athlete = m_athlete ? m_athlete->currentAthlete() : nullptr;
+    const QString      folder  = QDir::cleanPath(QFileInfo(sessionId).absoluteFilePath());
+    pinpoint::Session *held    = athlete ? athlete->sessionAt(folder) : nullptr;
+    if (!held) {
+        ppWarn() << "[SessionReviewController] no athlete holds" << sessionId << "- not trashed";
         return false;
     }
-    const pinpoint::SessionId id = sessions->openFolder(folder, athlete ? athlete->id() : pinpoint::AthleteId());
-    const pinpoint::WriteResult r = id.isNull()
-        ? pinpoint::WriteResult{ pinpoint::WriteResult::Status::Failed,
-                                 QStringLiteral("the session cannot be named (no session file, and no athlete)") }
-        : sessions->trash(id);
-    if (!r.ok()) {
-        ppWarn() << "[SessionReviewController] could not move session to trash:" << sessionId << "-" << r.error;
+    QString where;
+    const pinpoint::WriteResult t = athlete->trashSession(held->id(), &where);
+    if (!t.ok()) {
+        ppWarn() << "[SessionReviewController] could not move session to trash:" << sessionId << "-" << t.error;
         return false;
     }
-    // If we just trashed the session being reviewed, drop back to live so the
-    // carousel isn't left pointing at files that are no longer there.
+    // If we just trashed the session being reviewed, drop back to live so the carousel isn't left pointing at files that
+    // are no longer there.
     if (m_reviewActive && QFileInfo(sessionId).absoluteFilePath() == m_loadedSessionDir)
         resumeLive();
-    // No Athlete held it, so no event: the list reads the index again and the trashed row drops out of every list.
-    if (m_list && athlete)
-        m_list->entriesChanged(athlete->id());
-    refresh();
-    return true;
+    return true;   // its row goes with EVT-20 (the one session list follows it)
 }

@@ -229,29 +229,6 @@ public:
                                                 const SessionArchiveProgress &progress = {}, const SessionId &as = {},
                                                 const AthleteId &owner = {});
 
-    // AN ARCHIVE OR RESTORE OF A FOLDER NO ATHLETE HOLDS KEEPS A CURRENT REPORT CURRENT (S-D6; refactor step 5.6a; since
-    // 5.6b only that folder's: a held session's restamp is its Session's archive and restore command): the folder translated to its
-    // SessionId in a run of its own (this edge), the report's records read through that run's repository before and after
-    // `rewrite`, and FILE-SESS-07's fingerprint re-stamped through it (SessionRepository::writeReportRecord: the derived
-    // facts only, never FILE-SESS-13; an older report_meta.json keeps its source keys until report_input.json reads
-    // back). Safe on any thread (it shares nothing). With no `fingerprint`, or a folder that cannot be named, `rewrite`
-    // simply runs. session_report_io.h keepCurrent holds the rule.
-    static SessionArchiveResult keepReportCurrent(const QString &sessionDir, const ReportFingerprintFn &fingerprint,
-                                                  const std::function<SessionArchiveResult()> &rewrite);
-
-    // THE LIBRARY'S SESSION FOLDERS AS THE ARCHIVING TAB LISTS THEM (refactor step 3.8; moved unchanged from
-    // archive_controller.cpp's scanSessions): every `<root>/<dir>/<dir>` holding a swing, its day its SessionIdentity's
-    // (else the folder's modification time), its archive marker, newest first (then folder, descending). `withBytes`
-    // false skips the size walk (housekeeping needs no sizes). Reads only; call it off the GUI thread.
-    struct LibrarySession {
-        QString dir, name, athlete;
-        qint64  dateMs = 0;
-        qint64  bytes  = 0;
-        int     swings = 0;
-        bool    archived = false;
-    };
-    static QList<LibrarySession> scanLibrary(const QString &root, bool withBytes = true);
-
     // Tests.
     void setLockWaitForTest(int ms) { m_archiver.setLockWaitForTest(ms); m_sessions.setLockWaitForTest(ms); }
     void setReplaceForTest(SessionArchiver::ReplaceFn replace) { m_archiver.setReplaceForTest(std::move(replace)); }

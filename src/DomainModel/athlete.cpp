@@ -276,6 +276,14 @@ Session *Athlete::hold(const SessionId &id, bool startedHere, bool onDemand)
         return nullptr;   // not held, or another athlete's session
     Session *s = new Session(this, m_sessions, m_shotDoors, id, startedHere, onDemand);
     m_loaded.insert(id, s);
+    // A SESSION NO GOLFER HOLDS (the census's: phase 5) is its golfer's, held here only for archive, restore, trash and
+    // move: its derived files are judged with its golfer's cohort, which the Unassigned owner has not, and a share that
+    // could not read the golfer's athlete.json for a moment must never re-grade them. So it is neither migrated nor fired
+    // here (no diagnostics: the catch-up skips it, the panel shows the empty adapter); nothing of it is written.
+    if (holdsUnheld(e->folder)) {
+        emit sessionHeld(s);
+        return s;
+    }
     // FIRST OPENED (refactor step 5.6a; FILE-SESS-13's row, J-66): an older report record is split now, lazily, once.
     s->migrateReport();
     // Every loaded session's diagnostics run (DEC-02), when the composition root gave the doors (step 3.5-i).
@@ -447,10 +455,65 @@ WriteResult Athlete::moveSessionTo(const SessionId &id, Athlete &to, QString *ne
     return r;
 }
 
+void Athlete::givenBackTo(const SessionId &id, Athlete &golfer)
+{
+    if (Session *s = m_loaded.take(id)) {
+        emit s->releasing();
+        s->deleteLater();
+    }
+    ppInfo() << "[Athlete] session given back to its golfer:" << id.toString() << "to" << golfer.id().toString();
+    emit sessionMovedOut(id);
+    emit golfer.sessionMovedIn(id);
+}
+
+QList<SessionIndexEntry> Athlete::ownIndex() const
+{
+    QList<SessionIndexEntry> own = index();
+    if (isUnassigned() && !m_owner.unheld.isEmpty())
+        own.erase(std::remove_if(own.begin(), own.end(), [this](const SessionIndexEntry &e) { return holdsUnheld(e.folder); }),
+                  own.end());
+    return own;
+}
+
+bool Athlete::owns(const SessionIndexEntry &e) const
+{
+    if (e.athlete == m_id)
+        return true;
+    return isUnassigned() && (e.athlete.isNull() || holdsUnheld(e.folder));
+}
+
+bool Athlete::holdsUnheld(const QString &sessionFolder) const
+{
+    return isUnassigned()
+        && std::any_of(m_owner.unheld.cbegin(), m_owner.unheld.cend(),
+                       [&sessionFolder](const UnheldSession &u) { return sameFolder(u.folder, sessionFolder); });
+}
+
+// The id the index holds an unheld session under (its session file's, or for one older than step 2 its golfer's D3: the
+// census's legacy owner), as the census named it — the folder is never named a second way, and nothing is read for it.
+SessionId Athlete::unheldIdAt(const QString &sessionFolder)
+{
+    if (!isUnassigned())
+        return {};
+    for (const UnheldSession &u : std::as_const(m_owner.unheld))
+        if (sameFolder(u.folder, sessionFolder))
+            return u.id;
+    return {};
+}
+
 Session *Athlete::sessionAt(const QString &folder)
 {
     if (!m_sessions || folder.isEmpty())
         return nullptr;
+    // A SESSION FOLDER NO GOLFER HOLDS (the census's; phase 5): the Unassigned owner's by its exact folder, named as its index
+    // names it.
+    if (holdsUnheld(folder)) {
+        for (Session *s : std::as_const(m_loaded))
+            if (const auto e = m_sessions->open(s->id()); e && sameFolder(e->folder, folder))
+                return s;
+        const SessionId id = unheldIdAt(folder);
+        return ensureHeld(id) ? hold(id, /*startedHere=*/false) : nullptr;   // the index read once, if not held yet
+    }
     // The folder translated ONCE, here, at the edge (DEC-90): the session file's id, or D3's for a session
     // older than step 2, named for this athlete as its folder's owner.
     // Only a session folder in this athlete's folder is one of its sessions (path text only, nothing read).
@@ -476,6 +539,13 @@ ReportRead Athlete::readReportAt(const QString &folder)
 {
     if (!m_sessions || folder.isEmpty())
         return {};
+    if (holdsUnheld(folder)) {   // the Unassigned owner's by its exact folder (phase 5)
+        for (Session *s : std::as_const(m_loaded))
+            if (const auto e = m_sessions->open(s->id()); e && sameFolder(e->folder, folder))
+                return s->readReport();
+        const SessionId id = unheldIdAt(folder);
+        return ensureHeld(id) ? m_sessions->readReport(id) : ReportRead{};
+    }
     const QString parent = QDir::cleanPath(folder + QStringLiteral("/.."));
     if (parent != QDir::cleanPath(m_folder)
         && std::none_of(m_otherFolders.cbegin(), m_otherFolders.cend(),

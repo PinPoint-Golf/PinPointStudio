@@ -325,7 +325,7 @@ QString AppState::latestSessionFolder() const
         return {};
     QString best;
     QDateTime bestAt;
-    for (const SessionIndexEntry &e : a->index()) {
+    for (const SessionIndexEntry &e : a->ownIndex()) {   // its own: never another golfer's the census handed it
         const QDateTime at = e.startedAtUtc.isValid() ? e.startedAtUtc
                            : e.identity.localDay().isValid() ? QDateTime(e.identity.localDay(), QTime(0, 0))
                                                             : QDateTime();

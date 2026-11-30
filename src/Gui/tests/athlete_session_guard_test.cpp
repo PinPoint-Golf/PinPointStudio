@@ -104,7 +104,7 @@ private slots:
 
         AthleteController unset;                                  // G4 no AppState given = never running
         unset.setSynchronousActivity(true);
-        unset.setCallables(callablesOver(*lib.athletes), &lib.sessions);
+        unset.setCallables(callablesOver(*lib.athletes));
         QVERIFY(!unset.sessionRunning());
         QVERIFY(unset.selectAthlete(jess));
         QCOMPARE(unset.currentUuid(), jess);

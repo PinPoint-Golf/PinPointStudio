@@ -18,9 +18,9 @@
 
 // HOUSEKEEPING (refactor step 3.8; build/refactor/step-3/BRIEF.md §4.11, §6 row 3.8; src/App/housekeeping.h): the one
 // application service that ends things for good, over the REAL parts the app wires (main.cpp): ONE session store with its
-// worker-safe archive job (SessionArchiveRun::archiveInOwnRun), ONE athlete store and the athlete callables over it, the
-// purge and the size (SwingPaths), and the Archiving tab's walk (SessionArchiveRun::scanLibrary, archiveInOwnRun) — on a
-// temporary library and a scratch settings file, never the share, the live INI or the OS trash.
+// worker-safe archive job (SessionArchiveRun::archiveInOwnRun), ONE athlete store and the athlete callables over it (the
+// library census and each session's day included: phase 5), the purge and the size (SwingPaths) — on a temporary library
+// and a scratch settings file, never the share, the live INI or the OS trash.
 //
 // ⚠ EVERY EXPECTATION COMES FROM A STATED CONTRACT, NEVER FROM RUNNING THE CODE: information_model.md §5.4 (housekeeping),
 // LC-SESSION (`archive`, InProgress → Ended → Archived), EVT-18, FILE-LIB-01, SET-10…SET-14; DEC-80 (one service, through
@@ -40,19 +40,22 @@
 //   H5  SET-14 off: the archive leaves the raw frames out (a permanent delete of raw frames, DEC-137)
 //   H6  the library's size: every file, hidden ones included; -1 when aborted part-way
 //   H7  nothing switched on: the pass does nothing (no purge, no athlete listed)
-//   H11 THE TRASH IS NOT WALKED (#242): scanLibrary skips the library's .pinpoint-trash by name, as Windows needs
+//   H11 THE TRASH IS NOT WALKED (#242): the census and the athletes' indexes skip the library's .pinpoint-trash by name, as
+//       Windows needs: a session folder in it is held by nobody and never archived
 //   H9  CANCEL WHILE A GUI STEP RUNS (review 2, A2): the started step is waited for, its session finished and landed, no
 //       Session is left "in use", and nothing after it is archived
 //   H10 BY HAND, THROUGH THE HELD SESSION, KEEPING A CURRENT REPORT CURRENT (refactor step 5.6b; S-D6; the Solution
 //       Architect's option a, 23 Nov 2026): the Archiving tab's archive and then restore of one session go through its
-//       Session's own archiveJob / restoreJob (never today's unheld path), and the Session re-stamps FILE-SESS-07's
+//       Session's own archiveJob / restoreJob, and the Session re-stamps FILE-SESS-07's
 //       fingerprint after each: a report current before stays current, its other derived facts kept, report_input.json
 //       untouched; a report out of date before stays out of date
-//   H8  A FOLDER NO ATHLETE HOLDS (an athlete this machine does not list): REFUSED by today's path (the shot-ownership
-//       plan's phase 5: no Session, so no Shot can write its stubs or keep its review), leaving the library and the archive
-//       exactly as they were (every path, size and mtime), counted as a failure; the athletes' sessions in the one
-//       oldest-first order are archived through their Sessions; a restore with no Shot's commands is refused the same way. The no-golfer `unknown` folder is no longer one: since step 5.1
-//       its sessions are the Unassigned owner's (§5.11; J-66: held where they are), archived through their Sessions
+//   H8  A SESSION NO GOLFER HOLDS (its golfer's athlete.json gone: the shot-ownership plan's phase 5): the census hands it
+//       to the Unassigned owner, so the pass archives it through that owner's Session, in the one oldest-first order with
+//       the athletes' own — a session with a session file and one older than step 2 (named as its golfer would name it,
+//       from its swings) alike; its session file keeps naming its golfer, no record of the Unassigned owner is made, no
+//       session file is made for the older one; it is restored by hand the same way. One whose golfer cannot be named at
+//       all is held read-only and refused, saying why, nothing of it touched. The no-golfer `unknown` folder is the
+//       Unassigned owner's too (H8u, step 5.1)
 //
 //   cmake --build build/tests --target housekeeping_test -j 6
 //   ctest --test-dir build/tests -R '^housekeeping_test$' --output-on-failure
@@ -171,7 +174,7 @@ static QMap<QString, QString> treeOf(const QString &root)
 
 // The app's composition root in small: one session store (its archive job wired, its trash the library's own), one
 // athlete store over it, the athlete callables over that (every Athlete handed out recorded), the purge and the size
-// over SwingPaths, the Archiving tab's walk, and an owner object on this (the "GUI") thread.
+// over SwingPaths, and an owner object on this (the "GUI") thread.
 struct AppRig {
     SessionStore                 sessions;
     std::unique_ptr<AthleteStore> athletes;
@@ -194,6 +197,10 @@ struct AppRig {
             if (a) handedOut.insert(a);
             return a;
         };
+        d.athletes.censusInput      = [this] { return athletes->censusInput(); };
+        d.athletes.census           = [this](const LibraryCensusInput &in) { return athletes->census(in); };
+        d.athletes.holdUnheld       = [this](const QVector<UnheldSession> &found) { athletes->holdUnheld(found); };
+        d.athletes.readSessionDates = [this](const SessionOwner &o) { return athletes->readSessionDates(o); };
         d.purgeTrash = [this](const QString &r, const QDateTime &cutoff) {
             ++purges;
             const SwingPaths::Purged p = SwingPaths::purgeTrash(r, cutoff);
@@ -201,21 +208,6 @@ struct AppRig {
         };
         d.libraryBytes = [](const QString &r, const std::atomic_bool *abort) { return SwingPaths::libraryBytes(r, abort); };
         return d;
-    }
-    static LibraryWalk walk()
-    {
-        LibraryWalk w;
-        w.scan = [](const QString &r) {
-            QList<LibraryWalk::Folder> out;
-            for (const auto &s : SessionArchiveRun::scanLibrary(r, false)) out.append({ s.dir, s.dateMs, s.archived });
-            return out;
-        };
-        w.archiveUnheld = [](const QString &folder, const SessionArchiveOptions &o) {
-            // The app's own door: no Session holds the folder, so no Shot hands its commands, and the archive refuses it
-            // (the shot-ownership plan's phase 5: every write into a swing is its Shot's).
-            return SessionArchiveRun::archiveInOwnRun(folder, o, ShotArchiveCommandSet{});
-        };
-        return w;
     }
 };
 
@@ -226,7 +218,7 @@ static Housekeeping::Report runOnWorker(const Housekeeping &hk, const Housekeepi
 {
     Housekeeping::Report r;
     std::atomic_bool done{ false };
-    std::thread worker([&] { r = hk.run(plan, AppRig::walk(), &app.owner, abort); done = true; });
+    std::thread worker([&] { r = hk.run(plan, &app.owner, abort); done = true; });
     while (!done) {
         QCoreApplication::processEvents();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -293,7 +285,7 @@ int main(int argc, char **argv)
         Housekeeping::Plan plan;
         plan.libraryRoot = lib.root;
         plan.trashRetentionDays = 7;
-        const Housekeeping::Report r = hk.run(plan, AppRig::walk(), &app.owner);
+        const Housekeeping::Report r = hk.run(plan, &app.owner);
         check("H1 the retention pass purges through the same door, once", app.purges == 2 && r.trashRemoved == 1
                   && !QFileInfo::exists(oldEntry) && QFileInfo::exists(newEntry));
         check("H1 …and lists no athlete when no archiving is switched on", app.lists == 0);
@@ -357,7 +349,7 @@ int main(int argc, char **argv)
             for (Session *s : athlete->loadedSessions())
                 if (s->entry() && QDir::cleanPath(s->entry()->folder) == QDir::cleanPath(old2)) old2Held = true;
         check("H2 a Session the pass loaded itself is let go again", !old2Held);
-        check("H2 counted: 2 archived through their Sessions, none by N1's path", r.archived == 2 && r.archivedUnheld == 0);
+        check("H2 counted: 2 archived through their Sessions", r.archived == 2);
         check("H2 a session newer than SET-11 is left alone", !archivedMark(recent));
         check("H2 today's session is never touched", !archivedMark(todays));
         check("H3 the pass leaves the in-progress session alone", !archivedMark(crashed) && r.inProgress == 1);
@@ -383,7 +375,7 @@ int main(int argc, char **argv)
         plan.liveFolder      = oldest;   // the running session's folder: never archived
         // The volume has room again once two sessions have gone.
         plan.freeBytes = [&]() -> qint64 { return (archivedMark(older) && archivedMark(old)) ? qint64(100) << 30 : 0; };
-        const Housekeeping::Report r = hk.run(plan, AppRig::walk(), &app.owner);
+        const Housekeeping::Report r = hk.run(plan, &app.owner);
         check("H4 the live session is skipped", !archivedMark(oldest));
         check("H4 the oldest others go first", archivedMark(older) && archivedMark(old));
         check("H4 …until there is room: the newer one stays", !archivedMark(recent) && r.archived == 2);
@@ -400,7 +392,7 @@ int main(int argc, char **argv)
         plan.archiveAfterDays = 30;
         plan.archiveLocation  = lib.archive;
         plan.keepRaw          = false;
-        hk.run(plan, AppRig::walk(), &app.owner);
+        hk.run(plan, &app.owner);
         const QString mirror = lib.archive + "/Test-Golfer/" + QFileInfo(s).fileName() + "/swing_0001";
         check("H5 archived", archivedMark(s) && QFileInfo::exists(mirror + "/Face-On.mp4"));
         check("H5 the raw frames are neither in the archive nor in the library",
@@ -433,57 +425,102 @@ int main(int argc, char **argv)
         Housekeeping::Plan plan;
         plan.libraryRoot     = lib.root;
         plan.archiveLocation = lib.archive;   // a location alone switches nothing on
-        const Housekeeping::Report r = hk.run(plan, AppRig::walk(), &app.owner);
+        const Housekeeping::Report r = hk.run(plan, &app.owner);
         check("H7 no purge, no athlete listed, nothing archived", app.purges == 0 && app.lists == 0 && !archivedMark(s)
                   && r.archived == 0 && !plan.anythingOn());
     }
 
-    std::printf("\n=== H11 the Archiving tab's walk never lists the library's trash (#242) ===\n");
+    std::printf("\n=== H11 the census and the walk never take a session from the library's trash (#242) ===\n");
     {
         Library lib;
         const QString s = makeSession(lib.athleteDir, lib.athlete, today.addDays(-60), 1, false, 1);
-        // A swing folder straight under the trash's athlete folder, the shape the walk would take for a session: listed
-        // on Windows, where a dot-named folder is not hidden, unless the walk skips the trash by name.
-        QDir().mkpath(lib.root + "/" + SwingPaths::trashFolderName() + "/x/swing_0001");
-        QStringList dirs;
-        for (const auto &f : SessionArchiveRun::scanLibrary(lib.root, false)) dirs << f.dir;
-        check("H11 the athlete's session is listed, and nothing in the trash",
-              dirs.contains(QDir::cleanPath(s)) && !dirs.join('|').contains(SwingPaths::trashFolderName()));
+        // A golfer's session trashed whole, in the shape a session folder has one level inside a top-level folder: listed
+        // on Windows, where a dot-named folder is not hidden, unless the census skips the trash by name.
+        const QString trashed = makeSession(lib.root + "/" + SwingPaths::trashFolderName() + "/Test-Golfer", lib.athlete,
+                                            today.addDays(-61), 1, false, 1);
+        AppRig app(lib.root);
+        const QVector<UnheldSession> found = app.athletes->census(app.athletes->censusInput());
+        check("H11 the census finds nothing in the trash", found.isEmpty());
+        const Housekeeping hk(app.doors());
+        Housekeeping::Plan plan;
+        plan.libraryRoot      = lib.root;
+        plan.archiveAfterDays = 20;
+        plan.archiveLocation  = lib.archive;
+        const Housekeeping::Report r = hk.run(plan, &app.owner);
+        check("H11 the athlete's session is archived, and the trashed one is not touched",
+              archivedMark(s) && !archivedMark(trashed) && r.archived == 1 && r.archiveFailed == 0);
     }
 
-    std::printf("\n=== H8 a folder no Athlete holds: today's path, in the one oldest-first order ===\n");
+    std::printf("\n=== H8 a session no golfer holds: the Unassigned owner's, archived and restored through its Session ===\n");
     {
         Library lib;
         check("H8 the scratch library and its athlete", lib.valid());
-        // A folder no athlete of the library lists (no athlete.json; not the no-golfer `unknown` folder, which is the
-        // Unassigned owner's since step 5.1: H8u).
-        const QString unknownDir = lib.root + "/stranger";
-        const QString lone   = makeSession(unknownDir, AthleteId(), today.addDays(-35), 1, false, 1);
+        // A second golfer's folder whose athlete.json is gone: a session with its file naming them, and one older than step
+        // 2 (no session file; its swings record the golfer), each with a swing.
+        const AthleteId gone = AthleteId::fromString(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const QString goneDir = lib.root + "/Gone-Golfer";
+        const QString lone    = makeSession(goneDir, gone, today.addDays(-35), 1, false, 1);
+        const QString legacy  = makeSession(goneDir, gone, today.addDays(-36), 1, false, 1);
+        QFile::remove(legacy + "/session.json");
         const QString mine40 = makeSession(lib.athleteDir, lib.athlete, today.addDays(-40), 1, false, 1);
         const QString mine30 = makeSession(lib.athleteDir, lib.athlete, today.addDays(-30), 1, false, 1);
+        const QByteArray loneFile = [&] { QFile f(lone + "/session.json"); f.open(QIODevice::ReadOnly); return f.readAll(); }();
         AppRig app(lib.root);
         const Housekeeping hk(app.doors());
-        // By age: the unheld session refused, nothing of it touched; the athlete's two archived through their Sessions.
-        {
-            Housekeeping::Plan plan;
-            plan.libraryRoot      = lib.root;
-            plan.archiveAfterDays = 20;
-            plan.archiveLocation  = lib.archive;
-            const QMap<QString, QString> strangerBefore = treeOf(unknownDir);
-            const Housekeeping::Report r = hk.run(plan, AppRig::walk(), &app.owner);
-            check("H8 the unheld session is refused: no marker, nothing in the archive under stranger/",
-                  !archivedMark(lone) && !QFileInfo::exists(lib.archive + "/stranger"));
-            check("H8 …its folder exactly as it was (every path, size and mtime)", treeOf(unknownDir) == strangerBefore);
-            check("H8 …counted as a failure, said why; the athlete's two through their Sessions",
-                  r.archived == 2 && r.archivedUnheld == 0 && r.archiveFailed == 1 && !r.why.isEmpty()
-                      && archivedMark(mine40) && archivedMark(mine30));
-            // A restore with no Shot's commands (the app's unheld restore) is refused too, the library and the archive
-            // exactly as they were.
-            const QMap<QString, QString> libBefore = treeOf(lib.root), archiveBefore = treeOf(lib.archive);
-            const SessionArchiveResult rr = SessionArchiveRun::restoreInOwnRun(mine30, ShotArchiveCommandSet{});
-            check("H8 a restore with no Shot's commands is refused, the library and the archive untouched",
-                  !rr.ok && archivedMark(mine30) && treeOf(lib.root) == libBefore && treeOf(lib.archive) == archiveBefore);
-        }
+        Housekeeping::Plan plan;
+        plan.libraryRoot      = lib.root;
+        plan.archiveAfterDays = 20;
+        plan.archiveLocation  = lib.archive;
+        const Housekeeping::Report r = hk.run(plan, &app.owner);
+        check("H8 by age: the two no golfer holds archived through the Unassigned owner's Sessions, the athlete's two "
+              "through theirs, nothing refused",
+              archivedMark(lone) && archivedMark(legacy) && archivedMark(mine40) && archivedMark(mine30) && r.archived == 4
+                  && r.archiveFailed == 0);
+        Athlete *u = app.athletes->load(unassignedAthleteId());
+        check("H8 …held where they are by the Unassigned owner", u && u->holdsUnheld(lone) && u->holdsUnheld(legacy));
+        SessionStore golfers;   // how its golfer names the older one (D3 from the golfer, J-39): never a second id
+        const SessionId golferId = golfers.openFolder(legacy, gone);
+        Session *legacyHeld = u ? u->sessionAt(legacy) : nullptr;
+        check("H8 …the older one under the id its golfer gives it",
+              !golferId.isNull() && legacyHeld && legacyHeld->id() == golferId);
+        const QByteArray loneAfter = [&] { QFile f(lone + "/session.json"); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+        check("H8 …its session file still names its golfer; no session file made for the older one; no record of the "
+              "Unassigned owner made",
+              QJsonDocument::fromJson(loneAfter).object().value("athleteId").toString() == gone.toString()
+                  && !QFileInfo::exists(legacy + "/session.json") && !QFileInfo::exists(lib.root + "/(unassigned)"));
+        // By hand: restored through the Unassigned owner's Session too.
+        const SessionArchiveResult back = hk.restoreSession(lone, &app.owner, nullptr, {}, {});
+        const SessionArchiveResult backLegacy = hk.restoreSession(legacy, &app.owner, nullptr, {}, {});
+        for (int i = 0; i < 20; ++i) QCoreApplication::processEvents();
+        check("H8 restored by hand through the Unassigned owner's Sessions, every swing back",
+              back.ok && backLegacy.ok && !archivedMark(lone) && !archivedMark(legacy)
+                  && QFileInfo::exists(lone + "/swing_0001/Face-On.mp4") && QFileInfo::exists(legacy + "/swing_0001/Face-On.mp4"));
+        check("H8 …its session file as it was before the archive", [&] {
+            QFile f(lone + "/session.json");
+            return f.open(QIODevice::ReadOnly)
+                   && QJsonDocument::fromJson(f.readAll()).object().value("athleteId") == QJsonDocument::fromJson(loneFile).object().value("athleteId");
+        }());
+    }
+    {
+        // A session older than step 2 in that folder whose swings record no golfer: no golfer can be named for it, so it
+        // is held read-only (its id is only a guess), refused saying why, and nothing of it touched.
+        Library lib;
+        const AthleteId gone = AthleteId::fromString(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const QString goneDir = lib.root + "/Gone-Golfer";
+        makeSession(goneDir, gone, today.addDays(-35), 1, false, 1);
+        const QString nameless = makeSession(goneDir, AthleteId(), today.addDays(-36), 1, false, 1);
+        QFile::remove(nameless + "/session.json");
+        const QMap<QString, QString> before = treeOf(nameless);
+        AppRig app(lib.root);
+        const Housekeeping hk(app.doors());
+        Housekeeping::Plan plan;
+        plan.libraryRoot      = lib.root;
+        plan.archiveAfterDays = 20;
+        plan.archiveLocation  = lib.archive;
+        const Housekeeping::Report r = hk.run(plan, &app.owner);
+        check("H8 a session no golfer can be named for: refused, saying why, nothing of it touched",
+              !archivedMark(nameless) && treeOf(nameless) == before && r.archived == 1 && r.archiveFailed == 1
+                  && r.why.join('|').contains("no golfer"));
     }
     {
         // H8u (step 5.1): a no-golfer session an older build left in `unknown/` is the Unassigned owner's, held where it
@@ -496,15 +533,15 @@ int main(int argc, char **argv)
         plan.libraryRoot      = lib.root;
         plan.archiveAfterDays = 20;
         plan.archiveLocation  = lib.archive;
-        const Housekeeping::Report r = hk.run(plan, AppRig::walk(), &app.owner);
-        check("H8u a no-golfer session in unknown/: archived through the Unassigned owner's Session, none by today's path",
-              archivedMark(lone) && r.archived == 1 && r.archivedUnheld == 0);
+        const Housekeeping::Report r = hk.run(plan, &app.owner);
+        check("H8u a no-golfer session in unknown/: archived through the Unassigned owner's Session",
+              archivedMark(lone) && r.archived == 1);
     }
     {
         // Below the floor, one session's room: the oldest of the WHOLE library goes first, whoever holds it.
         Library lib;
-        const QString unknownDir = lib.root + "/stranger";
-        const QString lone   = makeSession(unknownDir, AthleteId(), today.addDays(-50), 1, false, 1);
+        const AthleteId gone = AthleteId::fromString(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const QString lone   = makeSession(lib.root + "/Gone-Golfer", gone, today.addDays(-50), 1, false, 1);
         const QString mine40 = makeSession(lib.athleteDir, lib.athlete, today.addDays(-40), 1, false, 1);
         AppRig app(lib.root);
         const Housekeeping hk(app.doors());
@@ -512,13 +549,11 @@ int main(int argc, char **argv)
         plan.libraryRoot     = lib.root;
         plan.archiveFloorGb  = 50;
         plan.archiveLocation = lib.archive;
-        plan.freeBytes = [&]() -> qint64 { return archivedMark(mine40) ? qint64(100) << 30 : 0; };
-        const QMap<QString, QString> strangerBefore = treeOf(unknownDir);
-        const Housekeeping::Report r = hk.run(plan, AppRig::walk(), &app.owner);
-        check("H8 below the floor the unheld session, the oldest, is tried first and refused, untouched; the athlete's "
-              "goes next, and then there is room",
-              !archivedMark(lone) && treeOf(unknownDir) == strangerBefore && archivedMark(mine40) && r.archived == 1
-                  && r.archiveFailed == 1 && r.archivedUnheld == 0);
+        plan.freeBytes = [&]() -> qint64 { return archivedMark(lone) ? qint64(100) << 30 : 0; };
+        const Housekeeping::Report r = hk.run(plan, &app.owner);
+        check("H8 below the floor the session no golfer holds, the oldest, goes first (through the Unassigned owner's "
+              "Session), and then there is room",
+              archivedMark(lone) && !archivedMark(mine40) && r.archived == 1 && r.archiveFailed == 0);
     }
 
     std::printf("\n=== H9 cancel while a GUI step runs: nothing left in use ===\n");
@@ -532,12 +567,16 @@ int main(int argc, char **argv)
         Session *s2 = athlete ? athlete->sessionAt(a2) : nullptr;
         std::atomic_bool abort{ false };
         HousekeepingDoors doors = app.doors();
-        // Cancel is pressed while the GUI thread is inside the pass's first step (listing and loading the athletes), and
-        // the step goes on long enough for the worker to see it.
+        // Cancel is pressed while the GUI thread is inside the pass's first archive step (listing and loading the athletes
+        // to find the newest session's — after the walk's own listing), and the step goes on long enough for the worker to
+        // see it.
         const auto load = doors.athletes.loadAthlete;
-        doors.athletes.loadAthlete = [load, &abort](const AthleteId &id) {
-            abort = true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        auto loads = std::make_shared<int>(0);
+        doors.athletes.loadAthlete = [load, &abort, loads](const AthleteId &id) {
+            if (++*loads == 2) {
+                abort = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
             return load(id);
         };
         const Housekeeping hk(doors);
@@ -580,31 +619,29 @@ int main(int argc, char **argv)
         Athlete *athlete = app.athletes->load(lib.athlete);
         Session *s = athlete ? athlete->sessionAt(cur) : nullptr;   // held by a view, as the tab's sessions are
         const Housekeeping hk(app.doors());
-        int unheldRuns = 0;
-        const Housekeeping::UnheldAct unheld = [&unheldRuns] { ++unheldRuns; return SessionArchiveResult{}; };
         int archived = 0;
         if (s) QObject::connect(s, &Session::sessionArchived, [&archived](const SessionId &) { ++archived; });
         SessionArchiveOptions options;
         options.archiveRoot = lib.archive;
-        const SessionArchiveResult a = hk.archiveSession(cur, options, &app.owner, nullptr, {}, fp, unheld);
+        const SessionArchiveResult a = hk.archiveSession(cur, options, &app.owner, nullptr, {}, fp);
         for (int i = 0; i < 20; ++i) QCoreApplication::processEvents();
-        check("H10 the archive by hand ran through the held Session (EVT-18 on it), never the unheld path",
-              s && a.ok && archivedMark(cur) && archived == 1 && unheldRuns == 0 && s->uses() == 0);
+        check("H10 the archive by hand ran through the held Session (EVT-18 on it)",
+              s && a.ok && archivedMark(cur) && archived == 1 && s->uses() == 0);
         const ReportRead afterArchive = io::read(cur);
         check("H10 after the archive the report is still current: its fingerprint re-stamped, its other facts kept",
               afterArchive.record.fingerprint == fp(cur) && afterArchive.record.pdfName.endsWith("_session-report.pdf")
                   && afterArchive.record.photosIncluded && afterArchive.record.preparedMs == 1767225600000
                   && reportIsCurrent(afterArchive, fp(cur)));
-        const SessionArchiveResult r = hk.restoreSession(cur, &app.owner, nullptr, {}, fp, unheld);
+        const SessionArchiveResult r = hk.restoreSession(cur, &app.owner, nullptr, {}, fp);
         for (int i = 0; i < 20; ++i) QCoreApplication::processEvents();
         const ReportRead afterRestore = io::read(cur);
-        check("H10 the restore by hand ran through the held Session, never the unheld path",
-              r.ok && !archivedMark(cur) && unheldRuns == 0 && s && s->uses() == 0);
+        check("H10 the restore by hand ran through the held Session",
+              r.ok && !archivedMark(cur) && s && s->uses() == 0);
         check("H10 after the restore the report is still current",
               afterRestore.record.fingerprint == fp(cur) && reportIsCurrent(afterRestore, fp(cur)));
         const QByteArray inputAfter = [&] { QFile f(io::inputFile(cur)); f.open(QIODevice::ReadOnly); return f.readAll(); }();
         check("H10 report_input.json (FILE-SESS-13) untouched by either restamp", !inputBefore.isEmpty() && inputAfter == inputBefore);
-        const SessionArchiveResult st = hk.archiveSession(stale, options, &app.owner, nullptr, {}, fp, unheld);
+        const SessionArchiveResult st = hk.archiveSession(stale, options, &app.owner, nullptr, {}, fp);
         for (int i = 0; i < 20; ++i) QCoreApplication::processEvents();
         check("H10 a report out of date before the archive stays out of date",
               st.ok && archivedMark(stale) && io::read(stale).record.fingerprint == QLatin1String("fp-before-an-edit"));

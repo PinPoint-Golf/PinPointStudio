@@ -24,6 +24,7 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QThread>
 
 #include <algorithm>
@@ -144,7 +145,8 @@ struct Athletes {
 // THE HELD SESSION OF ONE FOLDER, ON THE OWNER'S THREAD (the pass's and, since refactor 5.6b, the Archiving tab's by-hand
 // archive and restore): the Athlete whose folder holds it (or, for the Unassigned owner, its other folder: §5.11, J-66), its
 // Session (loaded when no screen has), then `ask` — the Session's archiveJob or restoreJob — and a use held while the job
-// runs (Q-18). Null: the pass gave up before the step started. Kind Unheld: no Athlete holds the folder.
+// runs (Q-18). Null: the pass gave up before the step started. Kind Unheld: no Athlete holds the folder (refused: a folder
+// no golfer holds is the Unassigned owner's once the census has run).
 std::shared_ptr<Prepared> prepareOnOwner(QObject *owner, const std::shared_ptr<Athletes> &athletes,
                                          const AthleteCallables &callables, const QString &folder,
                                          const std::atomic_bool *abort, const std::shared_ptr<std::atomic_bool> &gaveUp,
@@ -161,12 +163,13 @@ std::shared_ptr<Prepared> prepareOnOwner(QObject *owner, const std::shared_ptr<A
         }
         for (const QPointer<Athlete> &a : std::as_const(athletes->all)) {
             // Only a folder in this athlete's folder can be one of its sessions (path text: nothing read) — or, for the
-            // Unassigned owner, in its other folder (the no-golfer `unknown/` an older build left: §5.11, J-66).
+            // Unassigned owner, in its other folder (the no-golfer `unknown/` an older build left: §5.11, J-66), or one of
+            // the session folders no golfer holds (the census's: phase 5).
             if (!a)
                 continue;
             const QString parent = QDir::cleanPath(folder + QStringLiteral("/.."));
             const QStringList others = a->otherFolders();
-            if (parent != QDir::cleanPath(a->folder())
+            if (parent != QDir::cleanPath(a->folder()) && !a->holdsUnheld(folder)
                 && std::none_of(others.cbegin(), others.cend(),
                                 [&parent](const QString &o) { return QDir::cleanPath(o) == parent; }))
                 continue;
@@ -218,22 +221,37 @@ void landOnOwner(QObject *owner, const std::shared_ptr<Prepared> &prep, const Se
 
 SessionArchiveResult Housekeeping::archiveSession(const QString &folder, const SessionArchiveOptions &options, QObject *owner,
                                                   const std::atomic_bool *abort, const SessionArchiveProgress &progress,
-                                                  const ReportFingerprintFn &keepReport, const UnheldAct &unheld) const
+                                                  const ReportFingerprintFn &keepReport) const
 {
-    return oneSession(QDir::cleanPath(folder), owner, abort, progress, unheld,
+    return oneSession(QDir::cleanPath(folder), owner, abort, progress,
                       [options, keepReport](Session *s) { return s->archiveJob(options, keepReport); }, false);
 }
 
 SessionArchiveResult Housekeeping::restoreSession(const QString &folder, QObject *owner, const std::atomic_bool *abort,
                                                   const SessionArchiveProgress &progress,
-                                                  const ReportFingerprintFn &keepReport, const UnheldAct &unheld) const
+                                                  const ReportFingerprintFn &keepReport) const
 {
-    return oneSession(QDir::cleanPath(folder), owner, abort, progress, unheld,
+    return oneSession(QDir::cleanPath(folder), owner, abort, progress,
                       [keepReport](Session *s) { return s->restoreJob(keepReport); }, true);
 }
 
+bool Housekeeping::holdCensus(QObject *owner, const std::atomic_bool *abort) const
+{
+    const AthleteCallables &c = m_doors.athletes;
+    if (!c.censusInput || !c.census || !c.holdUnheld)
+        return false;
+    const auto gaveUp = std::make_shared<std::atomic_bool>(false);
+    auto input = std::make_shared<LibraryCensusInput>();
+    if (!onOwner(owner, [input, c] { *input = c.censusInput(); }, abort, gaveUp))
+        return false;
+    const QVector<UnheldSession> found = c.census(*input);   // here: reads only, a reader of its own
+    if (abort && abort->load())
+        return false;
+    return onOwner(owner, [found, c] { c.holdUnheld(found); }, abort, gaveUp);
+}
+
 SessionArchiveResult Housekeeping::oneSession(const QString &folder, QObject *owner, const std::atomic_bool *abort,
-                                              const SessionArchiveProgress &progress, const UnheldAct &unheld,
+                                              const SessionArchiveProgress &progress,
                                               const std::function<SessionArchiveJob(Session *)> &ask, bool restore) const
 {
     SessionArchiveResult refused;
@@ -257,17 +275,44 @@ SessionArchiveResult Housekeeping::oneSession(const QString &folder, QObject *ow
     case Prepared::Kind::Unheld:
         break;
     }
-    // A folder no Athlete holds (rare since step 5.1): the caller's path, its report kept current by the caller's own wrap.
-    ppInfo() << "[Housekeeping] no Athlete holds" << folder << "- by today's path";
-    if (!unheld) {
-        refused.error = QStringLiteral("No golfer's session holds these swings.");
-        return refused;
-    }
-    return unheld();
+    // A folder no Athlete holds, not even the Unassigned owner (the census has not seen it yet): nothing moved.
+    ppWarn() << "[Housekeeping] no Athlete holds" << folder << "- not changed";
+    refused.error = QStringLiteral("No golfer's session holds these swings.");
+    return refused;
 }
 
-Housekeeping::Report Housekeeping::run(const Plan &plan, const LibraryWalk &walk, QObject *owner,
-                                       const std::atomic_bool *abort, const ArchiveWrap &wrap) const
+namespace {
+// Housekeeping's walk: every session (with a swing) each listed Athlete's index holds, the Unassigned owner's included,
+// newest first (then folder, descending), each folder once. The athletes listed on `owner`'s thread; the indexes read here.
+QList<SessionDate> walkTheIndexes(QObject *owner, const AthleteCallables &c, const std::atomic_bool *abort,
+                                  const std::shared_ptr<std::atomic_bool> &gaveUp, bool *stopped)
+{
+    auto owners = std::make_shared<QList<SessionOwner>>();
+    *stopped = !onOwner(owner, [owners, c] {
+        if (!c.listAthletes || !c.loadAthlete)
+            return;
+        for (const AthleteId &id : c.listAthletes())
+            if (Athlete *a = c.loadAthlete(id))
+                owners->append(a->sessionOwner());
+    }, abort, gaveUp);
+    QList<SessionDate> out;
+    if (*stopped || !c.readSessionDates)
+        return out;
+    QSet<QString> seen;
+    for (const SessionOwner &o : std::as_const(*owners))
+        for (const SessionDate &d : c.readSessionDates(o))
+            if (!seen.contains(d.folder)) {
+                seen.insert(d.folder);
+                out.append(d);
+            }
+    std::sort(out.begin(), out.end(), [](const SessionDate &x, const SessionDate &y) {
+        return x.dateMs != y.dateMs ? x.dateMs > y.dateMs : x.folder > y.folder;
+    });
+    return out;
+}
+} // namespace
+
+Housekeeping::Report Housekeeping::run(const Plan &plan, QObject *owner, const std::atomic_bool *abort) const
 {
     Report rep;
     if (!plan.anythingOn())
@@ -284,27 +329,30 @@ Housekeeping::Report Housekeeping::run(const Plan &plan, const LibraryWalk &walk
     }
     if (!plan.canArchive() || stopped())
         return rep;
-    if (!walk.scan) {
-        ppWarn() << "[Housekeeping] no walk of the library: nothing archived";
-        return rep;
-    }
 
-    // Today's walk: every session folder with a swing, newest first (then folder, descending), its day as the tab lists it.
-    QList<LibraryWalk::Folder> sessions = walk.scan(plan.libraryRoot);
-    const QString live      = plan.liveFolder.isEmpty() ? QString() : QDir::cleanPath(plan.liveFolder);
-    const qint64  todayMs   = today.startOfDay().toMSecsSinceEpoch();
+    // The library census first, so a session no golfer holds is the Unassigned owner's (phase 5); then the walk: every
+    // session with a swing the athletes' indexes hold, newest first (then folder, descending), its day as the tab lists it.
+    holdCensus(owner, abort);
     const auto    gaveUp    = std::make_shared<std::atomic_bool>(false);
     const auto    athletes  = std::make_shared<Athletes>();
     const AthleteCallables callables = m_doors.athletes;
+    bool walkStopped = false;
+    QList<SessionDate> sessions = walkTheIndexes(owner, callables, abort, gaveUp, &walkStopped);
+    if (walkStopped) {
+        rep.stopped = true;
+        return rep;
+    }
+    const QString live      = plan.liveFolder.isEmpty() ? QString() : QDir::cleanPath(plan.liveFolder);
+    const qint64  todayMs   = today.startOfDay().toMSecsSinceEpoch();
     const SessionArchiveOptions options{ plan.archiveLocation, plan.keepRaw };
     // Today's sessions are never touched (one may still be recording), nor the live one, nor one already archived.
-    const auto leftAlone = [&](const LibraryWalk::Folder &f) {
+    const auto leftAlone = [&](const SessionDate &f) {
         return f.archived || f.dateMs >= todayMs || (!live.isEmpty() && f.folder == live);
     };
 
-    // One folder: its Session's archive (the app's instance) when an Athlete holds it (the Unassigned owner's for a no-golfer
-    // session: §5.11), else today's path for a folder no Athlete holds. False: not archived.
-    const auto archiveOne = [&](LibraryWalk::Folder &f) -> bool {
+    // One folder: its Session's archive (the app's instance; the Unassigned owner's for a session no golfer holds: §5.11,
+    // phase 5). False: not archived.
+    const auto archiveOne = [&](SessionDate &f) -> bool {
         const QString folder = f.folder;
         const std::shared_ptr<Prepared> prep = prepareOnOwner(owner, athletes, callables, folder, abort, gaveUp,
                                                               [options, keep = plan.keepReport](Session *s) {
@@ -337,21 +385,11 @@ Housekeeping::Report Housekeeping::run(const Plan &plan, const LibraryWalk &walk
             ++rep.archived;
             return true;
         }
-        case Prepared::Kind::Unheld: {
-            if (!walk.archiveUnheld)
-                return false;
-            const auto act = [&walk, &folder, &options] { return walk.archiveUnheld(folder, options); };
-            const SessionArchiveResult r = wrap ? wrap(folder, act) : act();
-            if (!r.ok) {
-                ++rep.archiveFailed;
-                rep.why << QStringLiteral("%1: %2").arg(folder, r.error);
-                return false;
-            }
-            f.archived = true;
-            ++rep.archived;
-            ++rep.archivedUnheld;
-            return true;
-        }
+        case Prepared::Kind::Unheld:
+            // Listed by an index a moment ago, held by nobody now (a golfer trashed meanwhile): nothing moved.
+            ++rep.archiveFailed;
+            rep.why << QStringLiteral("%1: %2").arg(folder, QStringLiteral("No golfer's session holds these swings."));
+            return false;
         }
         return false;
     };
@@ -359,7 +397,7 @@ Housekeeping::Report Housekeeping::run(const Plan &plan, const LibraryWalk &walk
     // 2. By age (SET-11).
     if (plan.archiveAfterDays > 0) {
         const qint64 cutoff = today.addDays(-plan.archiveAfterDays).startOfDay().toMSecsSinceEpoch();
-        for (LibraryWalk::Folder &f : sessions) {
+        for (SessionDate &f : sessions) {
             if (stopped() || rep.stopped)
                 break;
             if (leftAlone(f) || f.dateMs >= cutoff)
@@ -382,8 +420,8 @@ Housekeeping::Report Housekeeping::run(const Plan &plan, const LibraryWalk &walk
     }
     if (stopped())
         rep.stopped = true;
-    const QString line = QStringLiteral("[Housekeeping] pass: %1 trash entries purged, %2 sessions archived (%3 no Athlete holds)%4")
-                             .arg(rep.trashRemoved).arg(rep.archived).arg(rep.archivedUnheld)
+    const QString line = QStringLiteral("[Housekeeping] pass: %1 trash entries purged, %2 sessions archived%3")
+                             .arg(rep.trashRemoved).arg(rep.archived)
                              .arg(rep.archiveFailed ? QStringLiteral(" - %1 not archived").arg(rep.archiveFailed) : QString());
     ppInfo() << qPrintable(line);
     return rep;
