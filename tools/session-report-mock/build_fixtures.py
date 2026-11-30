@@ -9,7 +9,6 @@
 #     zsh tools/session-report-mock/fixtures.sh            dump + build
 #     zsh tools/session-report-mock/fixtures.sh build      build again from the dumps already on the share
 # or directly:  build_fixtures.py --dumps <dir of <tag>.json report maps> --lib <folder of the per-tag scratch libraries>
-#                                 [--pseudonymise]
 # After a regenerate, test_01's expectedPages (the page count per case) must be re-recorded AND looked at: a count that
 # moves is a layout change. A re-run is byte-identical while the source sessions in the library are unchanged.
 #
@@ -38,7 +37,6 @@
 #       it): stills/frame.jpg for a Posture picture frame, stills/still.jpg for every other still. tst_session_report
 #       resolves "stills/…" against the fixture folder when it loads a map;
 #     · a base map carries no page block (posture … lmAppendix are null): each page has its own case;
-#     · --pseudonymise renames every golfer by PSEUDONYMS; off by default (Mark, 11 Nov 2026: keep the real names for now).
 # keys_not_written() prints every key a case carries that no dump writes (KNOWN_KEYS: the ones the model writes into a list
 # that is empty in every source session).
 import argparse, copy, json, os, re, statistics, sys
@@ -56,10 +54,6 @@ BRAND = {"studio": "Northfield Golf Studio", "monogram": "NG", "logo": "", "acce
          "coachTitle": "Head coach", "coachLine": "Alex Morgan  ·  Head coach", "contact": "alex@northfieldgolf.example  ·  01234 567890",
          "web": "northfieldgolf.example", "footLine": "Alex Morgan, Northfield Golf Studio  ·  alex@northfieldgolf.example  ·  01234 567890",
          "signoff": "Book your next session at northfieldgolf.example or reply to this email.", "coachPhoto": "", "stamp": ""}
-# --pseudonymise: the one mapping, full name → (full name, first name); applied to every string, folder names included
-PSEUDONYMS = {"Nick Henn": ("Sam Carter", "Sam"), "Jess Ratcliffe": ("Lucy Hart", "Lucy"),
-              "Mark Liversedge": ("Tom Fairley", "Tom"), "Chris Marriott": ("Dan Ellis", "Dan"),
-              "Paddy Marriott": ("Joe Ellis", "Joe")}
 # keys the model writes that no source session happens to carry (its list is empty in every dump), with where it writes them
 KNOWN_KEYS = {".watching[].golfer": "session_report_model.cpp:1403 (watching, a clean session's)",
               ".watching[].count": "session_report_model.cpp:1403 (watching, a clean session's)"}
@@ -449,16 +443,6 @@ def leaks(v, path=""):
     if isinstance(v, str) and re.search(r"/Users/|/mnt/|/Library/|file://", v):
         return [path + ": " + v[:120]]
     return []
-
-
-def pseudonymise(m):
-    def fix(s):
-        for full, (nf, nfirst) in PSEUDONYMS.items():
-            first = full.split()[0]
-            s = s.replace(full, nf).replace(full.replace(" ", "-"), nf.replace(" ", "-"))
-            s = re.sub(r"\b%s\b" % re.escape(first), nfirst, s)
-        return s
-    return walk_strings(m, fix)
 
 
 def base_of(m):
@@ -965,7 +949,6 @@ def main():
     ap = argparse.ArgumentParser(description="the session report's QML test data, from the model's maps (see the header)")
     ap.add_argument("--dumps", required=True, help="folder of <tag>.json report maps made by fixtures.sh dump")
     ap.add_argument("--lib", required=True, help="the scratch libraries' folder: <lib>/<tag> is the one a dump was made in (its paths become /lib)")
-    ap.add_argument("--pseudonymise", action="store_true", help="rename every golfer by PSEUDONYMS (off by default)")
     args = ap.parse_args()
     lib = os.path.normpath(args.lib)
     raw = {}
@@ -973,8 +956,6 @@ def main():
         with open(os.path.join(args.dumps, tag + ".json")) as f:
             raw[tag] = json.load(f)
     dumps = {tag: normalise(m, os.path.join(lib, tag)) for tag, m in raw.items()}
-    if args.pseudonymise:
-        dumps = {tag: pseudonymise(m) for tag, m in dumps.items()}
     pack = json.load(open(os.path.join(REPO, "src/Resources/diagnostics/core.json")))
     pack["drills"] = json.load(open(os.path.join(REPO, "src/Resources/diagnostics/drills.json")))["drills"]
     nick = base_of(dumps["nick"])

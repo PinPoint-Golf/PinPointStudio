@@ -102,7 +102,7 @@ the ledgers of all 18 sessions were regraded after the second. No swing failed o
   two-pass crop. Those sessions have no truth marks. Medians and p90s against the hand marks are the
   same or slightly better; the worst P8 goes from 21 to 56 ms.
 - P8 outside 30–300 ms after impact: 20 swings before, 16 after.
-- One regression: `2026-10-20_Jess-Ratcliffe_Wrist_01/swing_0006` had a valid track and is now
+- One regression: `2026-10-20_Jess_Wrist_01/swing_0006` had a valid track and is now
   refused (`phaseSuspect`): a club length of 658 px against 364 and P1 about 1.5 s late. It shows no
   club metrics. Four swings went the other way and now have them.
 

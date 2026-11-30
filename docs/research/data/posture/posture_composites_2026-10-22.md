@@ -34,8 +34,8 @@ so the new series (`trunkRise`, `armHang`, `headPitch`) land.
 | Golfer | Shots | Face-on | DTL | Both | Club |
 |---|---:|---:|---:|---:|---|
 | Mark | 191 | 165 | 129 | 129 | mostly 7-iron (144), gap wedge 31, driver 8, 6-iron 7 |
-| Nick Henn | 28 | 28 | 28 | 28 | 7-iron |
-| Jess Ratcliffe | 23 | 23 | 23 | 23 | 8-iron |
+| Nick | 28 | 28 | 28 | 28 | 7-iron |
+| Jess | 23 | 23 | 23 | 23 | 8-iron |
 
 Shots marked capture-withheld are dropped. Mark's 26 shots of 2026-08-04 (launch monitor only) have no
 video and never analyse.
@@ -47,7 +47,7 @@ the measured content and the held-part fix `cfbe0994`.
 **Commands** (cabin PC, Release `swinglab_run`, Debug `measure_dump`/`regrade_ledger` from
 `tools/studio/studio-diag.cmd`):
 
-1. `sweep.ps1` — `robocopy` each of `Mark-Liversedge`, `Nick-Henn`, `Jess-Ratcliffe`, `corpus\swings` into
+1. `sweep.ps1` — `robocopy` each of `Mark-Liversedge`, `Nick`, `Jess`, `corpus\swings` into
    `copies\`, then `swinglab_run <swing dir> --write-back --session-type 1` on every copied swing
    (356 ok, 52 exit 1 = the two copies of 2026-08-04).
 2. `dump.ps1 dump3 content3` — `measure_dump --out dump3\<golfer>.csv <every session dir>` with

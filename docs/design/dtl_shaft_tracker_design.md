@@ -804,7 +804,7 @@ ladder tile, no angle, no refusal reason and none of the 425 truth pairs.**
 **The crescent's size gate follows the ball, not the frame (13 Nov 2026,
 `kDtlShaftStageVersion` 7, plane stack FC).** The shape gates above were
 12–400 px × (frameW / 512)². That sizes the crescent by the frame it was filmed
-in, and the crescent is a piece of the *ball's* rim. On Chris Marriott's 24 Oct
+in, and the crescent is a piece of the *ball's* rim. On Chris's 24 Oct
 session (976 px wide, ball radius 8.9–9.9 px) the floor was 43.6 px and his
 crescents measure 27–46 px, so 6 of 8 swings found no ball. At address his
 clubhead hides the ball, so with no ball the still club has no witness: the

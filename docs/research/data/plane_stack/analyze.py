@@ -5,8 +5,8 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 rows = [json.loads(l) for l in open(f"{HERE}/swings.jsonl")]
-SHORT = {"Mark-Liversedge": "Mark", "Nick-Henn": "Nick", "Jess-Ratcliffe": "Jess", "Chris-Marriott": "Chris",
-         "Paddy-Marriott": "Paddy"}
+SHORT = {"Mark-Liversedge": "Mark", "Nick": "Nick", "Jess": "Jess", "Chris": "Chris",
+         "Paddy": "Paddy"}
 for r in rows:
     r["golfer"] = SHORT[r["athlete"]]
     r["stvb"] = r.get("L_m_shoulderTiltVsBend", r.get("stvb_doc"))

@@ -55,7 +55,7 @@ moves through the swing." Three rounds the same evening:
 TPI's check (mytpi.com, "Flat Shoulder Plane"): "draw a line from the base of the tailbone to the back of
 the neck" (the spine angle line), then a second line "just above the trailing shoulder and parallel to the
 spine angle line"; at the top, "if the lead shoulder is above the line they have a flat shoulder plane."
-The numbers, all from Nick Henn's 20 Oct swing 1 address frame (DTL pose + the address-marks mask; one
+The numbers, all from Nick's 20 Oct swing 1 address frame (DTL pose + the address-marks mask; one
 golfer — worth a look on the corpus on the cabin PC):
 - **spine tail 0.1** of its length below the tailbone, so the line's start reads past the waistband; no
   extension at the neck end. On Nick the line is 222 px (1.19 × the hip→shoulder joint length L) and
@@ -128,7 +128,7 @@ farthest person pixel within the butt line's reach; a walk that meets the frame'
 no person pixel within 12 px, is dropped; the distances are medianed; fewer than three walks is not a
 measurement (and then neither point is written — never half a line).
 - **Why at a right angle, not along a row.** The trunk leans ~40° forward at address. A row at neck
-  height reads the UPPER BACK: on Nick Henn's frame the row halfway between the shoulder joints and the
+  height reads the UPPER BACK: on Nick's frame the row halfway between the shoulder joints and the
   ears met the outline at x 518, 70 px behind the collar (x 590).
 - **The tailbone**: behind the hip-joint midpoint (0 of the way up the axis). On Nick it lands at the top
   of the seat at the waistband (0.426, 0.486); 0.1 and 0.2 L up climb onto the shirt above the belt.

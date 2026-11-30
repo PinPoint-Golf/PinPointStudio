@@ -1103,7 +1103,7 @@ import json, glob, collections, statistics as st
 root = '/mnt/swingdata/scratch/posture-20261021/copies'
 P = [('P1',0),('P2',12),('P3',8),('P4',2),('P5',13),('P6',9),('P7',5),('P8',14)]
 keys = ['headLift','pelvisThrust','spineForwardBend','leadKneeFlexion','trailKneeFlexion','pelvisLift']
-for g in ['Mark-Liversedge','Nick-Henn','Jess-Ratcliffe']:
+for g in ['Mark-Liversedge','Nick','Jess']:
     acc = collections.defaultdict(lambda: collections.defaultdict(list))
     for f in glob.glob(f'{root}/{g}/*/swing_*/swing_phasegrid.json'):
         m = {x['key']: x for x in json.load(open(f))['metrics']}

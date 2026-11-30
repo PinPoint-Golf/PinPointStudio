@@ -143,7 +143,7 @@ A third, added 22 Oct 2026 (§4.5). It **needs the ruler**, like `pelvisThrust`:
 - **`headRise`** (cm). The ear midpoint's travel upward from its address height (the address median),
   + up. Both ears and nothing else: their midpoint sits near the axis the skull turns about, so it
   holds its height while the head rotates. The nose, the eyes or the near ear alone climb 5–10 cm at
-  the top on a head that has not risen. On Nick Henn's 27 two-camera swings the ear midpoint reads
+  the top on a head that has not risen. On Nick's 27 two-camera swings the ear midpoint reads
   +1.9 ± 1.6 cm at P4, against −0.8 cm face-on and +1.0 cm from the 3-D fit; the near ear alone
   reads +6.3 and the nose +4.9.
 
@@ -321,7 +321,7 @@ Its tails were `loss_of_posture_backswing` (*"you stand up out of your posture g
 `posture_sinks_backswing` (*"you sink lower going back"*).
 
 **Changed 22 October 2026: standing up going back is read on the head's height, from down the
-line.** The composite fired `loss_of_posture_backswing` on every swing Nick Henn hit (10 of 10 on
+line.** The composite fired `loss_of_posture_backswing` on every swing Nick hit (10 of 10 on
 20 Oct session 3; 27 of 28 over three sessions). The Coaching Lead judges him rock solid going back, and the
 heights agree: head +1.0 cm and pelvis −0.9 cm at P4 in the 3-D fit, head −0.8 cm face-on. The
 firing came from the two angle parts, both scored against heuristic norms centred on 0:
@@ -349,9 +349,9 @@ axis, `head_height_top_dtl`, with one tail. `sig_lossOfPostureBack` is gone. The
 
 | Golfer, two-camera swings | `headRise` P1 → P4 | Coaching Lead's view |
 |---|---|---|
-| Nick Henn, 27 | +1.9 ± 1.6 cm | holds his posture, rock solid |
+| Nick, 27 | +1.9 ± 1.6 cm | holds his posture, rock solid |
 | Mark, 49 (7 Oct) | +2.7 ± 1.7 cm | — |
-| Jess Ratcliffe, 7 with a ruler | −8.4 ± 1.2 cm | dips going back |
+| Jess, 7 with a ruler | −8.4 ± 1.2 cm | dips going back |
 
 The backswing and the downswing are separate conditions, the same choice `swing_fault_ontology.md`
 made for `diving` and `coming_out_of_it`. They are different events at different times, and a
@@ -740,7 +740,7 @@ once their CSVs are in the repo.
 **Populations:**
 
 - Mark's library: about 113 DTL swings, of which 24 are two-camera (07-04 ×15, 06-11 ×9).
-- The 20 Oct corpus: Jess Ratcliffe (23 swings) and Nick Henn (26), two cameras each, no truth.
+- The 20 Oct corpus: Jess (23 swings) and Nick (26), two cameras each, no truth.
 
 | Gate | What | Pass | If it fails |
 |---|---|---|---|

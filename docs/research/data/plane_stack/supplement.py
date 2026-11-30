@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 rows = [json.loads(l) for l in open(f"{HERE}/swings.jsonl")]
 fo = open(f"{HERE}/supplement.jsonl", "w")
 for r in rows:
-    if "error" in r or not (r.get("sk_valid") or r["athlete"] == "Paddy-Marriott"):
+    if "error" in r or not (r.get("sk_valid") or r["athlete"] == "Paddy"):
         continue
     d = load_swing(r["path"]); an = d["analysis"]; lad = E.ladder_of(an); sm = E.series_map(an)
     o = {"path": r["path"], "athlete": r["athlete"], "session": r["session"]}
@@ -47,7 +47,7 @@ fo.close()
 
 S = [json.loads(l) for l in open(f"{HERE}/supplement.jsonl")]
 ok = lambda x: x is not None and math.isfinite(x)
-for a in ["Mark-Liversedge", "Nick-Henn", "Jess-Ratcliffe", "Paddy-Marriott", "Chris-Marriott"]:
+for a in ["Mark-Liversedge", "Nick", "Jess", "Paddy", "Chris"]:
     ss = [s for s in S if s["athlete"] == a]
     def st(k):
         v = [s[k] for s in ss if ok(s.get(k))]

@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from pp_swingdoc import load_swing, session_diagnostics
 
 ROOT = "/mnt/swingdata"
-ATHLETES = ["Mark-Liversedge", "Nick-Henn", "Jess-Ratcliffe", "Chris-Marriott", "Paddy-Marriott"]
+ATHLETES = ["Mark-Liversedge", "Nick", "Jess", "Chris", "Paddy"]
 P = {"P1": 0, "P2": 12, "P3": 8, "P4": 2, "P7": 5}
 W = 15000
 FITTED = {"swingPlaneCurve", "handPlaneCurve"}

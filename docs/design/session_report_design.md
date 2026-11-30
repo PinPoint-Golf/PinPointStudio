@@ -11,7 +11,7 @@ so it has to be good enough for a professional to put their name to.
 | | |
 |---|---|
 | **This document** | What the report says, in what order and why; where every word and number comes from; the rules that keep it honest; how it is generated; the build plan. |
-| **The mock** | Rendered to `/mnt/swingdata/scratch/session-report/out/<name>/` by `tools/session-report-mock/render-session.sh` (README there); first made as `build/run-me/session-report/session-report-mock.pdf`: 10 pages of A4 from a real session (Nick Henn, 20 October, session 3, 10 swings with a 7 iron, two cameras, GC Quad). It is printed through the app's own PDF path (`PpPdfPrinter` → `PdfDocumentWriter`) at 300 dpi. To reproduce it: `build/run-me/session-report/render-mock.sh`. |
+| **The mock** | Rendered to `/mnt/swingdata/scratch/session-report/out/<name>/` by `tools/session-report-mock/render-session.sh` (README there); first made as `build/run-me/session-report/session-report-mock.pdf`: 10 pages of A4 from a real session (Nick, 20 October, session 3, 10 swings with a 7 iron, two cameras, GC Quad). It is printed through the app's own PDF path (`PpPdfPrinter` → `PdfDocumentWriter`) at 300 dpi. To reproduce it: `build/run-me/session-report/render-mock.sh`. |
 | **The mock's data contract** | `tools/session-report-mock/assemble.py` produces `report.json`, the single map the report binds to. It is a prototype of the C++ `SessionReportModel` (§11). Every sentence in the mock comes from a template over model and pack fields, except the coach's note, which the coach types. Content that the pack does not hold yet is marked **PROPOSED** in `assemble.py` (§5). |
 
 **Done means:** The Product Owner has judged the mock. The decisions in §14 have answers. The build (§13) then
@@ -631,7 +631,7 @@ navigation control.
 - the coach's note (optional, prefilled from the last report of this session);
 - "Include the technical appendix" (off);
 - "Include earlier sessions" (on);
-- a line saying whether swing photos are included, with the reason ("Nick is under 18 — no
+- a line saying whether swing photos are included, with the reason ("Sam is under 18 — no
   parent or guardian approval recorded"). This line links to the golfer details page;
 - **Make the PDF**.
 
@@ -800,11 +800,11 @@ Design Lead, 20 October: every report shows **both** dates, and never confuses t
 |---|---|
 | Cover, masthead (right) | "Session report" / **"Prepared 20 October 2026"** |
 | Cover, kicker | **"Session of Tuesday 20 October 2026"** · club · swings · session of the day |
-| Every page, running head | "Nick Henn · **session of 20 Oct 2026** · 7 iron" |
+| Every page, running head | "Nick · **session of 20 Oct 2026** · 7 iron" |
 | Every page, folio | "**Prepared 20 Oct 2026** · Work-on 1 · 4 / 10" |
 | About this report, first line | "This report covers your session on Tuesday 20 October 2026 and was prepared on 20 October 2026. If a session is re-analysed, the report is prepared again and carries the new date." |
-| PDF properties | Title "Session report — Nick Henn — session of 20 Oct 2026"; creation date = prepared (the writer's own); the XMP subject carries the session date |
-| File name | `2026-10-20_Nick-Henn_session-report.pdf`: the **session** date, so a coach's folder sorts by session |
+| PDF properties | Title "Session report — Nick — session of 20 Oct 2026"; creation date = prepared (the writer's own); the XMP subject carries the session date |
+| File name | `2026-10-20_Nick_session-report.pdf`: the **session** date, so a coach's folder sorts by session |
 | Email | Subject "Your session report — 20 October 2026" (the session date); the message's "today's session" becomes "your session on 20 October" whenever it is sent on a later day |
 | Session row | "Report prepared 22 Oct" (the prepared date), beside the session's own date |
 
@@ -903,14 +903,14 @@ The overflow check already used on the mock (`tools/session-report-mock/overflow
 becomes the probe's first test. The visual review for the Design Lead uses annotated sheets of the stress
 cases, not just the happy one ([feedback_annotated_review_sheets]).
 
-### 9.3 The first stress test: Jess Ratcliffe, 20 October, session 3 (done 20 October)
+### 9.3 The first stress test: Jess, 20 October, session 3 (done 20 October)
 
 The mock's assembler was generalised so that nothing in it names Nick, and run on Jess's session:
 7 swings with an 8 iron, two cameras and a GC Quad. Her work-ons are chicken wing, head dips
 going back, stance too wide, reverse spine at the top, and sequence not repeatable. Reproduce
 with:
 
-`tools/session-report-mock/render-session.sh jess /mnt/swingdata/Jess-Ratcliffe/2026-10-20_Jess-Ratcliffe_Wrist_03 /mnt/swingdata/scratch/session-report/dumps/jess03.json`
+`tools/session-report-mock/render-session.sh jess /mnt/swingdata/Jess/2026-10-20_Jess_Wrist_03 /mnt/swingdata/scratch/session-report/dumps/jess03.json`
 
 Output: `/mnt/swingdata/scratch/session-report/out/jess/session-report-jess.pdf`. Nick's report was re-rendered
 from the same code as the regression check (`nick/`). Both now pass the folio check on every

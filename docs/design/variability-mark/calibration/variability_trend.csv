@@ -1,166 +1,166 @@
 athlete,metric,phase,club,basis,sessions,rhoFirst,rhoLast,change,se,word,sessionsWithReading,scaleSourceLast,phaseListed
-Chris-Marriott,armHang,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,balanceHeelToe,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,ballPosition,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,clubPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Chris-Marriott,clubheadPeakLead,P7,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,clubheadSpeed,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,comOverLeadFoot,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,comOverLeadFoot,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,feetAlignment,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,handPathLoop,P4,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,handSpeed,P1,7 IRON,scalar,1,,,,,Insufficient,1,cv,0
-Chris-Marriott,headLift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,headLift,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,headPitch,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,headRise,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,headRise,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,headSway,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,headSway,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,headTilt,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,hipDepthButt,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,hipDepthButt,P2,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,hipDepthButt,P3,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,hipDepthButt,P4,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,hipDepthButt,P5,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,hipDepthButt,P6,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,hipDepthButt,P7,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,hipLineTilt,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,impactShaftLean,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,impactShaftLean,P7,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,lagAngle,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,lagAngle,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,leadArmPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Chris-Marriott,leadArmToTorso,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,leadArmToTorso,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,leadHandWidth,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,leadHandWidth,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,leadHeelLift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,leadHeelLift,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,leadKneeDrift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,leadKneeFlexion,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,leadKneeFlexion,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,leadUpperArmToChest,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,leadUpperArmToChest,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,lm.backSpin,LM,7 IRON,scalar,1,,,,,Insufficient,1,cv,
-Chris-Marriott,lm.ballSpeed,LM,7 IRON,scalar,1,,,,,Insufficient,1,cv,
-Chris-Marriott,lm.carryDistance,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Chris-Marriott,lm.launchAngle,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Chris-Marriott,lm.launchDirection,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Chris-Marriott,lm.peakHeight,LM,7 IRON,scalar,1,,,,,Insufficient,1,cv,
-Chris-Marriott,lm.spinAxis,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Chris-Marriott,lm.spinRate,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Chris-Marriott,lm.totalDistance,LM,7 IRON,scalar,1,,,,,Insufficient,1,cv,
-Chris-Marriott,lowPointAhead,P7,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,pelvisLift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,pelvisRotation,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,pelvisRotation,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,pelvisRotationSigned,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,pelvisRotationSigned,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,pelvisSway,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,pelvisThrust,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,plumbBobDistance,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,secondaryAxisTilt,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,shaftAngleVsHorizontal,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,spineForwardBend,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,spineForwardBend,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,spineSideBend,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,stanceWidth,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,stanceWidthMm,P1,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Chris-Marriott,tempoBackswing,P4,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Chris-Marriott,tempoRatio,P4,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,thoraxLateralDrift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,thoraxPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Chris-Marriott,thoraxRotation,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,thoraxRotation,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,thoraxRotationSigned,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,trailElbowHeight,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,trailElbowHeight,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,trailForearmAngle,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,trailKneeFlexion,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,trailKneeFlexion,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,trailWristFlexExt,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,trailWristFlexExt,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,trunkRise,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Chris-Marriott,xFactor,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Chris-Marriott,xFactorStretch,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Chris-Marriott,xFactorStretch,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,armHang,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,balanceHeelToe,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,ballPosition,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,clubPeakSpeed,P7,8 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Jess-Ratcliffe,clubheadPeakLead,P7,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,clubheadSpeed,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,comOverLeadFoot,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,comOverLeadFoot,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,feetAlignment,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,handPathLoop,P4,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,handSpeed,P1,8 IRON,scalar,1,,,,,Insufficient,1,cv,0
-Jess-Ratcliffe,headLift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,headLift,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,headPitch,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,headSway,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,headSway,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,headTilt,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,hipLineTilt,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,impactShaftLean,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,impactShaftLean,P7,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,lagAngle,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,lagAngle,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,leadArmToTorso,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,leadArmToTorso,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,leadHandWidth,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,leadHandWidth,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,leadHeelLift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,leadHeelLift,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,leadKneeDrift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,leadKneeFlexion,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,leadKneeFlexion,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,leadUpperArmToChest,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,leadUpperArmToChest,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,lm.attackAngle,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.backSpin,LM,8 IRON,scalar,1,,,,,Insufficient,1,cv,
-Jess-Ratcliffe,lm.ballSpeed,LM,8 IRON,scalar,1,,,,,Insufficient,1,cv,
-Jess-Ratcliffe,lm.carryDistance,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.clubPath,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.clubheadSpeed,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.faceToPath,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.launchAngle,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.launchDirection,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.peakHeight,LM,8 IRON,scalar,1,,,,,Insufficient,1,cv,
-Jess-Ratcliffe,lm.smashFactor,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.spinAxis,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.spinRate,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.strikeLocation,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
-Jess-Ratcliffe,lm.totalDistance,LM,8 IRON,scalar,1,,,,,Insufficient,1,cv,
-Jess-Ratcliffe,lowPointAhead,P7,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,lowPointFromAttack,P7,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,pelvisLift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,pelvisRotation,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,pelvisRotationSigned,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,pelvisSway,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,plumbBobDistance,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,secondaryAxisTilt,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,shaftAngleVsHorizontal,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,spineForwardBend,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,spineSideBend,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,stanceWidth,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,stanceWidthMm,P1,8 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Jess-Ratcliffe,tempoBackswing,P4,8 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Jess-Ratcliffe,tempoRatio,P4,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,thoraxLateralDrift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,thoraxPeakSpeed,P7,8 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Jess-Ratcliffe,thoraxRotation,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,thoraxRotationSigned,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,trailElbowHeight,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,trailForearmAngle,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,trailKneeFlexion,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,trailKneeFlexion,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,trailWristFlexExt,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
-Jess-Ratcliffe,trailWristFlexExt,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,trunkRise,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
-Jess-Ratcliffe,xFactor,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Jess-Ratcliffe,xFactorStretch,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,armHang,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,balanceHeelToe,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,ballPosition,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,clubPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Chris,clubheadPeakLead,P7,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,clubheadSpeed,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,comOverLeadFoot,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,comOverLeadFoot,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,feetAlignment,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,handPathLoop,P4,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,handSpeed,P1,7 IRON,scalar,1,,,,,Insufficient,1,cv,0
+Chris,headLift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,headLift,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,headPitch,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,headRise,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,headRise,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,headSway,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,headSway,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,headTilt,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,hipDepthButt,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,hipDepthButt,P2,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,hipDepthButt,P3,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,hipDepthButt,P4,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,hipDepthButt,P5,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,hipDepthButt,P6,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,hipDepthButt,P7,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,hipLineTilt,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,impactShaftLean,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,impactShaftLean,P7,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,lagAngle,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,lagAngle,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,leadArmPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Chris,leadArmToTorso,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,leadArmToTorso,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,leadHandWidth,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,leadHandWidth,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,leadHeelLift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,leadHeelLift,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,leadKneeDrift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,leadKneeFlexion,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,leadKneeFlexion,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,leadUpperArmToChest,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,leadUpperArmToChest,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,lm.backSpin,LM,7 IRON,scalar,1,,,,,Insufficient,1,cv,
+Chris,lm.ballSpeed,LM,7 IRON,scalar,1,,,,,Insufficient,1,cv,
+Chris,lm.carryDistance,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Chris,lm.launchAngle,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Chris,lm.launchDirection,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Chris,lm.peakHeight,LM,7 IRON,scalar,1,,,,,Insufficient,1,cv,
+Chris,lm.spinAxis,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Chris,lm.spinRate,LM,7 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Chris,lm.totalDistance,LM,7 IRON,scalar,1,,,,,Insufficient,1,cv,
+Chris,lowPointAhead,P7,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,pelvisLift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,pelvisRotation,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,pelvisRotation,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,pelvisRotationSigned,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,pelvisRotationSigned,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,pelvisSway,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,pelvisThrust,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,plumbBobDistance,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,secondaryAxisTilt,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,shaftAngleVsHorizontal,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,spineForwardBend,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,spineForwardBend,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,spineSideBend,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,stanceWidth,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,stanceWidthMm,P1,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Chris,tempoBackswing,P4,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Chris,tempoRatio,P4,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,thoraxLateralDrift,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,thoraxPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Chris,thoraxRotation,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,thoraxRotation,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,thoraxRotationSigned,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,trailElbowHeight,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,trailElbowHeight,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,trailForearmAngle,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,trailKneeFlexion,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,trailKneeFlexion,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,trailWristFlexExt,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,trailWristFlexExt,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,trunkRise,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Chris,xFactor,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Chris,xFactorStretch,P1,7 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Chris,xFactorStretch,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,armHang,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,balanceHeelToe,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,ballPosition,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,clubPeakSpeed,P7,8 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Jess,clubheadPeakLead,P7,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,clubheadSpeed,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,comOverLeadFoot,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,comOverLeadFoot,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,feetAlignment,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,handPathLoop,P4,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,handSpeed,P1,8 IRON,scalar,1,,,,,Insufficient,1,cv,0
+Jess,headLift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,headLift,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,headPitch,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,headSway,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,headSway,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,headTilt,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,hipLineTilt,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,impactShaftLean,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,impactShaftLean,P7,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,lagAngle,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,lagAngle,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,leadArmToTorso,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,leadArmToTorso,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,leadHandWidth,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,leadHandWidth,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,leadHeelLift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,leadHeelLift,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,leadKneeDrift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,leadKneeFlexion,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,leadKneeFlexion,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,leadUpperArmToChest,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,leadUpperArmToChest,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,lm.attackAngle,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.backSpin,LM,8 IRON,scalar,1,,,,,Insufficient,1,cv,
+Jess,lm.ballSpeed,LM,8 IRON,scalar,1,,,,,Insufficient,1,cv,
+Jess,lm.carryDistance,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.clubPath,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.clubheadSpeed,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.faceToPath,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.launchAngle,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.launchDirection,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.peakHeight,LM,8 IRON,scalar,1,,,,,Insufficient,1,cv,
+Jess,lm.smashFactor,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.spinAxis,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.spinRate,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.strikeLocation,LM,8 IRON,scalar,1,,,,,Insufficient,1,corridor,
+Jess,lm.totalDistance,LM,8 IRON,scalar,1,,,,,Insufficient,1,cv,
+Jess,lowPointAhead,P7,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,lowPointFromAttack,P7,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,pelvisLift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,pelvisRotation,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,pelvisRotationSigned,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,pelvisSway,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,plumbBobDistance,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,secondaryAxisTilt,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,shaftAngleVsHorizontal,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,spineForwardBend,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,spineSideBend,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,stanceWidth,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,stanceWidthMm,P1,8 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Jess,tempoBackswing,P4,8 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Jess,tempoRatio,P4,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,thoraxLateralDrift,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,thoraxPeakSpeed,P7,8 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Jess,thoraxRotation,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,thoraxRotationSigned,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,trailElbowHeight,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,trailForearmAngle,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,trailKneeFlexion,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,trailKneeFlexion,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,trailWristFlexExt,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,0
+Jess,trailWristFlexExt,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,trunkRise,P1,8 IRON,scalar,1,,,,,Insufficient,1,corridor,1
+Jess,xFactor,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Jess,xFactorStretch,P4-P7,8 IRON,trace,1,,,,,Insufficient,1,peakFraction,
 Mark-Liversedge,armHang,P1,7 IRON,scalar,3,0.2589775703432423,0.17675666097309067,-0.08222090937015164,0.053844712726931594,Holding,3,corridor,1
 Mark-Liversedge,armHang,P1,GAP WEDGE,scalar,1,,,,,Insufficient,1,corridor,1
 Mark-Liversedge,balanceHeelToe,P1,7 IRON,scalar,3,0.956046096363151,0.5990100580876166,-0.3570360382755343,0.19603832911094238,Holding,3,corridor,1
@@ -379,176 +379,176 @@ Mark-Liversedge,xFactorStretch,P1,7 IRON,scalar,3,2.362228190003948,3.7926761719
 Mark-Liversedge,xFactorStretch,P1,GAP WEDGE,scalar,1,,,,,Insufficient,1,corridor,0
 Mark-Liversedge,xFactorStretch,P4-P7,7 IRON,trace,3,0.8622767698284086,2.198112554874715,1.3358357850463065,0.32723484374692274,Loosening,3,peakFraction,
 Mark-Liversedge,xFactorStretch,P4-P7,GAP WEDGE,trace,1,,,,,Insufficient,1,peakFraction,
-Nick-Henn,armHang,P1,7 IRON,scalar,4,0.14907906515933783,0.14926829575581876,-0.016797589792418334,0.05081589925070563,Holding,4,corridor,1
-Nick-Henn,balanceHeelToe,P1,7 IRON,scalar,4,0.3230076012751889,0.9057101996818987,0.5719325589894565,0.21046443969251494,Loosening,4,corridor,1
-Nick-Henn,ballBodyDistance,P1,7 IRON,scalar,3,0.014512000245522495,0.0358488733047115,0.021336873059189007,0.009297283858636197,Loosening,3,cv,1
-Nick-Henn,ballPosition,P1,7 IRON,scalar,4,0.3783838409418498,0.21977265772777144,-0.11611006751748075,0.11122335106178008,Holding,4,corridor,1
-Nick-Henn,ballReachExcess,P1,7 IRON,scalar,3,0.18150376071100502,0.2771600489786468,0.0956562882676418,0.08136808320976134,Holding,3,corridor,1
-Nick-Henn,clubPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Nick-Henn,clubheadPeakLead,P7,7 IRON,scalar,3,0,0,0,0,Holding,3,corridor,1
-Nick-Henn,clubheadSpeed,P1,7 IRON,scalar,3,0,0,0,0,Holding,3,corridor,0
-Nick-Henn,comOverLeadFoot,P1,7 IRON,scalar,4,0,0,0.02787137110809451,0.011163140058295681,Loosening,4,corridor,0
-Nick-Henn,comOverLeadFoot,P4-P7,7 IRON,trace,4,0.5849874227626417,5.5084590123647805,4.508338581876037,1.2479989355542718,Loosening,4,peakFraction,
-Nick-Henn,feetAlignment,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,1
-Nick-Henn,handPathLoop,P4,7 IRON,scalar,4,0.37949642849535165,0.4024838837406091,0.018768522081252112,0.1303086451338223,Holding,4,corridor,1
-Nick-Henn,handPlaneCurve,P4-P7,7 IRON,trace,3,0.27082135090709364,0.37245678753827915,0.10163543663118552,0.1137794527384334,Holding,3,peakFraction,
-Nick-Henn,handSpeed,P1,7 IRON,scalar,3,0,0,0,0,Holding,3,cv,0
-Nick-Henn,headLift,P1,7 IRON,scalar,4,0.022427151715375307,0.07667762320661338,0.04433073234219795,0.01803231838589328,Loosening,4,corridor,0
-Nick-Henn,headLift,P4-P7,7 IRON,trace,4,6.441021223623599,7.629972798307997,1.2546249180940188,2.4056043642362335,Holding,4,peakFraction,
-Nick-Henn,headPitch,P1,7 IRON,scalar,4,0.47749963791202316,0.5980714518095092,0.09164559794575505,0.17712957342495034,Holding,4,corridor,1
-Nick-Henn,headRise,P1,7 IRON,scalar,4,0.06594118832236631,0.03769431514638593,-0.0050007347305941075,0.022718427086875156,Holding,4,corridor,0
-Nick-Henn,headRise,P4-P7,7 IRON,trace,2,,,,,Insufficient,2,peakFraction,
-Nick-Henn,headSway,P1,7 IRON,scalar,4,0.02249031079411695,0.10555364217071865,0.07153303258108262,0.023398811055542583,Loosening,4,corridor,0
-Nick-Henn,headSway,P4-P7,7 IRON,trace,4,1.5528814608213621,7.4430481496765,5.361833453648135,1.7217565571935531,Loosening,4,peakFraction,
-Nick-Henn,headTilt,P4-P7,7 IRON,trace,4,2.0413070789860366,5.901985311534539,4.499470904230428,1.514969262074907,Loosening,4,peakFraction,
-Nick-Henn,hipDepthButt,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
-Nick-Henn,hipDepthButt,P2,7 IRON,scalar,4,0.23648162397887237,5.062974060689445,4.369094361910436,1.0761035415302724,Loosening,4,corridor,0
-Nick-Henn,hipDepthButt,P3,7 IRON,scalar,4,0.21075187208822302,6.830082887812843,5.986390055514798,1.4504414681133042,Loosening,4,corridor,0
-Nick-Henn,hipDepthButt,P4,7 IRON,scalar,4,0.2507372478820097,4.067439927753479,3.4294021006067847,0.8659367318985538,Loosening,4,corridor,1
-Nick-Henn,hipDepthButt,P5,7 IRON,scalar,4,0.38481297356921795,7.277958750548462,6.20989015715401,1.5473567065080625,Loosening,4,corridor,0
-Nick-Henn,hipDepthButt,P6,7 IRON,scalar,4,0.39069587719045124,3.9708749114693,3.23312104511694,0.8488658003303158,Loosening,4,corridor,0
-Nick-Henn,hipDepthButt,P7,7 IRON,scalar,4,0.4033472863011579,6.965920294474104,5.875163557948037,1.4816447657296812,Loosening,4,corridor,1
-Nick-Henn,hipLineTilt,P1,7 IRON,scalar,4,0.16347000539747442,0,-0.14712300485772697,0.039320276992163755,Tightening,4,corridor,1
-Nick-Henn,impactShaftLean,P4-P7,7 IRON,trace,3,0.6117682718304783,0.3946787302491876,-0.21708954158129073,0.18811392332087817,Holding,3,peakFraction,
-Nick-Henn,impactShaftLean,P7,7 IRON,scalar,3,0,0,0,0,Holding,3,corridor,1
-Nick-Henn,lagAngle,P1,7 IRON,scalar,3,0,0.03114797019240243,0.03114797019240243,0.007341646981081404,Loosening,3,corridor,0
-Nick-Henn,lagAngle,P4-P7,7 IRON,trace,3,1.2394298393781997,1.538869345764394,0.2994395063861943,0.49121253428764766,Holding,3,peakFraction,
-Nick-Henn,leadArmAngularSpeed,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Nick-Henn,leadArmPeakSpeed,P7,7 IRON,scalar,3,0,0,0,0,Holding,3,cv,1
-Nick-Henn,leadArmToTorso,P1,7 IRON,scalar,4,0.12060333522734412,0.11434446107015181,-0.008988886087343894,0.04004750101218529,Holding,4,corridor,0
-Nick-Henn,leadArmToTorso,P4-P7,7 IRON,trace,4,0.9765166426604599,0.8289228886407347,-0.17165612697602706,0.3218842169258691,Holding,4,peakFraction,
-Nick-Henn,leadHandWidth,P1,7 IRON,scalar,4,0,0.5807185612857805,0.47805729837160904,0.12489904595788738,Loosening,4,corridor,0
-Nick-Henn,leadHandWidth,P4-P7,7 IRON,trace,4,1.6959832676772113,0.978092356324289,-0.8959859217856113,0.4857879823029986,Holding,4,peakFraction,
-Nick-Henn,leadHeelLift,P1,7 IRON,scalar,4,0.10596251769655379,0.09952596246803945,-0.00417120961703556,0.034825392069425566,Holding,4,corridor,0
-Nick-Henn,leadHeelLift,P4-P7,7 IRON,trace,4,4.676777712381335,2.2723376130851998,-2.296937941546947,1.3510948752572425,Holding,4,peakFraction,
-Nick-Henn,leadKneeDrift,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
-Nick-Henn,leadKneeFlexion,P1,7 IRON,scalar,4,0.4148490606926553,0.44252658305584763,-0.005635144279327764,0.14915992789248889,Holding,4,corridor,0
-Nick-Henn,leadKneeFlexion,P4-P7,7 IRON,trace,4,0.8318498617270775,1.0842584167877132,0.25966864840498244,0.3313448711793381,Holding,4,peakFraction,
-Nick-Henn,leadUpperArmToChest,P1,7 IRON,scalar,4,0.13050610633300874,0,-0.16905459522155103,0.034286878520516484,Tightening,4,corridor,0
-Nick-Henn,leadUpperArmToChest,P4-P7,7 IRON,trace,4,0.7542740603849789,0.40810058119033055,-0.0842815928914798,0.2351920578697983,Holding,4,peakFraction,
-Nick-Henn,lm.attackAngle,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
-Nick-Henn,lm.backSpin,LM,7 IRON,scalar,3,0.10246667243410475,0.15985579696807262,0.05738912453396787,0.046579161275609716,Holding,3,cv,
-Nick-Henn,lm.ballSpeed,LM,7 IRON,scalar,3,0.043837223575357034,0.03937374047654213,-0.004463483098814905,0.014946295291614455,Holding,3,cv,
-Nick-Henn,lm.carryDistance,LM,7 IRON,scalar,3,0.9754767594772795,2.762883743893675,1.7874069844163956,0.7014649085025745,Loosening,3,corridor,
-Nick-Henn,lm.clubPath,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
-Nick-Henn,lm.clubheadSpeed,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
-Nick-Henn,lm.faceToPath,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
-Nick-Henn,lm.launchAngle,LM,7 IRON,scalar,3,0.36687697223887017,1.1876046875464836,0.8207277153076135,0.29659740593339917,Loosening,3,corridor,
-Nick-Henn,lm.launchDirection,LM,7 IRON,scalar,3,0.8118188174539861,0.9716172222970718,0.15979840484308572,0.315470526860231,Holding,3,corridor,
-Nick-Henn,lm.peakHeight,LM,7 IRON,scalar,3,0.1610834349279512,0.3383319678392877,0.1772485329113365,0.09062439929993454,Holding,3,cv,
-Nick-Henn,lm.smashFactor,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
-Nick-Henn,lm.spinAxis,LM,7 IRON,scalar,3,1.4582490215420834,4.196342832865878,2.738093811323795,1.0631021695142715,Loosening,3,corridor,
-Nick-Henn,lm.spinRate,LM,7 IRON,scalar,3,0.3007157071187611,0.6565078732614871,0.35579216614272596,0.1743670536028987,Loosening,3,corridor,
-Nick-Henn,lm.strikeLocation,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
-Nick-Henn,lm.totalDistance,LM,7 IRON,scalar,3,0.0600140095717095,0.14649204947958386,0.08647803990787437,0.03807204699165271,Loosening,3,cv,
-Nick-Henn,lowPointAhead,P7,7 IRON,scalar,3,0,0,0,0,Holding,3,corridor,1
-Nick-Henn,lowPointFromAttack,P7,7 IRON,scalar,2,,,,,Insufficient,2,corridor,1
-Nick-Henn,pelvisAngularSpeed,P4-P7,7 IRON,trace,2,,,,,Insufficient,2,peakFraction,
-Nick-Henn,pelvisLift,P1,7 IRON,scalar,4,0,0.1520592033223314,0.12008929217778906,0.03256629745218549,Loosening,4,corridor,0
-Nick-Henn,pelvisPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
-Nick-Henn,pelvisRotation,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
-Nick-Henn,pelvisRotation,P4-P7,7 IRON,trace,4,1.3568488028825942,0.5295405304627563,-0.6725612398421266,0.34899473585481744,Holding,4,peakFraction,
-Nick-Henn,pelvisRotationSigned,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
-Nick-Henn,pelvisRotationSigned,P4-P7,7 IRON,trace,4,1.3568488028825942,0.5295405304627563,-0.6725612398421266,0.34899473585481744,Holding,4,peakFraction,
-Nick-Henn,pelvisSway,P1,7 IRON,scalar,4,0.05018479760226322,0,-0.05719168522876328,0.012491727914886152,Tightening,4,corridor,0
-Nick-Henn,pelvisThrust,P4-P7,7 IRON,trace,2,,,,,Insufficient,2,peakFraction,
-Nick-Henn,plumbBobDistance,P1,7 IRON,scalar,4,0,0.3652218473234974,0.36469619250565566,0.09900117009070754,Loosening,4,corridor,1
-Nick-Henn,secondaryAxisTilt,P1,7 IRON,scalar,4,0.31443401174261765,0.24512875998736325,0.003839028509219189,0.0957943807060821,Holding,4,corridor,0
-Nick-Henn,shaftAngleVsHorizontal,P1,7 IRON,scalar,3,0,0.2118642074939075,0.2118642074939075,0.049936872603218586,Loosening,3,corridor,0
-Nick-Henn,shaftLie,P7,7 IRON,scalar,3,3.6726439181075397,2.072801200274567,-1.5998427178329728,1.096424035447677,Holding,3,corridor,1
-Nick-Henn,spineForwardBend,P1,7 IRON,scalar,4,0.10193174548145888,0.07750989554355078,-0.02979944452156015,0.031243516268508367,Holding,4,corridor,1
-Nick-Henn,spineForwardBend,P4-P7,7 IRON,trace,2,,,,,Insufficient,2,peakFraction,
-Nick-Henn,spineSideBend,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
-Nick-Henn,stanceWidth,P1,7 IRON,scalar,4,0.18069358835921334,0.13696149117061068,-0.03469178837097582,0.061660321244804236,Holding,4,corridor,1
-Nick-Henn,stanceWidthMm,P1,7 IRON,scalar,4,0.014862011408471983,0.006975447050381471,-0.005748532755246668,0.004445335767349023,Holding,4,cv,1
-Nick-Henn,swingPlaneCurve,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Nick-Henn,tempoBackswing,P4,7 IRON,scalar,4,0.03844113945532481,0.027648982793155082,-0.041529063824995785,0.014017935705803057,Tightening,4,cv,1
-Nick-Henn,tempoRatio,P4,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,1
-Nick-Henn,thoraxLateralDrift,P1,7 IRON,scalar,4,0,0.07409588269992338,0.09441587976555181,0.02420912109115135,Loosening,4,corridor,1
-Nick-Henn,thoraxPeakSpeed,P7,7 IRON,scalar,4,0.054389709028665516,0.2789777132179167,0.19913531500193105,0.06153048360831292,Loosening,4,cv,1
-Nick-Henn,thoraxRotation,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
-Nick-Henn,thoraxRotation,P4-P7,7 IRON,trace,4,1.8340021977709213,2.409383188197645,0.5553135735201389,0.7277390428871262,Holding,4,peakFraction,
-Nick-Henn,thoraxRotationSigned,P4-P7,7 IRON,trace,4,1.8340021977709213,2.409383188197645,0.5553135735201389,0.7277390428871262,Holding,4,peakFraction,
-Nick-Henn,trailElbowHeight,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
-Nick-Henn,trailElbowHeight,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
-Nick-Henn,trailForearmAngle,P4-P7,7 IRON,trace,4,0.19852978429547102,0.4469083850866448,0.23700498039801646,0.11361266291001859,Loosening,4,peakFraction,
-Nick-Henn,trailKneeFlexion,P1,7 IRON,scalar,4,0.16456632266960172,0.21091973371608536,0.06461589080795124,0.0666804951286275,Holding,4,corridor,1
-Nick-Henn,trailKneeFlexion,P4-P7,7 IRON,trace,4,0.6760729893119104,1.2642141951074235,0.3425894646381765,0.3538954598240832,Holding,4,peakFraction,
-Nick-Henn,trailWristFlexExt,P1,7 IRON,scalar,4,0.2986860845038295,0.35998855659033197,0.08091533773391421,0.10629265339937348,Holding,4,corridor,0
-Nick-Henn,trailWristFlexExt,P4-P7,7 IRON,trace,4,1.1841235436984905,0.592217037146548,-0.24848176169353095,0.4722482590658085,Holding,4,peakFraction,
-Nick-Henn,trunkRise,P1,7 IRON,scalar,4,0,0.17375709353397056,0.1563813841805735,0.036859445735140745,Loosening,4,corridor,1
-Nick-Henn,xFactor,P4-P7,7 IRON,trace,4,1.6578078910195793,2.6413434952427357,0.8504550629995848,0.7406218181592801,Holding,4,peakFraction,
-Nick-Henn,xFactorStretch,P1,7 IRON,scalar,4,4.188176916109664,3.310302185221674,-1.1121425174571042,1.3034559840694824,Holding,4,corridor,0
-Nick-Henn,xFactorStretch,P4-P7,7 IRON,trace,4,2.672943680315054,4.239050967623664,1.7616861707345182,1.185571235858399,Holding,4,peakFraction,
-Paddy-Marriott,armHang,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,balanceHeelToe,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,ballPosition,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,comOverLeadFoot,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,comOverLeadFoot,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,feetAlignment,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,handPathLoop,P4,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,headLift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,headLift,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,headPitch,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,headSway,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,headSway,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,headTilt,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,hipLineTilt,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,leadArmPeakSpeed,P7,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
-Paddy-Marriott,leadArmToTorso,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,leadArmToTorso,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,leadHandWidth,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,leadHandWidth,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,leadHeelLift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,leadKneeDrift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,leadKneeFlexion,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,leadKneeFlexion,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,leadUpperArmToChest,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,leadUpperArmToChest,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,lm.attackAngle,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.backSpin,LM,DRIVER,scalar,1,,,,,Insufficient,1,cv,
-Paddy-Marriott,lm.ballSpeed,LM,DRIVER,scalar,1,,,,,Insufficient,1,cv,
-Paddy-Marriott,lm.carryDistance,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.clubPath,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.clubheadSpeed,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.faceToPath,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.launchAngle,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.launchDirection,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.peakHeight,LM,DRIVER,scalar,1,,,,,Insufficient,1,cv,
-Paddy-Marriott,lm.smashFactor,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.spinAxis,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.spinRate,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.strikeLocation,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
-Paddy-Marriott,lm.totalDistance,LM,DRIVER,scalar,1,,,,,Insufficient,1,cv,
-Paddy-Marriott,lowPointFromAttack,P7,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,pelvisLift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,pelvisPeakSpeed,P7,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
-Paddy-Marriott,pelvisRotation,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,pelvisRotation,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,pelvisRotationSigned,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,pelvisRotationSigned,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,pelvisSway,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,plumbBobDistance,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,secondaryAxisTilt,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,spineForwardBend,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,spineForwardBend,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,spineSideBend,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,stanceWidth,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,stanceWidthMm,P1,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
-Paddy-Marriott,tempoBackswing,P4,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
-Paddy-Marriott,tempoRatio,P4,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,thoraxLateralDrift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,thoraxPeakSpeed,P7,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
-Paddy-Marriott,thoraxRotation,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,thoraxRotation,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,thoraxRotationSigned,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,trailElbowHeight,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,trailForearmAngle,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,trailKneeFlexion,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,trailKneeFlexion,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,trailWristFlexExt,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,trailWristFlexExt,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,trunkRise,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
-Paddy-Marriott,xFactor,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
-Paddy-Marriott,xFactorStretch,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
-Paddy-Marriott,xFactorStretch,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Nick,armHang,P1,7 IRON,scalar,4,0.14907906515933783,0.14926829575581876,-0.016797589792418334,0.05081589925070563,Holding,4,corridor,1
+Nick,balanceHeelToe,P1,7 IRON,scalar,4,0.3230076012751889,0.9057101996818987,0.5719325589894565,0.21046443969251494,Loosening,4,corridor,1
+Nick,ballBodyDistance,P1,7 IRON,scalar,3,0.014512000245522495,0.0358488733047115,0.021336873059189007,0.009297283858636197,Loosening,3,cv,1
+Nick,ballPosition,P1,7 IRON,scalar,4,0.3783838409418498,0.21977265772777144,-0.11611006751748075,0.11122335106178008,Holding,4,corridor,1
+Nick,ballReachExcess,P1,7 IRON,scalar,3,0.18150376071100502,0.2771600489786468,0.0956562882676418,0.08136808320976134,Holding,3,corridor,1
+Nick,clubPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Nick,clubheadPeakLead,P7,7 IRON,scalar,3,0,0,0,0,Holding,3,corridor,1
+Nick,clubheadSpeed,P1,7 IRON,scalar,3,0,0,0,0,Holding,3,corridor,0
+Nick,comOverLeadFoot,P1,7 IRON,scalar,4,0,0,0.02787137110809451,0.011163140058295681,Loosening,4,corridor,0
+Nick,comOverLeadFoot,P4-P7,7 IRON,trace,4,0.5849874227626417,5.5084590123647805,4.508338581876037,1.2479989355542718,Loosening,4,peakFraction,
+Nick,feetAlignment,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,1
+Nick,handPathLoop,P4,7 IRON,scalar,4,0.37949642849535165,0.4024838837406091,0.018768522081252112,0.1303086451338223,Holding,4,corridor,1
+Nick,handPlaneCurve,P4-P7,7 IRON,trace,3,0.27082135090709364,0.37245678753827915,0.10163543663118552,0.1137794527384334,Holding,3,peakFraction,
+Nick,handSpeed,P1,7 IRON,scalar,3,0,0,0,0,Holding,3,cv,0
+Nick,headLift,P1,7 IRON,scalar,4,0.022427151715375307,0.07667762320661338,0.04433073234219795,0.01803231838589328,Loosening,4,corridor,0
+Nick,headLift,P4-P7,7 IRON,trace,4,6.441021223623599,7.629972798307997,1.2546249180940188,2.4056043642362335,Holding,4,peakFraction,
+Nick,headPitch,P1,7 IRON,scalar,4,0.47749963791202316,0.5980714518095092,0.09164559794575505,0.17712957342495034,Holding,4,corridor,1
+Nick,headRise,P1,7 IRON,scalar,4,0.06594118832236631,0.03769431514638593,-0.0050007347305941075,0.022718427086875156,Holding,4,corridor,0
+Nick,headRise,P4-P7,7 IRON,trace,2,,,,,Insufficient,2,peakFraction,
+Nick,headSway,P1,7 IRON,scalar,4,0.02249031079411695,0.10555364217071865,0.07153303258108262,0.023398811055542583,Loosening,4,corridor,0
+Nick,headSway,P4-P7,7 IRON,trace,4,1.5528814608213621,7.4430481496765,5.361833453648135,1.7217565571935531,Loosening,4,peakFraction,
+Nick,headTilt,P4-P7,7 IRON,trace,4,2.0413070789860366,5.901985311534539,4.499470904230428,1.514969262074907,Loosening,4,peakFraction,
+Nick,hipDepthButt,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
+Nick,hipDepthButt,P2,7 IRON,scalar,4,0.23648162397887237,5.062974060689445,4.369094361910436,1.0761035415302724,Loosening,4,corridor,0
+Nick,hipDepthButt,P3,7 IRON,scalar,4,0.21075187208822302,6.830082887812843,5.986390055514798,1.4504414681133042,Loosening,4,corridor,0
+Nick,hipDepthButt,P4,7 IRON,scalar,4,0.2507372478820097,4.067439927753479,3.4294021006067847,0.8659367318985538,Loosening,4,corridor,1
+Nick,hipDepthButt,P5,7 IRON,scalar,4,0.38481297356921795,7.277958750548462,6.20989015715401,1.5473567065080625,Loosening,4,corridor,0
+Nick,hipDepthButt,P6,7 IRON,scalar,4,0.39069587719045124,3.9708749114693,3.23312104511694,0.8488658003303158,Loosening,4,corridor,0
+Nick,hipDepthButt,P7,7 IRON,scalar,4,0.4033472863011579,6.965920294474104,5.875163557948037,1.4816447657296812,Loosening,4,corridor,1
+Nick,hipLineTilt,P1,7 IRON,scalar,4,0.16347000539747442,0,-0.14712300485772697,0.039320276992163755,Tightening,4,corridor,1
+Nick,impactShaftLean,P4-P7,7 IRON,trace,3,0.6117682718304783,0.3946787302491876,-0.21708954158129073,0.18811392332087817,Holding,3,peakFraction,
+Nick,impactShaftLean,P7,7 IRON,scalar,3,0,0,0,0,Holding,3,corridor,1
+Nick,lagAngle,P1,7 IRON,scalar,3,0,0.03114797019240243,0.03114797019240243,0.007341646981081404,Loosening,3,corridor,0
+Nick,lagAngle,P4-P7,7 IRON,trace,3,1.2394298393781997,1.538869345764394,0.2994395063861943,0.49121253428764766,Holding,3,peakFraction,
+Nick,leadArmAngularSpeed,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Nick,leadArmPeakSpeed,P7,7 IRON,scalar,3,0,0,0,0,Holding,3,cv,1
+Nick,leadArmToTorso,P1,7 IRON,scalar,4,0.12060333522734412,0.11434446107015181,-0.008988886087343894,0.04004750101218529,Holding,4,corridor,0
+Nick,leadArmToTorso,P4-P7,7 IRON,trace,4,0.9765166426604599,0.8289228886407347,-0.17165612697602706,0.3218842169258691,Holding,4,peakFraction,
+Nick,leadHandWidth,P1,7 IRON,scalar,4,0,0.5807185612857805,0.47805729837160904,0.12489904595788738,Loosening,4,corridor,0
+Nick,leadHandWidth,P4-P7,7 IRON,trace,4,1.6959832676772113,0.978092356324289,-0.8959859217856113,0.4857879823029986,Holding,4,peakFraction,
+Nick,leadHeelLift,P1,7 IRON,scalar,4,0.10596251769655379,0.09952596246803945,-0.00417120961703556,0.034825392069425566,Holding,4,corridor,0
+Nick,leadHeelLift,P4-P7,7 IRON,trace,4,4.676777712381335,2.2723376130851998,-2.296937941546947,1.3510948752572425,Holding,4,peakFraction,
+Nick,leadKneeDrift,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
+Nick,leadKneeFlexion,P1,7 IRON,scalar,4,0.4148490606926553,0.44252658305584763,-0.005635144279327764,0.14915992789248889,Holding,4,corridor,0
+Nick,leadKneeFlexion,P4-P7,7 IRON,trace,4,0.8318498617270775,1.0842584167877132,0.25966864840498244,0.3313448711793381,Holding,4,peakFraction,
+Nick,leadUpperArmToChest,P1,7 IRON,scalar,4,0.13050610633300874,0,-0.16905459522155103,0.034286878520516484,Tightening,4,corridor,0
+Nick,leadUpperArmToChest,P4-P7,7 IRON,trace,4,0.7542740603849789,0.40810058119033055,-0.0842815928914798,0.2351920578697983,Holding,4,peakFraction,
+Nick,lm.attackAngle,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
+Nick,lm.backSpin,LM,7 IRON,scalar,3,0.10246667243410475,0.15985579696807262,0.05738912453396787,0.046579161275609716,Holding,3,cv,
+Nick,lm.ballSpeed,LM,7 IRON,scalar,3,0.043837223575357034,0.03937374047654213,-0.004463483098814905,0.014946295291614455,Holding,3,cv,
+Nick,lm.carryDistance,LM,7 IRON,scalar,3,0.9754767594772795,2.762883743893675,1.7874069844163956,0.7014649085025745,Loosening,3,corridor,
+Nick,lm.clubPath,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
+Nick,lm.clubheadSpeed,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
+Nick,lm.faceToPath,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
+Nick,lm.launchAngle,LM,7 IRON,scalar,3,0.36687697223887017,1.1876046875464836,0.8207277153076135,0.29659740593339917,Loosening,3,corridor,
+Nick,lm.launchDirection,LM,7 IRON,scalar,3,0.8118188174539861,0.9716172222970718,0.15979840484308572,0.315470526860231,Holding,3,corridor,
+Nick,lm.peakHeight,LM,7 IRON,scalar,3,0.1610834349279512,0.3383319678392877,0.1772485329113365,0.09062439929993454,Holding,3,cv,
+Nick,lm.smashFactor,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
+Nick,lm.spinAxis,LM,7 IRON,scalar,3,1.4582490215420834,4.196342832865878,2.738093811323795,1.0631021695142715,Loosening,3,corridor,
+Nick,lm.spinRate,LM,7 IRON,scalar,3,0.3007157071187611,0.6565078732614871,0.35579216614272596,0.1743670536028987,Loosening,3,corridor,
+Nick,lm.strikeLocation,LM,7 IRON,scalar,2,,,,,Insufficient,2,corridor,
+Nick,lm.totalDistance,LM,7 IRON,scalar,3,0.0600140095717095,0.14649204947958386,0.08647803990787437,0.03807204699165271,Loosening,3,cv,
+Nick,lowPointAhead,P7,7 IRON,scalar,3,0,0,0,0,Holding,3,corridor,1
+Nick,lowPointFromAttack,P7,7 IRON,scalar,2,,,,,Insufficient,2,corridor,1
+Nick,pelvisAngularSpeed,P4-P7,7 IRON,trace,2,,,,,Insufficient,2,peakFraction,
+Nick,pelvisLift,P1,7 IRON,scalar,4,0,0.1520592033223314,0.12008929217778906,0.03256629745218549,Loosening,4,corridor,0
+Nick,pelvisPeakSpeed,P7,7 IRON,scalar,1,,,,,Insufficient,1,cv,1
+Nick,pelvisRotation,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
+Nick,pelvisRotation,P4-P7,7 IRON,trace,4,1.3568488028825942,0.5295405304627563,-0.6725612398421266,0.34899473585481744,Holding,4,peakFraction,
+Nick,pelvisRotationSigned,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
+Nick,pelvisRotationSigned,P4-P7,7 IRON,trace,4,1.3568488028825942,0.5295405304627563,-0.6725612398421266,0.34899473585481744,Holding,4,peakFraction,
+Nick,pelvisSway,P1,7 IRON,scalar,4,0.05018479760226322,0,-0.05719168522876328,0.012491727914886152,Tightening,4,corridor,0
+Nick,pelvisThrust,P4-P7,7 IRON,trace,2,,,,,Insufficient,2,peakFraction,
+Nick,plumbBobDistance,P1,7 IRON,scalar,4,0,0.3652218473234974,0.36469619250565566,0.09900117009070754,Loosening,4,corridor,1
+Nick,secondaryAxisTilt,P1,7 IRON,scalar,4,0.31443401174261765,0.24512875998736325,0.003839028509219189,0.0957943807060821,Holding,4,corridor,0
+Nick,shaftAngleVsHorizontal,P1,7 IRON,scalar,3,0,0.2118642074939075,0.2118642074939075,0.049936872603218586,Loosening,3,corridor,0
+Nick,shaftLie,P7,7 IRON,scalar,3,3.6726439181075397,2.072801200274567,-1.5998427178329728,1.096424035447677,Holding,3,corridor,1
+Nick,spineForwardBend,P1,7 IRON,scalar,4,0.10193174548145888,0.07750989554355078,-0.02979944452156015,0.031243516268508367,Holding,4,corridor,1
+Nick,spineForwardBend,P4-P7,7 IRON,trace,2,,,,,Insufficient,2,peakFraction,
+Nick,spineSideBend,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
+Nick,stanceWidth,P1,7 IRON,scalar,4,0.18069358835921334,0.13696149117061068,-0.03469178837097582,0.061660321244804236,Holding,4,corridor,1
+Nick,stanceWidthMm,P1,7 IRON,scalar,4,0.014862011408471983,0.006975447050381471,-0.005748532755246668,0.004445335767349023,Holding,4,cv,1
+Nick,swingPlaneCurve,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Nick,tempoBackswing,P4,7 IRON,scalar,4,0.03844113945532481,0.027648982793155082,-0.041529063824995785,0.014017935705803057,Tightening,4,cv,1
+Nick,tempoRatio,P4,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,1
+Nick,thoraxLateralDrift,P1,7 IRON,scalar,4,0,0.07409588269992338,0.09441587976555181,0.02420912109115135,Loosening,4,corridor,1
+Nick,thoraxPeakSpeed,P7,7 IRON,scalar,4,0.054389709028665516,0.2789777132179167,0.19913531500193105,0.06153048360831292,Loosening,4,cv,1
+Nick,thoraxRotation,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
+Nick,thoraxRotation,P4-P7,7 IRON,trace,4,1.8340021977709213,2.409383188197645,0.5553135735201389,0.7277390428871262,Holding,4,peakFraction,
+Nick,thoraxRotationSigned,P4-P7,7 IRON,trace,4,1.8340021977709213,2.409383188197645,0.5553135735201389,0.7277390428871262,Holding,4,peakFraction,
+Nick,trailElbowHeight,P1,7 IRON,scalar,4,0,0,0,0,Holding,4,corridor,0
+Nick,trailElbowHeight,P4-P7,7 IRON,trace,1,,,,,Insufficient,1,peakFraction,
+Nick,trailForearmAngle,P4-P7,7 IRON,trace,4,0.19852978429547102,0.4469083850866448,0.23700498039801646,0.11361266291001859,Loosening,4,peakFraction,
+Nick,trailKneeFlexion,P1,7 IRON,scalar,4,0.16456632266960172,0.21091973371608536,0.06461589080795124,0.0666804951286275,Holding,4,corridor,1
+Nick,trailKneeFlexion,P4-P7,7 IRON,trace,4,0.6760729893119104,1.2642141951074235,0.3425894646381765,0.3538954598240832,Holding,4,peakFraction,
+Nick,trailWristFlexExt,P1,7 IRON,scalar,4,0.2986860845038295,0.35998855659033197,0.08091533773391421,0.10629265339937348,Holding,4,corridor,0
+Nick,trailWristFlexExt,P4-P7,7 IRON,trace,4,1.1841235436984905,0.592217037146548,-0.24848176169353095,0.4722482590658085,Holding,4,peakFraction,
+Nick,trunkRise,P1,7 IRON,scalar,4,0,0.17375709353397056,0.1563813841805735,0.036859445735140745,Loosening,4,corridor,1
+Nick,xFactor,P4-P7,7 IRON,trace,4,1.6578078910195793,2.6413434952427357,0.8504550629995848,0.7406218181592801,Holding,4,peakFraction,
+Nick,xFactorStretch,P1,7 IRON,scalar,4,4.188176916109664,3.310302185221674,-1.1121425174571042,1.3034559840694824,Holding,4,corridor,0
+Nick,xFactorStretch,P4-P7,7 IRON,trace,4,2.672943680315054,4.239050967623664,1.7616861707345182,1.185571235858399,Holding,4,peakFraction,
+Paddy,armHang,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,balanceHeelToe,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,ballPosition,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,comOverLeadFoot,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,comOverLeadFoot,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,feetAlignment,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,handPathLoop,P4,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,headLift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,headLift,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,headPitch,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,headSway,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,headSway,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,headTilt,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,hipLineTilt,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,leadArmPeakSpeed,P7,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
+Paddy,leadArmToTorso,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,leadArmToTorso,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,leadHandWidth,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,leadHandWidth,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,leadHeelLift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,leadKneeDrift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,leadKneeFlexion,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,leadKneeFlexion,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,leadUpperArmToChest,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,leadUpperArmToChest,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,lm.attackAngle,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.backSpin,LM,DRIVER,scalar,1,,,,,Insufficient,1,cv,
+Paddy,lm.ballSpeed,LM,DRIVER,scalar,1,,,,,Insufficient,1,cv,
+Paddy,lm.carryDistance,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.clubPath,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.clubheadSpeed,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.faceToPath,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.launchAngle,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.launchDirection,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.peakHeight,LM,DRIVER,scalar,1,,,,,Insufficient,1,cv,
+Paddy,lm.smashFactor,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.spinAxis,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.spinRate,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.strikeLocation,LM,DRIVER,scalar,1,,,,,Insufficient,1,corridor,
+Paddy,lm.totalDistance,LM,DRIVER,scalar,1,,,,,Insufficient,1,cv,
+Paddy,lowPointFromAttack,P7,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,pelvisLift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,pelvisPeakSpeed,P7,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
+Paddy,pelvisRotation,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,pelvisRotation,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,pelvisRotationSigned,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,pelvisRotationSigned,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,pelvisSway,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,plumbBobDistance,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,secondaryAxisTilt,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,spineForwardBend,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,spineForwardBend,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,spineSideBend,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,stanceWidth,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,stanceWidthMm,P1,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
+Paddy,tempoBackswing,P4,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
+Paddy,tempoRatio,P4,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,thoraxLateralDrift,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,thoraxPeakSpeed,P7,DRIVER,scalar,1,,,,,Insufficient,1,cv,1
+Paddy,thoraxRotation,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,thoraxRotation,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,thoraxRotationSigned,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,trailElbowHeight,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,trailForearmAngle,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,trailKneeFlexion,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,trailKneeFlexion,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,trailWristFlexExt,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,trailWristFlexExt,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,trunkRise,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,1
+Paddy,xFactor,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,
+Paddy,xFactorStretch,P1,DRIVER,scalar,1,,,,,Insufficient,1,corridor,0
+Paddy,xFactorStretch,P4-P7,DRIVER,trace,1,,,,,Insufficient,1,peakFraction,

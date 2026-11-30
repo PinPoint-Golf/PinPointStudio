@@ -591,9 +591,9 @@ The wiring exists (`analysis_pipeline.cpp:3050`: Pelvis → Hips, Thorax → Spi
 
 | Golfer (Coaching Lead's coach view) | DTL shoulder-midpoint line, P1 → P4 | Hip → ear-midpoint line, same frames |
 |---|---|---|
-| Nick Henn, 28 swings (holds his spine angle, "rock solid") | −8.2° ± 2.2 | −3.6° ± 2.2 |
+| Nick, 28 swings (holds his spine angle, "rock solid") | −8.2° ± 2.2 | −3.6° ± 2.2 |
 | Mark, 111 swings | −7.4° ± 1.8 | −1.9° ± 1.9 |
-| Jess Ratcliffe, 23 swings (dips going back) | +2.0° ± 1.7 | +5.8° ± 1.8 |
+| Jess, 23 swings (dips going back) | +2.0° ± 1.7 | +5.8° ± 1.8 |
 
 Scored against 0 ± 2.5°, the reading made `loss_of_posture_backswing` fire on every swing Nick hit. The IMUs remove both failure modes: the sensors sit on the segments, so there is no occlusion and no keypoint travel with the turn.
 
@@ -1290,7 +1290,7 @@ Standing rules: the Product Owner judges results before anything is committed; c
 
 ### 17.2 Part K, 15 October 2026: after the library re-analysis
 
-**Run.** The studio was built from `f29f79ec`, then `b4840854`, and ran a metrics-only write-back (reuse path) over the 136 library swings and Nick Henn's 2. None failed, and pose was reused on every swing.
+**Run.** The studio was built from `f29f79ec`, then `b4840854`, and ran a metrics-only write-back (reuse path) over the 136 library swings and Nick's 2. None failed, and pose was reused on every swing.
 - The ledgers were regraded with `regrade_ledger`.
 - `diag_rank_diff` compared the pre-Part-K pack (`cae12914`) with the shipped pack.
 - CSVs: `docs/research/data/ks_model/*_post_reanalysis_20261015.csv`, after the club change and before sharp findings (sharp moves only the display order).
