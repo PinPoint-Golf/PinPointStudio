@@ -209,8 +209,10 @@ Item {
 
     // ── EXAMINED, across: the values in two lanes, above and below ──
     FontMetrics { id: fm; font: bp.roles ? bp.roles.fFigLabel : Qt.application.font }
+    // reads fm.height so the labels are measured again when the figure face arrives: advanceWidth() is a call, which a
+    // binding cannot track, and measured before the face the labels took the host's UI font (PpFitColumns.widest)
     readonly property var valueLabels: {
-        if (!showingValues || vertical) return []
+        if (!showingValues || vertical || !(fm.height > 0)) return []
         const t = texts, L = []
         function add(v, str, lane, pri, tone) { if (str !== undefined && str !== "" && fin(v)) { const p = px(v); if (p >= 0 && p <= len) L.push({ p: p, t: str, lane: lane, pri: pri, tone: tone }) } }
         add(s.med, t.med, 0, 0, "ink"); add(s.lo, t.lo, 0, 1, "ink"); add(s.hi, t.hi, 0, 1, "ink")

@@ -53,7 +53,7 @@ objectNames: `<prefix>Body`, `<prefix>Median`, `<prefix>WhiskerHi`, `<prefix>Whi
 ## States
 - **Screen:** outline and whiskers 1 px, median 1.5 px. **Print** (`style.print`): outline and whiskers `roles.hw`, median 1 px.
 - **Corridor** (across only, when `corridor.known`): the wash between the signal edges (an open side runs to the end), a fault tick at each closed fault line.
-- **Examined, across:** values in two lanes — median, whisker ends and fault lines above; quartiles and corridor edges below; a label that would collide with a more important one in its lane is left out.
+- **Examined, across:** values in two lanes — median, whisker ends and fault lines above; quartiles and corridor edges below; a label that would collide with a more important one in its lane is left out. Each label is measured in `roles.fFigLabel` and measured again when that face arrives, never in the application's UI font, so the labels sit the same on every machine.
 - **Examined, stood up:** PpBoxReading beside the box, ticks from each true height, with the count line.
 - **Marks:** a mark is ringed when `ringed` says so, else when the brush has it picked.
 
