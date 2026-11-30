@@ -53,6 +53,22 @@ SessionStatus Session::status() const
 
 // ── The collection ───────────────────────────────────────────────────────────────────────────────
 
+WriteResult Session::moveTo(const SessionOwner &to, QString *newFolder, bool *released)
+{
+    if (released)
+        *released = false;
+    if (!m_sessions)
+        return { WriteResult::Status::Failed, QStringLiteral("No session repository.") };
+    for (Shot *s : std::as_const(m_shots))
+        if (s && s->hasWriteOut())
+            return { WriteResult::Status::Failed,
+                     QStringLiteral("A swing of this session is still being saved; it was not moved. Try again in a moment.") };
+    if (released)
+        *released = true;
+    emit releasing();   // its views and diagnostics let go first: nothing is written into the old folder after the move
+    return m_sessions->moveToAthlete(m_id, to, newFolder);
+}
+
 Shot *Session::hold(const ShotRef &ref, const std::optional<recording::ShotKind> &kind)
 {
     if (Shot *s = m_shots.value(ref.swingNumber()))

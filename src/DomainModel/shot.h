@@ -112,6 +112,7 @@
 #include <QVector>
 
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <optional>
 
@@ -229,6 +230,10 @@ public:
     void settleCapture();
     bool waitForCapture(MediaWritten *media = nullptr, DocumentWritten *document = nullptr);
     bool captureInFlight() const;   // a half of the first write whose worker has not finished yet
+    // A WRITE OUT (the shot-ownership plan's phase 5: its Session is not moved under one): the first write not delivered
+    // yet, a review edit saved on a worker (SaveLater) not landed yet, or a cache its keeper is writing on a worker now.
+    // Its other writes (a truth, a review edit in line) run on this thread, so none is out while the Session acts here.
+    bool hasWriteOut() const;
     CaptureWait captureWait() const;   // the half last started, waitable after this Shot is gone (CaptureWait)
     // The markup truth (FILE-SHOT-12), written whole; no event (DEC-187: IM-S3-9).
     // `rule`: when an existing truth may be replaced, checked by the store under the session's lock in the same write
@@ -361,6 +366,9 @@ private:
     LabelCorrectionNote                        m_lastCorrection;
     quint64                                    m_latestAsk = 0;
     std::shared_ptr<PendingWrite>              m_pending;   // the first write's half in flight, until delivered
+    // Its writes out on a worker (hasWriteOut): a SaveLater edit from its start to its landing, a cache keeper's write
+    // while it runs. Shared with the jobs, so a job that outlives this Shot still counts down.
+    std::shared_ptr<std::atomic_int>           m_writesOut = std::make_shared<std::atomic_int>(0);
 };
 
 } // namespace pinpoint

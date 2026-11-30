@@ -195,6 +195,13 @@ public:
     QString           reportPrintTarget(const QString &pdfName);
     WriteResult       makeReport(const ReportMake &make);
 
+    // THE MOVE TO ANOTHER GOLFER (SES-T15; the shot-ownership plan's phase 5), asked only by its Athlete (moveSessionTo):
+    // the one caller of SessionRepository::moveToAthlete. Refused while any of its Shots has a write out (Shot::
+    // hasWriteOut), nothing moved; else its views and Shots are let go first (releasing: its diagnostics write what they
+    // kept), then the folder is moved and only its session file's athleteId rewritten — no shot document is (R-UNASSIGNED-4).
+    // `released` says whether it got that far (its Athlete then lets it go, whatever the move's result).
+    WriteResult       moveTo(const SessionOwner &to, QString *newFolder = nullptr, bool *released = nullptr);
+
     // THE CLUB BASELINE FREEZE (refactor step 3.6; OBJ-CLUB-BASELINE, FILE-SESS-04; DEC-46, DEC-172; R-STAMP-4): the
     // session's recorded input, frozen ONCE at first need from the athlete level's computation (AthleteDiagnostics::
     // clubBaselineFor, from the predecessors' summaries), and rewritten ONLY when the file on disk is of an older rule

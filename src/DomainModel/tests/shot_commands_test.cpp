@@ -90,6 +90,9 @@
 //       archived file is back byte for byte, and the marker goes only then
 //   C32 a stub that cannot be read is kept as it is, named, and the session stays archived
 //   C33 a swing whose stub has gone (deleted by hand, lost) is put back from the archive, every file of it
+//   C34 THE MOVE TO A GOLFER GOES THROUGH THE SESSION (SES-T15; the shot-ownership plan's phase 5): refused while a swing's
+//       review edit is still being saved on a worker, nothing moved; through once it has landed — and it rewrites no shot
+//       document: field by field only session.json's athleteId changes; every swing's document and media byte-identical
 //
 //   cmake --build build/tests --target shot_commands_test -j 6
 //   ctest --test-dir build/tests -R '^shot_commands_test$' --output-on-failure
@@ -2421,6 +2424,72 @@ static void lostStubComesBack()
           bytesOf(aF + QStringLiteral("/truth.json")) == truth && !SessionArchiver::isArchived(ar.sessionDir));
 }
 
+// C34 (header).
+static void moveGoesThroughTheSession()
+{
+    std::printf("\nC34: a session moved to a golfer goes through its Session, and rewrites only its athleteId\n");
+    Rig rig;
+    WriteResult made;
+    Athlete *u = rig.athletes->unassigned(/*create=*/true, &made);
+    Session *s = u ? u->startSession(kSwing, kPat) : nullptr;
+    Shot *shot = s ? shotWithDocument(s, rig) : nullptr;
+    const QString swingDir = shot ? rig.recordings->swingFolder(shot->ref()) : QString();
+    {
+        QFile media(swingDir + QStringLiteral("/Face-On.mp4"));   // its video beside the document
+        if (media.open(QIODevice::WriteOnly)) media.write(QByteArray(4096, 'v'));
+    }
+    check(QStringLiteral("C34 setup: a session with no golfer chosen, a swing with its document and video, ended"),
+          shot && QFileInfo::exists(swingDir + QStringLiteral("/Face-On.mp4")) && s->end().ok());
+    if (!shot) return;
+    const SessionId id   = s->id();
+    const QString   from = s->entry()->folder;
+
+    // The golfer's review edit saved on a worker (the panel's SaveLater), queued behind other work: the move waits for it.
+    QThreadPool pool;
+    pool.setMaxThreadCount(1);
+    QSemaphore busy;
+    pool.start([&busy] { busy.acquire(); });
+    int saved = 0;
+    shot->setShotIntent(QStringLiteral("draw"), false, SaveLater{ &pool, [&saved](const WriteResult &) { ++saved; } });
+    QString moved;
+    const WriteResult refused = u->moveSessionTo(id, *rig.athlete, &moved);
+    check(QStringLiteral("C34a refused while the swing's edit is still being saved: nothing moved, the session as it was"),
+          !refused.ok() && QFileInfo::exists(from) && moved.isEmpty() && u->loadedSession(id) == s
+              && refused.error.contains(QStringLiteral("still being saved")));
+    busy.release();
+    check(QStringLiteral("C34b the edit lands"), waitFor([&saved] { return saved == 1; }));
+
+    // What every file holds before the move (relative to the session's folder).
+    QMap<QString, QByteArray> before;
+    QDirIterator it(from, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString p = it.next();
+        before.insert(QDir(from).relativeFilePath(p), bytesOf(p));
+    }
+    const WriteResult r = u->moveSessionTo(id, *rig.athlete, &moved);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(QStringLiteral("C34c …then it moves, into the golfer's folder"),
+          r.ok() && !QFileInfo::exists(from) && QDir::cleanPath(QFileInfo(moved).path()) == QDir::cleanPath(rig.athlete->folder()));
+    QMap<QString, QByteArray> after;
+    QDirIterator at(moved, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (at.hasNext()) {
+        const QString p = at.next();
+        after.insert(QDir(moved).relativeFilePath(p), bytesOf(p));
+    }
+    QJsonObject fileBefore = QJsonDocument::fromJson(before.take(QStringLiteral("session.json"))).object();
+    QJsonObject fileAfter  = QJsonDocument::fromJson(after.take(QStringLiteral("session.json"))).object();
+    const bool renamed = fileAfter.value(QStringLiteral("athleteId")).toString() == rig.athlete->id().toString()
+                         && fileBefore.value(QStringLiteral("athleteId")).toString() != fileAfter.value(QStringLiteral("athleteId")).toString();
+    fileBefore.remove(QStringLiteral("athleteId"));
+    fileAfter.remove(QStringLiteral("athleteId"));
+    check(QStringLiteral("C34d session.json: field by field only its athleteId changed (to the golfer's)"),
+          renamed && fileBefore == fileAfter && !fileAfter.isEmpty());
+    check(QStringLiteral("C34e every other file — the swing's document and its video — byte-identical"),
+          !before.isEmpty() && before == after && before.contains(QStringLiteral("swing_0001/Face-On.mp4")));
+    Session *there = rig.athlete->sessionAt(moved);
+    check(QStringLiteral("C34f the golfer holds it, under the same id"), there && there->id() == id && !u->loadedSession(id));
+}
+
 int main(int argc, char **argv)
 {
     // ppSettings() is IniFormat/UserScope: pointed at a scratch folder before the first QSettings (never the live INI).
@@ -2457,6 +2526,7 @@ int main(int argc, char **argv)
     restoreStoppedPartWay();
     unreadableStubStaysArchived();
     lostStubComesBack();
+    moveGoesThroughTheSession();
     std::printf("\n%s: %d of %d checks failed\n", g_fail ? "FAIL" : "PASS", g_fail, g_run);
     return g_fail ? 1 : 0;
 }

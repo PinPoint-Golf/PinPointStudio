@@ -183,9 +183,12 @@ void Shot::saveReviewLater(const ReviewEdit &edit, Event event, const char *comm
     const ShotRef        ref  = m_ref;
     const QPointer<Shot> self(this);
     const auto           done = later.done;
-    later.pool->start([repo, ref, edit, event, command, self, done, note]() {
+    const std::shared_ptr<std::atomic_int> out = m_writesOut;
+    ++*out;   // out from now until it has landed (hasWriteOut)
+    later.pool->start([repo, ref, edit, event, command, self, done, note, out]() {
         const WriteResult w = repo ? repo->editReview(ref, edit) : noDoor();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, w, edit, event, command, done, note, ref]() {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, w, edit, event, command, done, note, ref, out]() {
+            --*out;
             if (self) {
                 if (note && w.ok())
                     self->m_lastCorrection = *note;
@@ -472,6 +475,11 @@ void Shot::deliverWithoutShot(const std::shared_ptr<PendingWrite> &pending)
         land(nullptr);
 }
 
+bool Shot::hasWriteOut() const
+{
+    return m_pending != nullptr || m_writesOut->load() > 0;
+}
+
 bool Shot::captureInFlight() const
 {
     if (!m_pending)
@@ -671,8 +679,11 @@ ShotCacheKeeper Shot::cacheKeeper() const
 {
     RecordingRepository *repo = m_doors.recordings;
     const ShotRef        ref  = m_ref;
-    return [repo, ref](const ShotCaches &caches) {
+    const std::shared_ptr<std::atomic_int> out = m_writesOut;
+    return [repo, ref, out](const ShotCaches &caches) {
+        ++*out;   // a write out while it runs (hasWriteOut)
         keepCaches(repo, ref, caches, RecordingRepository::CacheLockWait::Brief);
+        --*out;
     };
 }
 

@@ -440,13 +440,23 @@ WriteResult Athlete::moveSessionTo(const SessionId &id, Athlete &to, QString *ne
                  QStringLiteral("%1's record was saved by a newer PinPoint Studio.").arg(to.record().name) };
     if (Session *s = m_loaded.value(id); s && s->inProgress())
         return refused(QStringLiteral("The session is still in progress; end it before moving it."));   // P3
-    // Released FIRST (its diagnostics write what they kept and cancel their waiting jobs: §4.4 steps 8–9), so nothing is
-    // written into the old folder after the move; a refused move only means the session is loaded again when next asked.
-    if (Session *s = m_loaded.take(id)) {
-        emit s->releasing();
+    // THROUGH ITS SESSION (Session::moveTo, the one caller of the repository's move): refused while a Shot of it has a
+    // write out; else it is released FIRST (its diagnostics write what they kept and cancel their waiting jobs: §4.4 steps
+    // 8–9), so nothing is written into the old folder after the move. A session not loaded has no Shot and no view: a
+    // Session of the moment moves it (nothing loaded, nothing fired). A refused move only means the session is loaded again
+    // when next asked.
+    WriteResult r;
+    if (Session *s = m_loaded.value(id)) {
+        bool released = false;
+        r = s->moveTo(to.sessionOwner(), newFolder, &released);
+        if (!released)
+            return r;   // a write out: nothing moved, the session as it was
+        m_loaded.remove(id);
         s->deleteLater();   // a view still bound to it reads a live object until the event loop runs
+    } else {
+        Session moment(this, m_sessions, m_shotDoors, id, /*startedHere=*/false, /*onDemand=*/false);
+        r = moment.moveTo(to.sessionOwner(), newFolder);
     }
-    const WriteResult r = m_sessions->moveToAthlete(id, to.sessionOwner(), newFolder);
     if (!r.ok())
         return r;
     ppInfo() << "[Athlete] session moved:" << id.toString() << "from" << m_id.toString() << "to" << to.id().toString();
