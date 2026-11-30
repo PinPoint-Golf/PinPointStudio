@@ -49,12 +49,13 @@
 
 using namespace pinpoint::analysis;
 
-// The model browser's folder read of a swing's grid (corridor_grid_read.h says why it exists and who calls it): the read
-// and the sidecar are the door's.
+// The model browser's folder read of a swing's grid (corridor_grid_read.h says why it exists and who calls it): the read is
+// the door's, and writes nothing (a sidecar is its shot's Shot's to keep: the shot-ownership plan's phase 5).
 pinpoint::analysis::SwingPhaseGrid pinpoint::diagmodel::readPhaseGrid(const QString &swingDir, bool writeSidecar,
                                                                      const pinpoint::analysis::PhaseGridConfig &cfg)
 {
-    return pinpoint::PhaseGridStore::read(swingDir, pinpoint::sidecarPolicyOf(writeSidecar), cfg);
+    return pinpoint::PhaseGridStore::read(swingDir, writeSidecar ? pinpoint::SidecarPolicy::ParseNoWrite
+                                                                 : pinpoint::SidecarPolicy::CachedOnly, cfg);
 }
 
 namespace {
@@ -8563,8 +8564,8 @@ void ModelBrowser::setCurrentSwingDir(const QString &dir)
     // or whose guard is stale — which is EVERY swing that has just been re-analysed, the exact ones
     // an author is looking at — would answer "no readings" indistinguishably from a swing that
     // genuinely carries none. So the parse is allowed to happen, and it happens on a worker where a
-    // one-second stall costs a spinner instead of a frozen panel. The sidecar it writes then makes
-    // every later look at the same swing free.
+    // one-second stall costs a spinner instead of a frozen panel. The sidecar the Shot keeps from it
+    // (Shot::phaseGridReader) then makes every later look at the same swing free.
     const QString dirCopy = m_swingDir;
     m_swingLoading = true;
     emit currentSwingChanged();

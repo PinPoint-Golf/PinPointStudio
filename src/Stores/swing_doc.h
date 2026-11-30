@@ -440,16 +440,16 @@ public:
     // Cheap per-swing summary for the session picker. Prefers <swingDir>/swing_summary.json
     // (a few hundred bytes), validating its source{size,mtime_ms} against the real
     // swing.json; on a miss or a stale guard it falls back to the full readSwingJson()
-    // parse and — when writeSidecar is true — writes the sidecar so the next read is cheap.
+    // parse when writeSidecar is true. IT WRITES NOTHING (the shot-ownership plan's phase 5): the
+    // sidecar a parse rebuilt is its shot's to keep, through its Shot (summarySidecarBody, below,
+    // handed back by RecordingRepository::readSummary and written by RecordingRepository::writeShotCaches).
     //
     // Pass writeSidecar=false on any GUI-thread path that must never fat-parse: the caller
     // then gets ok=false for an un-indexed swing and renders it without detail, rather than
     // stalling. The sidecar is pure cache — always safe to delete, always regenerable.
     //
     // The SidecarPolicy form (src/Vocabulary/Common/sidecar_policy.h; refactor 3.7-0 split the one bool): the bool is
-    // CachedOnly (false) or ParseAndWrite (true), as above; ParseNoWrite derives the summary from the
-    // document on a miss or a stale guard exactly as ParseAndWrite does, but writes no sidecar — the
-    // parallel run's firing reader, which must leave every file of the session to its one writer.
+    // CachedOnly (false) or ParseAndWrite (true), as above; ParseNoWrite and ParseAndWrite read alike here.
     // (A .ppsw's own block is never written back by any policy: see the reader.)
     //
     // `parsed`, when given, is where a fallback parse comes from (SwingStore::LazyDocument, #142): a
@@ -459,13 +459,17 @@ public:
     static SwingSummary readSwingSummary(const QString &swingDir, SidecarPolicy policy,
                                          SwingStore::LazyDocument *parsed = nullptr);
 
-    // Derive a summary from an already-parsed shot and write its sidecar. Called where a
-    // fat parse has happened anyway (session load), so indexing costs nothing extra.
-    static bool writeSwingSummary(const PersistedShot &shot, QString *error = nullptr);
-    // A summary a reader parsed, indexed as the JSON-era sidecar (swing_summary.json; a .ppsw carries its summary inside,
-    // so nothing is written for one). For a reader that read with ParseNoWrite and writes the index itself, under the
-    // session's lock (SwingStoreFiringReader; refactor 3.8-ii, R1-m6).
-    static bool writeSummarySidecar(const SwingSummary &summary, QString *error = nullptr);
+    // The JSON-era sidecar's body for a summary a reader parsed (its `source` guard is added as it is written): what
+    // RecordingRepository::readSummary and the firing reader hand back in ShotCaches::summary. Empty when !ok.
+    static QJsonObject summarySidecarBody(const SwingSummary &summary);
+    // readSwingSummary(ParseNoWrite or, with `parse` false, CachedOnly), and when it had to parse a JSON-era document,
+    // that summary's sidecar handed back in `rebuilt` (its body, stamped by the parse) for the shot's Shot to keep
+    // (Shot::cacheKeeper → RecordingRepository::writeShotCaches; the shot-ownership plan's phase 5). Writes nothing.
+    static SwingSummary readSwingSummaryRebuilding(const QString &swingDir, bool parse, ShotCaches *rebuilt);
+    // That body written as swing_summary.json under the document's CURRENT size and mtime (the caller has checked, under
+    // the session's lock, that the document is still the one parsed); nothing for a .ppsw (true). The one writer is
+    // RecordingRepository::writeShotCaches.
+    static bool writeSummarySidecarBody(const QString &swingDir, const QJsonObject &body, QString *error = nullptr);
     // swing_*/ directories under sessionDir, ascending (swing_0001 .. swing_NNNN).
     static QStringList findSwingDirs(const QString &sessionDir);
     // Most recent session dir in an athlete's folder (Athlete::folder(); never derived from a

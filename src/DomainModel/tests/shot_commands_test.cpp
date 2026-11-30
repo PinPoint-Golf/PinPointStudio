@@ -71,6 +71,9 @@
 //       as HEAD's path (persistReanalysis straight to the repository), for the same result and options
 //   (round 2, CN-2) C15k a session its Athlete already holds is answered from memory: its session.json unreadable,
 //       Athlete::sessionAt still answers the same Session (nothing is read again per row, edit or refresh)
+//   C24 A SHOT'S SIDECARS ARE ITS OWN (the shot-ownership plan's phase 5): reading a JSON-era shot's summary writes nothing
+//       itself; the Shot keeps the sidecar the read rebuilt, never while another writer holds the session's lock, never
+//       with the archive marker there; and the Shot's own read never waits for another writer's lock (C24e)
 //
 //   cmake --build build/tests --target shot_commands_test -j 6
 //   ctest --test-dir build/tests -R '^shot_commands_test$' --output-on-failure
@@ -125,6 +128,8 @@
 #include <atomic>
 #include <cstdio>
 #include <memory>
+#include <thread>
+#include "../../Core/folder_lock.h"
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
 #include "../../Core/tests/refused_file.h"      // pinpoint::test::RefusedFile: a save made to fail on every platform (#244)
 
@@ -1759,6 +1764,104 @@ static void aWriterThatThrowsIsAFailedWrite()
               && !added.contains(ev("EVT-01", third->ref())));
 }
 
+// C24 A SHOT'S SIDECARS ARE ITS OWN, WRITTEN UNDER THE SESSION'S LOCK AND OUTSIDE THE ARCHIVE WINDOW (the shot-ownership
+// plan's phase 5, item 1; FILE-SHOT-09, R-PERS-6): reading a JSON-era shot's summary parses its document, and the summary
+// sidecar that read rebuilt is kept by the Shot — never by the repository's read itself, never while another writer
+// holds the session's lock, never once the session's archive marker is there (the archive thins it, keeping no cache).
+static void sidecarsAreTheShots()
+{
+    std::printf("\nC24: a JSON-era shot's summary sidecar is the Shot's, under the lock and outside the archive window\n");
+    Rig rig;
+    Session *s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+    Shot *held = s ? shotWithDocument(s, rig) : nullptr;
+    Shot *archived = s ? shotWithDocument(s, rig) : nullptr;
+    Shot *plain = s ? shotWithDocument(s, rig) : nullptr;
+    Shot *direct = s ? shotWithDocument(s, rig) : nullptr;
+    check(QStringLiteral("C24 a session with four JSON-era shots"), held && archived && plain && direct);
+    if (!held || !archived || !plain || !direct) return;
+    const auto sidecarOf = [](Shot *shot) { return SwingStore::legacySummaryPath(shot->folder()); };
+    const QString sessionDir = QFileInfo(held->folder()).absolutePath();
+
+    // (a) Another writer (another thread: a hold this thread could join is not another writer) holds the session's lock.
+    {
+        QSemaphore taken, letGo;
+        bool       had = false;
+        std::thread other([&] {
+            FolderLock lock(sessionDir);
+            had = lock.lock(2000) == FolderLock::Result::Acquired;
+            taken.release();
+            letGo.acquire();   // the lock is let go here, before the thread ends (the lock file closed: Windows)
+        });
+        taken.acquire();
+        const bool ok = held->rereadSummary().ok;
+        letGo.release();
+        other.join();
+        check(QStringLiteral("C24a the other writer held the session's lock"), had);
+        check(QStringLiteral("C24a the summary reads while another writer holds the lock"), ok);
+        check(QStringLiteral("C24a …and no sidecar is written under another writer's lock"), !QFile::exists(sidecarOf(held)));
+    }
+    // (b) The session's archive marker is there: the library keeps no cache of a session being, or already, archived.
+    {
+        const QString marker = SessionFiles::archiveMarker(sessionDir);
+        {
+            QFile f(marker);
+            check(QStringLiteral("C24b the archive marker staged"), f.open(QIODevice::WriteOnly) && f.write("{}") == 2);
+        }   // closed before anything reads or renames beside it (Windows)
+        const bool ok = archived->rereadSummary().ok;
+        QFile::remove(marker);
+        check(QStringLiteral("C24b the summary reads with the archive marker there"), ok);
+        check(QStringLiteral("C24b …and no sidecar is written into a session being archived"), !QFile::exists(sidecarOf(archived)));
+    }
+    // (c) Neither: the Shot keeps the sidecar its read rebuilt, so the next list read is cheap.
+    {
+        const bool ok = plain->rereadSummary().ok;
+        check(QStringLiteral("C24c the summary reads"), ok);
+        check(QStringLiteral("C24c …and the Shot keeps the sidecar it rebuilt"), QFile::exists(sidecarOf(plain)));
+    }
+    // (d) The repository's read alone writes nothing: the write is the Shot's.
+    {
+        const bool ok = rig.recordings->readSummary(direct->ref()).ok;
+        check(QStringLiteral("C24d the repository reads the summary"), ok);
+        check(QStringLiteral("C24d …and its read writes no sidecar"), !QFile::exists(sidecarOf(direct)));
+    }
+    // (e) THE GUI THREAD NEVER WAITS FOR A CACHE: the Shot's own read, on its own thread, tries the session's lock once and
+    // does not wait for another writer (the keep's short wait is for a worker's job only). The cache is left for the
+    // next read, which keeps it once the lock is free. Timed against the same read with the lock free (the parse costs
+    // the same both ways): a wait for the lock would add its 250 ms.
+    {
+        Shot *warm  = shotWithDocument(s, rig);
+        Shot *free_ = shotWithDocument(s, rig);
+        Shot *busy  = shotWithDocument(s, rig);
+        check(QStringLiteral("C24e three more JSON-era shots"), warm && free_ && busy);
+        if (!warm || !free_ || !busy) return;
+        (void)warm->rereadSummary();   // the parse's code and the file system warm
+        QElapsedTimer t;
+        t.start();
+        const bool freeOk = free_->rereadSummary().ok;
+        const qint64 freeMs = t.elapsed();
+        QSemaphore taken, letGo;
+        std::thread other([&] {
+            FolderLock lock(sessionDir);
+            (void)lock.lock(2000);
+            taken.release();
+            letGo.acquire();
+        });
+        taken.acquire();
+        t.restart();
+        const bool busyOk = busy->rereadSummary().ok;
+        const qint64 busyMs = t.elapsed();
+        const bool keptWhileHeld = QFile::exists(sidecarOf(busy));
+        letGo.release();
+        other.join();
+        check(QStringLiteral("C24e the Shot's read returns without waiting for another writer's lock (%1 ms held, %2 ms free)")
+                  .arg(busyMs).arg(freeMs),
+              freeOk && busyOk && busyMs < freeMs + 120);
+        check(QStringLiteral("C24e …and keeps no cache while the lock is held"), !keptWhileHeld);
+        check(QStringLiteral("C24e …the next read, with the lock free, keeps it"),
+              busy->rereadSummary().ok && QFile::exists(sidecarOf(busy)));
+    }
+}
+
 int main(int argc, char **argv)
 {
     // ppSettings() is IniFormat/UserScope: pointed at a scratch folder before the first QSettings (never the live INI).
@@ -1785,6 +1888,7 @@ int main(int argc, char **argv)
     phoneOnlyShotKeepsItsFacts();
     firstWriteIsTheShots();
     aWriterThatThrowsIsAFailedWrite();
+    sidecarsAreTheShots();
     std::printf("\n%s: %d of %d checks failed\n", g_fail ? "FAIL" : "PASS", g_fail, g_run);
     return g_fail ? 1 : 0;
 }

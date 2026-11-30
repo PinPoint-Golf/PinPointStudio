@@ -45,7 +45,9 @@
 //   T4          a release with kept but unwritten results writes them first; a load re-asks exactly the shots whose
 //               stamp is stale or that have no result
 //   R           the real reader, headless (§4.4 step 11): the kept findings are fireFindings' on the document's own read;
-//               a store that does not publish the session reads nothing
+//               a store that does not publish the session reads nothing; the read writes nothing and hands back what it
+//               rebuilt, which the shot's Shot keeps only under the session's lock, outside the archive window, and only
+//               for the document it was read from (the shot-ownership plan's phase 5)
 //   Q18         release: a sweep over an athlete's sessions holds at most one at a time; the running session and one in
 //               use are refused; the kept state's size per session is printed (Q-18's measurement, in part)
 //   FN          (refactor 6.3a; DEC-122, R-STAMP-1) the flight check is the shot's derived data: a flight-table edit to one
@@ -271,7 +273,7 @@ struct Rig {
         store.setLockWaitForTest(200);
         store.setOsTrashForTest(false);
         recordings = std::make_unique<SwingStoreRecordingRepository>(store);
-        reader     = std::make_shared<SwingStoreRecordingReader>(store);
+        reader     = std::make_shared<SwingStorePhaseGridReader>(store);   // the app's: with the phase grid's door (P3)
         fake->base = g_grid;
         fake->published = &store;
         fake->recordings = recordings.get();
@@ -680,21 +682,33 @@ static void testRealReader()
     check(QStringLiteral("Re a store that does not publish the session reads nothing (unread, with the reason)"),
           !none.ok && !none.error.isEmpty());
 
-    // R1-m6 (refactor 3.8-ii; REVIEW-e, J-58): a firing read writes the sidecars it rebuilt ONLY under the session's lock
-    // and ONLY with no archive marker, so a job still on a worker when an archive starts never leaves a cache in a swing the
-    // archive is thinning. The read itself is the same either way.
+    // THE READ WRITES NOTHING; ITS SHOT KEEPS WHAT IT REBUILT (the shot-ownership plan's phase 5; R1-m6, refactor 3.8-ii,
+    // REVIEW-e, J-58): a firing read hands the sidecars it rebuilt back (FiringRead::caches), and the shot's Shot keeps
+    // them (Shot::cacheKeeper → RecordingRepository::writeShotCaches) ONLY under the session's lock and ONLY with no
+    // archive marker, so a job still on a worker when an archive starts never leaves a cache in a swing the archive is
+    // thinning. The read itself is the same either way.
     const SwingStoreFiringReader reader(rig.store, *rig.recordings);
+    const SwingStoreFiringReader parallel(rig.store, *rig.recordings, /*writeSidecars=*/false);
     const ShotRef two(s->id(), 2);
     Shot *shot2 = s->shot(two);
     const QString f2 = shot2 ? shot2->folder() : QString();
     const QString sessionDir = QFileInfo(f2).absolutePath();
     const QString grid2 = pinpoint::PhaseGridStore::sidecarPath(f2), sum2 = f2 + QStringLiteral("/swing_summary.json");
     const auto clear = [&] { QFile::remove(grid2); QFile::remove(sum2); };
+    const ShotCacheKeeper keep = shot2 ? shot2->cacheKeeper() : ShotCacheKeeper();
     const analysis::CharacteristicPack &pk = d->snapshot()->inputs.pack->pack();
     clear();
     const FiringRead open = reader.read(two, pk);
-    check(QStringLiteral("Rf outside the archive window the rebuilt sidecars are written (the grid's and the JSON-era summary's)"),
-          open.ok && QFile::exists(grid2) && QFile::exists(sum2));
+    check(QStringLiteral("Rf the read writes nothing, and hands back what it rebuilt (the grid and the JSON-era summary), "
+                         "stamped by the document it parsed"),
+          open.ok && !QFile::exists(grid2) && !QFile::exists(sum2) && open.caches.any() && open.caches.grid
+              && !open.caches.summary.isEmpty() && open.caches.stamp.size == SwingStore::info(f2).size);
+    const FiringRead fromParallel = parallel.read(two, pk);
+    check(QStringLiteral("Rf2 the parallel run's reader (writeSidecars false) hands nothing back"),
+          fromParallel.ok && !fromParallel.caches.any() && !QFile::exists(grid2));
+    keep(open.caches);
+    check(QStringLiteral("Rf3 outside the archive window the Shot keeps them (the grid's and the JSON-era summary's)"),
+          QFile::exists(grid2) && QFile::exists(sum2));
     clear();
     {
         QFile m(SessionFiles::archiveMarker(sessionDir));
@@ -702,6 +716,7 @@ static void testRealReader()
         m.write("{}");
     }
     const FiringRead marked = reader.read(two, pk);
+    keep(marked.caches);
     check(QStringLiteral("Rg with the archive marker there, nothing is written (and the read is the same)"),
           marked.ok && !QFile::exists(grid2) && !QFile::exists(sum2) && json(fireOf(marked, d)) == json(fireOf(open, d)));
     QFile::remove(SessionFiles::archiveMarker(sessionDir));
@@ -715,13 +730,24 @@ static void testRealReader()
     QElapsedTimer waited;
     waited.start();
     const FiringRead locked = reader.read(two, pk);
+    keep(locked.caches);
     const qint64 readMs = waited.elapsed();
     letGo = true;
     holder.join();
     check(QStringLiteral("Rh with the session's lock held by another writer, nothing is written"),
           held && locked.ok && !QFile::exists(grid2) && !QFile::exists(sum2));
-    // the read waits at most its short lock wait (250 ms) for the sidecar, never the lock's own 5 s: under a second
-    check(QStringLiteral("Rh2 …and the read does not wait for that writer (%1 ms, under 1 s)").arg(readMs), readMs < 1000);
+    // the keep waits at most its short lock wait (250 ms) for the sidecar, never the lock's own 5 s: under a second
+    check(QStringLiteral("Rh2 …and the read and the keep do not wait for that writer (%1 ms, under 1 s)").arg(readMs), readMs < 1000);
+    // A document rewritten since the read: its caches are never kept under the new document's guard.
+    {
+        const SwingStore::DocInfo doc = SwingStore::info(f2);
+        QFile f(doc.path);
+        check(QStringLiteral("Ri the document's time moves (a re-analysis)"),
+              f.open(QIODevice::ReadWrite) && f.setFileTime(QDateTime::fromMSecsSinceEpoch(doc.mtimeMs + 5000),
+                                                             QFileDevice::FileModificationTime));
+    }
+    keep(open.caches);
+    check(QStringLiteral("Ri …caches of the document as it was are not kept"), !QFile::exists(grid2) && !QFile::exists(sum2));
 }
 
 // ── Q18: release in a sweep ────────────────────────────────────────────────────────────────────────────────
@@ -1891,7 +1917,8 @@ static void testDayReadings()
 
 // ── P3: the Shot's phase grid through the Recording's reader (platform refactor P-3) ──────────────────────────
 // RecordingReader::phaseGrid(shot, config, policy) over the real store: a swing with and without its sidecar, a stale
-// sidecar under each SidecarPolicy, a reader with no door, a session not open, and the archive window.
+// sidecar under each SidecarPolicy, a reader with no door, a session not open, and the archive window. The reader writes
+// nothing; a grid it parsed under ParseAndWrite is handed back and kept by the shot's Shot (the shot-ownership plan's phase 5).
 static QByteArray gridJson(const analysis::SwingPhaseGrid &g)
 {
     return QJsonDocument(analysis::savePhaseGrid(g, 0, 0)).toJson(QJsonDocument::Compact);
@@ -1933,11 +1960,18 @@ static void testRecordingReaderPhaseGrid()
     const auto noWrite = reader.phaseGrid(ref, cfg, SidecarPolicy::ParseNoWrite);
     check(QStringLiteral("P3d no sidecar, ParseNoWrite: the document's grid, nothing written"),
           noWrite && gridJson(*noWrite) == gridJson(ref0) && noWrite->swingDir == folder && !QFile::exists(sidecar));
-    const auto written = reader.phaseGrid(ref, cfg);   // ParseAndWrite, the default
+    // ParseAndWrite: the reader writes nothing, and hands the grid it parsed back for the shot's Shot to keep (phase 5).
+    ShotCaches rebuilt;
+    const auto written = reader.phaseGrid(ref, cfg, SidecarPolicy::ParseAndWrite, &rebuilt);
     const SwingStore::DocInfo doc = SwingStore::info(folder);
     const QByteArray expected = QJsonDocument(analysis::savePhaseGrid(ref0, doc.size, doc.mtimeMs)).toJson(QJsonDocument::Compact);
-    check(QStringLiteral("P3e no sidecar, ParseAndWrite: the same grid, and the sidecar written under the document's stamp"),
-          written && gridJson(*written) == gridJson(ref0) && fileBytes(sidecar) == expected);
+    check(QStringLiteral("P3e no sidecar, ParseAndWrite: the same grid, nothing written, and the grid handed back under the "
+                         "document's stamp"),
+          written && gridJson(*written) == gridJson(ref0) && !QFile::exists(sidecar) && rebuilt.grid
+              && rebuilt.stamp.size == doc.size && rebuilt.stamp.mtimeMs == doc.mtimeMs);
+    const ShotCacheKeeper keep = shot->cacheKeeper();
+    keep(rebuilt);
+    check(QStringLiteral("P3e2 the Shot keeps it: the sidecar written under the document's stamp"), fileBytes(sidecar) == expected);
 
     // With a current sidecar: served from it, even where parsing is not allowed (so a grid at all is the sidecar's), and
     // the same grid the folder door serves from it.
@@ -1967,11 +2001,15 @@ static void testRecordingReaderPhaseGrid()
         m.open(QIODevice::WriteOnly);
         m.write("{}");
     }
-    const auto marked = reader.phaseGrid(ref, cfg);
-    check(QStringLiteral("P3i stale, ParseAndWrite with the archive marker there: the same grid, nothing written"),
-          marked && gridJson(*marked) == gridJson(ref0) && fileBytes(sidecar) == stale);
+    ShotCaches markedCaches;
+    const auto marked = reader.phaseGrid(ref, cfg, SidecarPolicy::ParseAndWrite, &markedCaches);
+    keep(markedCaches);
+    check(QStringLiteral("P3i stale, ParseAndWrite with the archive marker there: the same grid, nothing kept"),
+          marked && gridJson(*marked) == gridJson(ref0) && fileBytes(sidecar) == stale && markedCaches.grid);
     QFile::remove(SessionFiles::archiveMarker(sessionDir));
-    const auto rewritten = reader.phaseGrid(ref, cfg);
+    ShotCaches again;
+    const auto rewritten = reader.phaseGrid(ref, cfg, SidecarPolicy::ParseAndWrite, &again);
+    keep(again);
     const SwingStore::DocInfo now = SwingStore::info(folder);
     check(QStringLiteral("P3j stale, ParseAndWrite: the same grid, the sidecar rewritten under the document's new stamp"),
           rewritten && gridJson(*rewritten) == gridJson(ref0) && fileBytes(sidecar) != stale
@@ -1983,6 +2021,54 @@ static void testRecordingReaderPhaseGrid()
     const auto none = reader.phaseGrid(ref, cfg);
     check(QStringLiteral("P3k no document: an empty grid, nothing written"), none && none->isEmpty() && !QFile::exists(sidecar));
     QFile::rename(doc.path + QStringLiteral(".away"), doc.path);
+
+    // THROUGH THE SHOT (the shot-ownership plan's phase 5): Shot::phaseGrid keeps the grid it parsed under ParseAndWrite
+    // and writes nothing under ParseNoWrite; the values-only read it hands a worker (phaseGridReader) keeps it the same.
+    QFile::remove(sidecar);
+    const auto viaShotNoWrite = shot->phaseGrid(cfg, SidecarPolicy::ParseNoWrite);
+    check(QStringLiteral("P3l Shot::phaseGrid, ParseNoWrite: the document's grid, nothing written"),
+          viaShotNoWrite && gridJson(*viaShotNoWrite) == gridJson(ref0) && !QFile::exists(sidecar));
+    const auto viaShot = shot->phaseGrid(cfg, SidecarPolicy::ParseAndWrite);
+    const SwingStore::DocInfo atShot = SwingStore::info(folder);
+    check(QStringLiteral("P3m Shot::phaseGrid, ParseAndWrite: the same grid, kept by the Shot under the document's stamp"),
+          viaShot && gridJson(*viaShot) == gridJson(ref0)
+              && fileBytes(sidecar) == QJsonDocument(analysis::savePhaseGrid(ref0, atShot.size, atShot.mtimeMs)).toJson(QJsonDocument::Compact));
+    QFile::remove(sidecar);
+    const Shot::GridRead offThread = shot->phaseGridReader();
+    std::optional<analysis::SwingPhaseGrid> fromWorker;
+    std::thread worker([&] { fromWorker = offThread(cfg); });
+    worker.join();
+    check(QStringLiteral("P3n Shot::phaseGridReader on another thread: the same grid, kept by the Shot"),
+          fromWorker && gridJson(*fromWorker) == gridJson(ref0) && QFile::exists(sidecar));
+
+    // THE GUI THREAD NEVER WAITS FOR A CACHE: Shot::phaseGrid on its own thread tries the session's lock once; with another
+    // writer holding it, it returns the grid without waiting and keeps nothing; the next read, the lock free, keeps it.
+    QFile::remove(sidecar);
+    QElapsedTimer t;
+    t.start();
+    (void)shot->phaseGrid(cfg, SidecarPolicy::ParseAndWrite);   // the lock free: kept
+    const qint64 freeMs = t.elapsed();
+    QFile::remove(sidecar);
+    QSemaphore taken, letGo;
+    std::thread other([&] {
+        FolderLock lock(sessionDir);
+        (void)lock.lock(2000);
+        taken.release();
+        letGo.acquire();
+    });
+    taken.acquire();
+    t.restart();
+    const auto busy = shot->phaseGrid(cfg, SidecarPolicy::ParseAndWrite);
+    const qint64 busyMs = t.elapsed();
+    const bool keptWhileHeld = QFile::exists(sidecar);
+    letGo.release();
+    other.join();
+    check(QStringLiteral("P3o Shot::phaseGrid with another writer holding the lock: the grid, no wait (%1 ms held, %2 ms free)")
+              .arg(busyMs).arg(freeMs),
+          busy && gridJson(*busy) == gridJson(ref0) && busyMs < freeMs + 120);
+    check(QStringLiteral("P3o …and nothing kept while the lock is held"), !keptWhileHeld);
+    (void)shot->phaseGrid(cfg, SidecarPolicy::ParseAndWrite);
+    check(QStringLiteral("P3o …the next read, the lock free, keeps it"), QFile::exists(sidecar));
 }
 
 int main(int argc, char **argv)

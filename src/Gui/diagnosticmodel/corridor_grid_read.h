@@ -30,7 +30,9 @@
 //     grows, a faster way is found then.
 //   - THE GATE COUNT'S FALLBACK (gate_count_reads.h): the count is a sum over the session summaries' `gates` blocks, and
 //     only a session not summarised yet has its swings read here, until its summary is written again.
-// `writeSidecar` true is SidecarPolicy::ParseAndWrite (both callers), false is CachedOnly ("never fat-parse").
+// `writeSidecar` true parses a swing with no current sidecar (both callers), false is CachedOnly ("never fat-parse"). It
+// WRITES NOTHING (the shot-ownership plan's phase 5): a sidecar is written only through its shot's Shot, so a swing read
+// here that no Shot has kept is parsed again next time (the scan is rare).
 //
 // DECLARED HERE, DEFINED IN model_browser.cpp, beside the one include of the door: the architecture allowlist counts that
 // include against model_browser.cpp's A5 line (R11: no line of its own), so this header includes no repository and

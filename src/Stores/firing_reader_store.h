@@ -23,8 +23,8 @@
 //
 // THE READ IS THE OLD ENGINE'S PER-SHOT READ, MOVED, NOT REWRITTEN (that engine was deleted in refactor 5.4b; refactor 3.3 left it
 // there): the document's stamp taken BEFORE the read; no document → not read ("no document yet"); one lazy parse
-// shared by the phase grid (PhaseGridStore::readForMeasures, its sidecar written unless the policy says not) and the summary
-// (readSwingSummary, likewise); the capture instant from clock.wallclock, else the file's mtime; the document released straight after;
+// shared by the phase grid (PhaseGridStore::readForMeasures) and the summary (readSwingSummary), neither writing anything:
+// what a parse rebuilt is handed back (FiringRead::caches) for the shot's Shot to keep (the shot-ownership plan's phase 5); the capture instant from clock.wallclock, else the file's mtime; the document released straight after;
 // the hand and the two integrity facts. Plus the review's shot intent and label corrections, through the swing door
 // (RecordingRepository::readReview, safe from any thread: the document's root alone, never its tracks), so a re-fire
 // costs one read of the shot.
@@ -44,23 +44,11 @@ namespace pinpoint {
 
 class RecordingRepository;
 class SessionRepository;
-struct SwingSummary;
-namespace SwingStore { class LazyDocument; }
-
-// THE SIDECARS A SHOT'S READ REBUILT, WRITTEN ONLY UNDER THE SESSION'S LOCK AND ONLY OUTSIDE THE ARCHIVE WINDOW (refactor
-// 3.8-ii; REVIEW-e R1-m6, J-58): the phase grid (when `grid`) through its file door (PhaseGridStore, FILE-SHOT-07) and the
-// JSON-era summary (when `summary` is ok), each under the guard of the document `parsed` read, and only while that
-// document is still current. Best-effort: a lock not had in a short wait, or an archive marker, writes nothing. The one
-// guarded write of a shot-keyed read: the firing reader's, and the Recording's reader's (SwingStorePhaseGridReader,
-// recording_loader.h; platform refactor P-3).
-void writeShotSidecarsUnderLock(const QString &swingDir, const analysis::SwingPhaseGrid *grid, const SwingSummary *summary,
-                                const SwingStore::LazyDocument &parsed);
-
 class SwingStoreFiringReader final : public FiringReader
 {
 public:
-    // `writeSidecars`: ONLY whether the read may write the phase-grid and summary sidecars it rebuilds (the firing read's
-    // behaviour, a known interim against R-CON-3: CARRY C5). The read ALWAYS parses the document when no current
+    // `writeSidecars`: ONLY whether the read hands back the phase-grid and summary sidecars it rebuilds, for the shot's
+    // Shot to keep (FiringRead::caches; the read itself writes nothing). The read ALWAYS parses the document when no current
     // sidecar serves it — a firing job runs on a worker, never a GUI thread — so true is SidecarPolicy::ParseAndWrite
     // and false is ParseNoWrite (src/Vocabulary/Common/sidecar_policy.h). FALSE for the parallel run (refactor 3.5-ii; §4.9 "in
     // memory only"; pinpoint::parallel::doors, used by the tools and tests since 3.10 deleted the app's switch), so the
@@ -85,10 +73,11 @@ public:
     FiringRead    read(const ShotRef &shot, const analysis::CharacteristicPack &pack) const override;
     DocumentStamp stamp(const ShotRef &shot) const override;
     ShotReview    review(const ShotRef &shot) const override;
-    // The summary's day readings (refactor 5.5d; DEC-74): the grid exactly as read() reads it (its sidecar written, as
-    // read()'s is, only under this reader's policy, the lock and outside the archive window), and the first stream
-    // block's cameras (SwingStore::loadAnalysis: the root chunk, never the tracks).
-    std::optional<analysis::SwingPhaseGrid> phaseGrid(const ShotRef &shot, const analysis::CharacteristicPack &pack) const override;
+    // The summary's day readings (refactor 5.5d; DEC-74): the grid exactly as read() reads it (a grid it parsed handed
+    // back in `rebuilt`, as read()'s caches are, only under this reader's policy), and the first stream block's cameras
+    // (SwingStore::loadAnalysis: the root chunk, never the tracks).
+    std::optional<analysis::SwingPhaseGrid> phaseGrid(const ShotRef &shot, const analysis::CharacteristicPack &pack,
+                                                      ShotCaches *rebuilt = nullptr) const override;
     analysis::SessionCameras                cameras(const ShotRef &shot) const override;
 
 private:

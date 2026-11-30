@@ -31,7 +31,8 @@
 //           over a hand-set one) and a stream arrival (pending element, then the landed file)
 //   Test 7  a launch-monitor-only shot: create, isDeviceOnly, writeAnalysis with no analysis
 //           (rows current → Unchanged; stale → Written, a dry run writes nothing)
-//   Test 8  convert and the JSON-era sidecar
+//   Test 8  convert and the JSON-era sidecar: the read writes none and hands it back; writeShotCaches writes it, and
+//           refuses a document rewritten since the read
 //   Test 9  EVERY WRITE REFUSES A READ-ONLY DOCUMENT (HANDOFF from 1.2's review): a newer document
 //           schema, or a newer analysisContext block, is never rewritten — the bytes are unchanged
 //   Test 10 reanalyseAndPersist / persistReanalysis: the one write-back (the analyzer stubbed below)
@@ -58,6 +59,7 @@
 #include "../swing_store_repository.h"
 #include "../session_store.h"                    // a legacy ShotRef resolves (Test 15)
 #include "../session_files.h"
+#include "../../DomainModel/recording_reader.h"   // ShotCaches (Test 8)
 #include "../athlete_files.h"                   // the owner of a legacy session (Test 20)
 #include "swing_doc_test_writes.h"               // testdoc::ref — the test's folder → ShotRef
 #include "../../DomainModel/session_identity.h"
@@ -548,9 +550,23 @@ void testConvertAndSidecar(RecordingRepository &repo)
 
     const PersistedShot ps = SwingDocReader::readSwingJson(t.path());
     check(ps.ok, "a JSON-era swing reads");
-    check(repo.writeSummarySidecar(testdoc::ref(ps.swingDir), ps).status == WriteResult::Status::Written
+    // THE READ WRITES NOTHING; the summary it parsed comes back for the Shot to keep (the shot-ownership plan's phase 5).
+    ShotCaches rebuilt;
+    const ShotSummary sum = repo.readSummary(testdoc::ref(t.path()), /*parseIfUnindexed=*/true, &rebuilt);
+    check(sum.ok && rebuilt.any() && !rebuilt.summary.isEmpty() && !rebuilt.grid
+              && !QFile::exists(SwingStore::legacySummaryPath(t.path())),
+          "readSummary parses it, writes no sidecar, and hands the summary back stamped");
+    ShotCaches stale = rebuilt;
+    stale.stamp.size += 1;   // a document rewritten since the read
+    check(repo.writeShotCaches(testdoc::ref(t.path()), stale, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Unchanged
+              && !QFile::exists(SwingStore::legacySummaryPath(t.path())),
+          "writeShotCaches refuses caches of a document rewritten since (Unchanged, nothing written)");
+    check(repo.writeShotCaches(testdoc::ref(t.path()), rebuilt, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Written
               && QFile::exists(SwingStore::legacySummaryPath(t.path())),
-          "its summary sidecar is written");
+          "its summary sidecar is written by writeShotCaches");
+    ShotCaches again;
+    check(repo.readSummary(testdoc::ref(t.path()), true, &again).ok && !again.any(),
+          "...and the next read is served by it (nothing to keep)");
 
     const ConversionResult c = repo.convert(testdoc::ref(t.path()), /*deleteJson=*/true);
     check(c.outcome == ConversionResult::Outcome::Converted && c.jsonBytes > 0 && c.ppswBytes > 0,
@@ -562,9 +578,11 @@ void testConvertAndSidecar(RecordingRepository &repo)
     check(repo.convert(testdoc::ref(t.path()), true).outcome == ConversionResult::Outcome::AlreadyConverted, "again: already");
     check(repo.convert(testdoc::ref(QTemporaryDir().path()), true).outcome == ConversionResult::Outcome::NoDocument,
           "no document: NoDocument");
-    check(repo.writeSummarySidecar(testdoc::ref(t.path()), SwingDocReader::readSwingJson(t.path())).status
-              == WriteResult::Status::Unchanged,
-          "a swing.ppsw has no sidecar: Unchanged");
+    check(repo.writeShotCaches(testdoc::ref(t.path()), rebuilt, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Unchanged
+              && !QFile::exists(SwingStore::legacySummaryPath(t.path())),
+          "a swing.ppsw has no sidecar: the old caches are Unchanged, nothing written");
+    ShotCaches none;
+    check(repo.readSummary(testdoc::ref(t.path()), true, &none).ok && !none.any(), "...and a .ppsw read hands none back");
 }
 
 // ── Test 9b (#379 step 15; R-REC-1) ─────────────────────────────────────────────────────────────

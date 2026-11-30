@@ -7,6 +7,7 @@
 #include "swing_doc_test_writes.h"   // the writes, through RecordingRepository (step 1.4)
 #include "../swing_paths.h"
 #include "../swing_store.h"
+#include "../../DomainModel/recording_reader.h"   // ShotCaches: a summary a read rebuilt, kept by its Shot (phase 5)
 #include "../../LaunchMonitor/gcquad_csv_parser.h"
 #include "../../IMU/imu_refusion_check.h"   // ImuRefusionVerdict (header-only)
 #include "../../Analysis/capture_integrity_check.h"   // CaptureIntegrityVerdict (header-only)
@@ -45,6 +46,18 @@ static void check(bool c, const char *label)
     if (!c) ++g_fail;
 }
 static bool near(double a, double b, double tol) { return std::fabs(a - b) <= tol; }
+
+// WHAT THE SHOT DOES WITH A SUMMARY ITS READ REBUILT (the shot-ownership plan's phase 5): readSwingSummary writes nothing
+// under any policy; the repository hands the rebuilt sidecar back (readSwingSummaryRebuilding) and the shot's Shot keeps
+// it (RecordingRepository::writeShotCaches, which also takes the session's lock and checks the stamp: tested in
+// recording_repository_test). Here the store's own write of that body, as the keep makes it.
+static void keepSidecar(const QString &dir)
+{
+    pinpoint::ShotCaches c;
+    pinpoint::SwingDocReader::readSwingSummaryRebuilding(dir, true, &c);
+    if (c.any())
+        pinpoint::SwingDocReader::writeSummarySidecarBody(dir, c.summary);
+}
 
 // The document as it sits on disk — what a re-analysis re-reads and hands back to
 // writeSwingJson as its manifest.
@@ -1168,13 +1181,15 @@ int main()
     }
     const QString sumPath = dirJ + QStringLiteral("/swing_summary.json");
 
-    std::printf("\n=== JSON-era sidecar: written by the first indexing read ===\n");
+    std::printf("\n=== JSON-era sidecar: rebuilt by the first read, kept by its Shot ===\n");
     {
         check(SwingStore::info(dirJ).format == SwingStore::Format::Json, "the store reads it as JSON");
         check(!QFile::exists(sumPath), "no sidecar before anything indexed it");
         const SwingSummary first = SwingDocReader::readSwingSummary(dirJ);
         check(first.ok && !first.fromSidecar, "the first read parses the document");
-        check(QFile::exists(sumPath), "…and writes the sidecar");
+        check(!QFile::exists(sumPath), "…and writes nothing itself (phase 5)");
+        keepSidecar(dirJ);
+        check(QFile::exists(sumPath), "…the sidecar it rebuilt, kept as its Shot keeps it");
 
         QFile f(sumPath);
         if (!f.open(QIODevice::ReadOnly)) return 1;
@@ -1228,7 +1243,9 @@ int main()
                   && rebuilt.thumbnailPath == fat.thumbnailPath
                   && rebuilt.score == fat.score,
               "fat-fallback parity (identical to the sidecar path)");
-        check(QFile::exists(sumPath), "fallback self-heals: sidecar rewritten");
+        check(!QFile::exists(sumPath), "the fallback writes nothing itself");
+        keepSidecar(dirJ);
+        check(QFile::exists(sumPath), "fallback heals when its Shot keeps it: sidecar rewritten");
         check(SwingDocReader::readSwingSummary(dirJ).fromSidecar, "healed sidecar is used next time");
     }
 
@@ -1253,10 +1270,12 @@ int main()
 
         patchSidecar("size", QJsonValue(1.0));
         check(!SwingDocReader::readSwingSummary(dirJ).fromSidecar, "wrong source.size → stale");
+        keepSidecar(dirJ);
         check(SwingDocReader::readSwingSummary(dirJ).fromSidecar,  "…and is rewritten correctly");
 
         patchSidecar("mtime_ms", QJsonValue(1.0));
         check(!SwingDocReader::readSwingSummary(dirJ).fromSidecar, "wrong source.mtime_ms → stale");
+        keepSidecar(dirJ);
         check(SwingDocReader::readSwingSummary(dirJ).fromSidecar,  "…and is rewritten correctly");
 
         // A copy keeps whole seconds (issue #174): the document back at …638000 against a sidecar stamped
@@ -1272,6 +1291,7 @@ int main()
             check(SwingDocReader::readSwingSummary(dirJ).fromSidecar, "a copy to the whole second → still fresh");
             patchSidecar("mtime_ms", QJsonValue(1794051639750.0));
             check(!SwingDocReader::readSwingSummary(dirJ).fromSidecar, "…but a stamp in another second → stale");
+            keepSidecar(dirJ);
             check(SwingDocReader::readSwingSummary(dirJ).fromSidecar,  "…and is rewritten correctly");
         }
 
@@ -1281,7 +1301,7 @@ int main()
     }
 
     // ── Parse without writing (refactor 3.7-0, the D22 fix): the one bool split into SidecarPolicy ─────────────
-    std::printf("\n=== JSON-era sidecar: ParseNoWrite parses a miss or a stale guard and writes nothing ===\n");
+    std::printf("\n=== JSON-era sidecar: ParseNoWrite and ParseAndWrite parse a miss or a stale guard and write nothing ===\n");
     {
         const auto sidecar = [&] {
             QFile f(sumPath);
@@ -1295,8 +1315,9 @@ int main()
         QFile::remove(sumPath);
         SwingDocReader::readSwingSummary(dirJ, SidecarPolicy::ParseNoWrite);
         check(!QFile::exists(sumPath), "…and writes no sidecar");
-        check(SwingDocReader::readSwingSummary(dirJ, SidecarPolicy::ParseAndWrite).ok && QFile::exists(sumPath),
-              "ParseAndWrite indexes it");
+        check(SwingDocReader::readSwingSummary(dirJ, SidecarPolicy::ParseAndWrite).ok && !QFile::exists(sumPath),
+              "ParseAndWrite reads it the same and writes nothing either (phase 5: its Shot keeps it)");
+        keepSidecar(dirJ);
         // Stale: the sidecar's guard no longer the document's.
         {
             QFile f(sumPath);
@@ -1313,8 +1334,10 @@ int main()
         const SwingSummary q = SwingDocReader::readSwingSummary(dirJ, SidecarPolicy::ParseNoWrite);
         check(q.ok && !q.fromSidecar, "stale: ParseNoWrite derives it from the document");
         check(sidecar() == stale, "…and leaves the stale sidecar as it was");
-        check(SwingDocReader::readSwingSummary(dirJ).fromSidecar == false && SwingDocReader::readSwingSummary(dirJ).fromSidecar,
-              "the default (the bool's true) rewrites it, as before");
+        check(SwingDocReader::readSwingSummary(dirJ).fromSidecar == false && sidecar() == stale,
+              "the default (the bool's true) reads past it and leaves it as it was");
+        keepSidecar(dirJ);
+        check(SwingDocReader::readSwingSummary(dirJ).fromSidecar, "…and its Shot's keep rewrites it");
     }
 
     // ── One parse shared with the phase-grid reader (issue #142) ───────────────────────────────
@@ -1334,14 +1357,14 @@ int main()
     {
         QFile::remove(sumPath);
         const SwingSummary own = SwingDocReader::readSwingSummary(dirJ);
-        check(own.ok && !own.fromSidecar && QFile::exists(sumPath), "JSON: its own parse, sidecar written");
+        check(own.ok && !own.fromSidecar && !QFile::exists(sumPath), "JSON: its own parse, nothing written");
 
         QFile::remove(sumPath);
         SwingStore::LazyDocument doc(dirJ);
         check(!doc.root().isEmpty(), "JSON: the other reader parsed first");
         const SwingSummary shared = SwingDocReader::readSwingSummary(dirJ, /*writeSidecar=*/true, &doc);
         check(sameSummary(shared, own), "JSON: the shared parse gives the identical summary");
-        check(QFile::exists(sumPath), "…and indexes it exactly as its own parse did");
+        check(!QFile::exists(sumPath), "…and writes nothing either, as its own parse did");
 
         SwingStore::LazyDocument untouched(dir);
         const SwingSummary blockRead = SwingDocReader::readSwingSummary(dir, /*writeSidecar=*/true, &untouched);
@@ -1389,7 +1412,7 @@ int main()
         const SwingSummary s = SwingDocReader::readSwingSummary(late, /*writeSidecar=*/true, &doc);
         check(s.ok && s.ordinal == SwingDocReader::readSwingJson(dirJ).ordinal && doc.loaded(),
               "second reader: the document is parsed after all, and read");
-        check(QFile::exists(late + QStringLiteral("/swing_summary.json")), "…and indexed");
+        check(!QFile::exists(late + QStringLiteral("/swing_summary.json")), "…and nothing written");
         QDir(late).removeRecursively();
     }
 
@@ -1418,9 +1441,11 @@ int main()
         const SwingSummary s = SwingDocReader::readSwingSummary(moved, /*writeSidecar=*/true, &doc);
         check(s.ok && s.ordinal == oldOrdinal, "the shared (older) parse is what is returned");
         check(!QFile::exists(movedSum), "…but it is NOT indexed under the rewritten document's guard");
-        const SwingSummary fresh = SwingDocReader::readSwingSummary(moved);
-        check(fresh.ok && fresh.ordinal == oldOrdinal + 100 && QFile::exists(movedSum),
-              "the next read parses the new document and indexes that");
+        pinpoint::ShotCaches rebuilt;
+        const SwingSummary fresh = SwingDocReader::readSwingSummaryRebuilding(moved, true, &rebuilt);
+        check(fresh.ok && fresh.ordinal == oldOrdinal + 100 && !QFile::exists(movedSum)
+                  && rebuilt.stamp.size == QFileInfo(movedJson).size(),
+              "the next read parses the new document, writes nothing, and hands its sidecar back under the new stamp");
         QDir(moved).removeRecursively();
     }
 
@@ -1436,6 +1461,8 @@ int main()
         // recreated swing_NNNN dir would otherwise show the previous occupant's data.
         const QString orphanDir = QStringLiteral("/tmp/swingdoc_test_orphan");
         QDir().mkpath(orphanDir);
+        keepSidecar(dirJ);
+        check(QFile::exists(sumPath), "a sidecar to orphan");
         QFile::copy(sumPath, orphanDir + QStringLiteral("/swing_summary.json"));
         check(!SwingDocReader::readSwingSummary(orphanDir).ok, "orphan sidecar → !ok (fail closed)");
         QDir(orphanDir).removeRecursively();
@@ -1512,6 +1539,7 @@ int main()
             check(o.open(QIODevice::WriteOnly) && o.write(SwingStore::toJsonText(jd)) > 0, "a JSON-era stub written");
         }
         const SwingSummary j1 = SwingDocReader::readSwingSummary(dj);
+        keepSidecar(dj);
         const SwingSummary j2 = SwingDocReader::readSwingSummary(dj);
         check(!j1.fromSidecar && j1.legacyClubStub && j2.fromSidecar && j2.legacyClubStub,
               "a JSON-era stub: a stub on the full read and on the sidecar read after it");

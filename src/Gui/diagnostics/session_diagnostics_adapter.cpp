@@ -370,7 +370,7 @@ pinpoint::DiagnosticsDoors pinpoint::appDiagnosticsDoors(WorkPool *pool, WorkRec
     d.pool         = pool;
     d.receiver     = receiver;
     d.ruleData     = ruleData;
-    d.reader       = std::make_shared<SwingStoreFiringReader>(sessions, recordings);   // parses a miss, writes the sidecar
+    d.reader       = std::make_shared<SwingStoreFiringReader>(sessions, recordings);   // parses a miss; its Shot keeps what it rebuilt
     d.persist      = true;
     d.writeSummary = true;   // the catch-up's cut-over (3.7-e): the owner is work_ons.json's one writer too
     d.attach       = &SessionDiagnostics::attach;

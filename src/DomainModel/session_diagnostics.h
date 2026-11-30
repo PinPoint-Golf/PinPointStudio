@@ -214,6 +214,7 @@ struct DayReadingsAsk {
         bool                                         read = false;   // `delivery` and `gates` are known; else read on the lane
         std::optional<analysis::ShotDeliveryReading> delivery;
         std::optional<analysis::ShotGateRecord>      gates;     // the gate counts' record (platform refactor P-3b)
+        ShotCacheKeeper                              keep;      // its Shot's (Shot::cacheKeeper): a grid read here is kept
     };
     std::vector<Shot>                          shots;     // strike order
     std::vector<analysis::ShotAddressReading>  address;   // strike order

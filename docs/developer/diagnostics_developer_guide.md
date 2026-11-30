@@ -1253,7 +1253,8 @@ src/Diagnostics/engine/
                                 shot_direction_bounds.h · wrist_domain_score.h
 src/Vocabulary/Analysis/        phase_grid.h (the phase grid's value types) · sigma_source.h (P-3)
 src/Stores/phase_grid_store.*   swing_phasegrid.json's file door (FILE-SHOT-07); a shot's grid through
-                                RecordingReader::phaseGrid (P-3)
+                                RecordingReader::phaseGrid (P-3); the read writes nothing, the Shot keeps
+                                what it rebuilt (Shot::cacheKeeper → RecordingRepository::writeShotCaches)
 
 src/DomainModel/                the owners: session · shot · session_diagnostics · athlete · athlete_diagnostics ·
                                 rule_data (+ rule_data_repository.h; the store Stores/rule_data_store)

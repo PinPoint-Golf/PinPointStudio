@@ -65,7 +65,10 @@
 //                     its analysis as stored (the root chunk and the metrics, never a per-frame track): what the Shot
 //                     answers its measurements() from. An empty set when there is no document
 //   convert           a JSON-era swing → swing.ppsw, proven before the JSON is deleted
-//   writeSummarySidecar  the JSON-era swing_summary.json cache
+//   writeShotCaches   the shot's caches a read rebuilt (ShotCaches: the phase grid, FILE-SHOT-07, and a JSON-era swing's
+//                     summary, FILE-SHOT-09), written only through the shot's Shot (Shot::cacheKeeper; the shot-ownership
+//                     plan's phase 5): under the session's lock (a short wait: best-effort), never while the archive
+//                     marker is there, and only while the document is still the one the caches were built from
 //   writeArchiveStub  the archive's stub (FILE-SHOT-10): the document thinned to what stays in the
 //                     library, written over the shot's document
 //   writeTruth, truth the video markup's ground truth (FILE-SHOT-12; DEC-83): truth.json (face-on),
@@ -271,6 +274,8 @@ struct AthleteRecordFacts {
     QString dobIso;          // yyyy-MM-dd; "" = unknown (no junior set can be decided)
 };
 
+struct ShotCaches;   // recording_reader.h: what a read rebuilt, for the Shot to keep
+
 class RecordingRepository {
 public:
     virtual ~RecordingRepository() = default;
@@ -315,19 +320,29 @@ public:
 
     virtual WriteResult editReview(const ShotRef &shot, const ReviewEdit &edit) = 0;
     virtual ShotReview  readReview(const ShotRef &shot) = 0;
-    // The shot's summary (above); ok = false when there is no document. `parseIfUnindexed` (readSwingSummary's
-    // writeSidecar): true — a document with no current summary (a JSON-era swing without its sidecar, or a stale
-    // one) is parsed whole and its sidecar written (FILE-SHOT-09; DEC-178 keeps that file until its decision), as
-    // the carousel's session load has always done; false — it answers ok = false instead, for a GUI-thread path
-    // that must never parse a whole document (the row of a shot just captured).
-    virtual ShotSummary readSummary(const ShotRef &shot, bool parseIfUnindexed = true) = 0;
+    // The shot's summary (above); ok = false when there is no document. `parseIfUnindexed`: true — a document with no
+    // current summary (a JSON-era swing without its sidecar, or a stale one) is parsed whole, as the carousel's session
+    // load has always done; false — it answers ok = false instead, for a GUI-thread path that must never parse a whole
+    // document (the row of a shot just captured). THE READ WRITES NOTHING (the shot-ownership plan's phase 5): the
+    // summary sidecar a parse rebuilt (FILE-SHOT-09; DEC-178 keeps that file until its decision) is handed back in
+    // `rebuilt` (when given) for the Shot to keep through writeShotCaches. A read-only repository (a tool's) hands
+    // nothing back.
+    virtual ShotSummary readSummary(const ShotRef &shot, bool parseIfUnindexed = true, ShotCaches *rebuilt = nullptr) = 0;
     // The shot's measurements (above). Any thread; the read is SwingStore's analysis read (6–9 ms a swing).
     virtual analysis::MeasurementSet readMeasurements(const ShotRef &shot) = 0;
 
     virtual ConversionResult convert(const ShotRef &shot, bool deleteJson) = 0;
 
-    // `summary` is the shot as read back (its swingDir is provenance; the shot's folder is the key's).
-    virtual WriteResult writeSummarySidecar(const ShotRef &shot, const PersistedShot &summary) = 0;
+    // THE SHOT'S CACHES (above; ShotCaches, recording_reader.h). Called only through the shot's Shot (its cacheKeeper),
+    // from any thread. Written: Written; nothing to write, the session being archived, the document rewritten since
+    // the caches were built, or a folder where no lock can be made (read-only media): Unchanged; another writer holding
+    // the session past the short wait: Locked; a write that failed: Failed. A cache is best-effort: a refusal costs only
+    // a parse next time.
+    // `wait`: Brief — a job on a worker waits a short while (250 ms) for another writer; None — on the Shot's own thread
+    // (the GUI thread in the app) the lock is tried ONCE and never waited for, so a cache never stalls that thread: held
+    // by another writer, nothing is kept and the next read keeps it (Locked).
+    enum class CacheLockWait { Brief, None };
+    virtual WriteResult writeShotCaches(const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait) = 0;
 
     // The archive's stub over the shot's document (FILE-SHOT-10): `stub` is the whole stub document
     // (the archiver thins it, session_archiver.h). A read-only document is refused like every write.

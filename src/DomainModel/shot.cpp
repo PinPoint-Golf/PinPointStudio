@@ -83,8 +83,12 @@ const ShotSummary &Shot::rereadSummary(bool parseIfUnindexed)
 {
     // The cheap read, through the repository (never the multi-MB analysis). A read that finds no document (capture
     // still writing it, or gone) is not kept: the next ask reads again.
-    m_summary     = m_doors.recordings ? m_doors.recordings->readSummary(m_ref, parseIfUnindexed) : ShotSummary{};
+    // A JSON-era summary the read had to parse is this Shot's to keep (FILE-SHOT-09; phase 5): the read wrote nothing.
+    ShotCaches rebuilt;
+    m_summary     = m_doors.recordings ? m_doors.recordings->readSummary(m_ref, parseIfUnindexed, &rebuilt) : ShotSummary{};
     m_summaryRead = m_summary.ok;
+    if (rebuilt.any())
+        keepNow(rebuilt);   // on this thread: one try at the lock, never a wait
     m_measurementsRead = false;   // the document is the truth: the measurements are read again with it (6.1a)
     return m_summary;
 }
@@ -618,7 +622,58 @@ WriteResult Shot::applyAnalysis(const AnalysisOutcome &outcome, const PersistOpt
 
 std::optional<analysis::SwingPhaseGrid> Shot::phaseGrid(const analysis::PhaseGridConfig &config, SidecarPolicy policy) const
 {
-    return m_doors.reader ? m_doors.reader->phaseGrid(m_ref, config, policy) : std::nullopt;
+    if (!m_doors.reader)
+        return std::nullopt;
+    ShotCaches rebuilt;
+    std::optional<analysis::SwingPhaseGrid> grid =
+        m_doors.reader->phaseGrid(m_ref, config, policy, mayWriteSidecar(policy) ? &rebuilt : nullptr);
+    if (rebuilt.any())
+        keepNow(rebuilt);   // on this thread: one try at the lock, never a wait
+    return grid;
+}
+
+Shot::GridRead Shot::phaseGridReader() const
+{
+    const std::shared_ptr<RecordingReader> reader = m_doors.reader;
+    const ShotRef                          ref    = m_ref;
+    const ShotCacheKeeper                  keep   = cacheKeeper();
+    return [reader, ref, keep](const analysis::PhaseGridConfig &config) -> std::optional<analysis::SwingPhaseGrid> {
+        if (!reader)
+            return std::nullopt;
+        ShotCaches rebuilt;
+        std::optional<analysis::SwingPhaseGrid> grid = reader->phaseGrid(ref, config, SidecarPolicy::ParseAndWrite, &rebuilt);
+        if (rebuilt.any() && keep)
+            keep(rebuilt);
+        return grid;
+    };
+}
+
+// THE SHOT KEEPS ITS OWN CACHES (header). The one caller of RecordingRepository::writeShotCaches. A cache is best-effort:
+// a refusal (archived, rewritten since) is quiet, a held lock or a failed write only logged.
+static void keepCaches(RecordingRepository *repo, const ShotRef &ref, const ShotCaches &caches,
+                       RecordingRepository::CacheLockWait wait)
+{
+    if (!repo || !caches.any())
+        return;
+    const WriteResult w = repo->writeShotCaches(ref, caches, wait);
+    if (w.status == WriteResult::Status::Failed || w.status == WriteResult::Status::Locked)
+        ppInfo() << "[Shot] the caches of" << ref.toString() << "were not kept:" << w.error;
+}
+
+// On a worker (values only, so a job may hold it): a brief wait for another writer is allowed there.
+ShotCacheKeeper Shot::cacheKeeper() const
+{
+    RecordingRepository *repo = m_doors.recordings;
+    const ShotRef        ref  = m_ref;
+    return [repo, ref](const ShotCaches &caches) {
+        keepCaches(repo, ref, caches, RecordingRepository::CacheLockWait::Brief);
+    };
+}
+
+// On this Shot's own thread (the GUI thread in the app): one try at the lock, never a wait.
+void Shot::keepNow(const ShotCaches &caches) const
+{
+    keepCaches(m_doors.recordings, m_ref, caches, RecordingRepository::CacheLockWait::None);
 }
 
 QString Shot::mediaPath(const QString &stream, MediaPart part, QString *error) const

@@ -52,12 +52,18 @@
 
 using namespace pinpoint::analysis;
 
-// THE FOLDER READ OF A SWING'S GRID, as this suite has always called it. The forwarder of that name left the sampler for
-// the model browser (src/Gui/diagnosticmodel/corridor_grid_read.h; B1.14, R11), which this suite does not link: this is
-// the same one line onto the grid's file door, so the cases below read exactly as before.
+// THE FOLDER READ OF A SWING'S GRID, as this suite has always called it, AND THE KEEP OF WHAT IT REBUILT. The grid's file
+// door writes nothing (the shot-ownership plan's phase 5): a grid a read parsed is kept by the shot's Shot, under the stamp
+// of that parse and only while that document is still current (RecordingRepository::writeShotCaches, tested with its lock
+// and archive window in session_diagnostics_test). This suite links no Shot, so `writeSidecar` true makes that keep here,
+// with the door's own write, so the cases below read as before.
 static SwingPhaseGrid readPhaseGrid(const QString &swingDir, bool writeSidecar = true, const PhaseGridConfig &cfg = {})
 {
-    return pinpoint::PhaseGridStore::read(swingDir, pinpoint::sidecarPolicyOf(writeSidecar), cfg);
+    pinpoint::SwingStore::LazyDocument doc(swingDir);
+    const SwingPhaseGrid g = pinpoint::PhaseGridStore::read(swingDir, pinpoint::sidecarPolicyOf(writeSidecar), cfg, &doc);
+    if (writeSidecar && doc.loaded() && doc.stillCurrent())
+        (void)pinpoint::PhaseGridStore::write(swingDir, g, doc.parsedInfo().size, doc.parsedInfo().mtimeMs);
+    return g;
 }
 
 static int  g_fail = 0;
@@ -1122,7 +1128,7 @@ int main()
         LazyDocument docJ(j);
         check(!docJ.root().isEmpty(), "JSON: the other reader parsed first");
         check(same(pinpoint::PhaseGridStore::read(j, pinpoint::SidecarPolicy::ParseAndWrite, {}, &docJ), ownJ), "JSON: the shared parse gives the identical grid");
-        check(QFile::exists(pinpoint::PhaseGridStore::sidecarPath(j)), "...and indexes it exactly as its own parse did");
+        check(!QFile::exists(pinpoint::PhaseGridStore::sidecarPath(j)), "...and the door writes nothing itself (phase 5: its Shot keeps it)");
 
         const QString b = mkSwing("swing_0002");
         check(pinpoint::SwingStore::save(b, swingDoc), ".ppsw: written");
@@ -1130,8 +1136,8 @@ int main()
         QFile::remove(pinpoint::PhaseGridStore::sidecarPath(b));
         LazyDocument docB(b);
         docB.root();
-        check(!ownB.isEmpty() && same(pinpoint::PhaseGridStore::read(b, pinpoint::SidecarPolicy::ParseAndWrite, {}, &docB), ownB) && QFile::exists(pinpoint::PhaseGridStore::sidecarPath(b)),
-              ".ppsw: the shared parse gives the identical grid, indexed");
+        check(!ownB.isEmpty() && same(pinpoint::PhaseGridStore::read(b, pinpoint::SidecarPolicy::ParseAndWrite, {}, &docB), ownB) && !QFile::exists(pinpoint::PhaseGridStore::sidecarPath(b)),
+              ".ppsw: the shared parse gives the identical grid, and writes nothing");
 
         // (b) a corrupt document: nothing read, nothing latched, nothing indexed
         const QString c = mkSwing("swing_0003");
@@ -1155,8 +1161,8 @@ int main()
         check(docR.root().isEmpty() && !docR.loaded(), "first reader: no document yet");
         writeJson(r, QJsonDocument(swingDoc).toJson(QJsonDocument::Compact));
         const SwingPhaseGrid late = pinpoint::PhaseGridStore::read(r, pinpoint::SidecarPolicy::ParseAndWrite, {}, &docR);
-        check(!late.isEmpty() && late.ordinal == 4 && docR.loaded() && QFile::exists(pinpoint::PhaseGridStore::sidecarPath(r)),
-              "second reader: the document is parsed after all, read and indexed");
+        check(!late.isEmpty() && late.ordinal == 4 && docR.loaded() && !QFile::exists(pinpoint::PhaseGridStore::sidecarPath(r)),
+              "second reader: the document is parsed after all, and read (nothing written)");
 
         // (d) a rewrite after the shared parse
         const QString m = mkSwing("swing_0005");
@@ -1210,10 +1216,14 @@ int main()
         const SwingPhaseGrid parsedNoWrite = pinpoint::PhaseGridStore::read(pn, pinpoint::SidecarPolicy::ParseNoWrite);
         check(!parsedNoWrite.isEmpty() && parsedNoWrite.ordinal == 4, "parse-no-write: ParseNoWrite parses the document");
         check(!QFile::exists(pinpoint::PhaseGridStore::sidecarPath(pn)), "parse-no-write: ...and writes no sidecar");
-        const SwingPhaseGrid indexed = pinpoint::PhaseGridStore::read(pn, pinpoint::SidecarPolicy::ParseAndWrite);
+        const SwingPhaseGrid asAndWrite = pinpoint::PhaseGridStore::read(pn, pinpoint::SidecarPolicy::ParseAndWrite);
+        check(!QFile::exists(pinpoint::PhaseGridStore::sidecarPath(pn))
+                  && QJsonDocument(savePhaseGrid(asAndWrite, 1, 1)).toJson() == QJsonDocument(savePhaseGrid(parsedNoWrite, 1, 1)).toJson(),
+              "parse-no-write: the same grid ParseAndWrite builds, and the door writes nothing for it either (phase 5)");
+        const SwingPhaseGrid indexed = readPhaseGrid(pn);
         check(QFile::exists(pinpoint::PhaseGridStore::sidecarPath(pn))
                   && QJsonDocument(savePhaseGrid(indexed, 1, 1)).toJson() == QJsonDocument(savePhaseGrid(parsedNoWrite, 1, 1)).toJson(),
-              "parse-no-write: the same grid ParseAndWrite builds and indexes");
+              "parse-no-write: ...and kept (as the Shot keeps it), the same grid indexed");
         const auto sidecarBytes = [&] {
             QFile f(pinpoint::PhaseGridStore::sidecarPath(pn));
             return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();

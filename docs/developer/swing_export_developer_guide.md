@@ -513,7 +513,7 @@ session into the identity map). Where each caller translates:
 | `PpcpClipFiler` | the folder `onSwingReady` announces |
 | `LaunchMonitorController` | the folder each write is handed (its own allocation's, or a failed camera shot's) |
 | `ReanalysisController` | each queued folder as it starts (GUI thread); the worker reads by the ShotRef |
-| `SessionReviewController` (the JSON-era sidecar) | every swing of the session, on the GUI thread, before the pool threads write |
+| `SessionReviewController` (the JSON-era sidecar) | none since phase 5: each swing's `Shot` through the Session its athlete holds, on the GUI thread; the pool threads call the Shot's keeper |
 | `MarkupController` (the truth) | each queued folder, once |
 | `LibraryConverter` | each folder it walks — over a `SessionStore` of the run's own (it runs on a worker, so it never touches the app's identity map) |
 | `SessionArchiver` (behind `SessionRepository::archive` / `restore`, step 2.6) | each swing of the session it archives or restores — over its `SessionArchiveRun`'s own `SessionStore` (§7, "The archive") |
@@ -532,10 +532,10 @@ never outlives them); it hands them to the callers above.
 | `completeCapture(shot, StreamArrival)` | a phone clip's stream origin, then its file, frames and clock | `PpcpClipFiler` |
 | `writeAnalysis(shot, AnalysisOutcome{analysis, imu, capture}, PersistOptions)` | the re-analysis write-back: the document read fresh (**the empty-document guard**: nothing read → `NoDocument`, nothing written), both verdicts set from this pass (`nullptr` withdraws one), the pose tracks always written. **No analysis** = the launch monitor rows derived again from the recorded reading (a launch-monitor-only shot; `lm_repair`, with `dryRun`) | `Shot::applyAnalysis` (the app's re-analysis write-back, refactor step 3.4b-ii; `persistReanalysis` hands it the outcome), swinglab `--write-back`, `lm_repair`; never `ReanalysisController` itself since step 5.1 (it writes back through the `Shot` only) |
 | `editReview(shot, ReviewEdit)` | merges rating / note / club / `excluded` / `clubOverride` and — IM-S2-3 — `shotIntent` / `labelCorrections` into `review` (an unset field is left alone; the annotations and the two golfer-input keys are removed when set back to none — except with `keepEmptyGolferInput`, which keeps an empty value as the golfer's explicit "none" while `diagnostics.json`'s older copy holds an answer: step 2.5)[^j33] | `ShotListModel`, `SessionArchiver` (restore), `SessionDiagnosticsModel` (shot intent, label corrections: step 2.5) |
-| `readSummary(shot, parseIfUnindexed)` | the shot's summary (`ShotSummary`: what a carousel row shows of it — its number, time, club, video, thumbnail, score, metrics, rating, note, device, warning and the board's annotations), by the cheap read (`SwingDocReader::readSwingSummary`; `parseIfUnindexed` is its `writeSidecar`) — refactor step 3.4b-ii | `Shot::summary` / `rereadSummary` (the carousel's rows over the `Shot`s) |
+| `readSummary(shot, parseIfUnindexed, &rebuilt)` | the shot's summary (`ShotSummary`: what a carousel row shows of it — its number, time, club, video, thumbnail, score, metrics, rating, note, device, warning and the board's annotations), by the cheap read (`SwingDocReader::readSwingSummary`; `parseIfUnindexed` lets it parse a miss) — refactor step 3.4b-ii. **It writes nothing** (the shot-ownership plan's phase 5): a JSON-era summary it parsed comes back in `rebuilt` for the `Shot` to keep | `Shot::summary` / `rereadSummary` (the carousel's rows over the `Shot`s) |
 | `readReview(shot)` | the shot's golfer input on its review (`shotIntent`, `labelCorrections [{family, from, to}]`), from the document's root alone; a document without the keys reads as none, and `hasShotIntent` / `hasLabelCorrections` say whether the review holds each key (absent: the reader falls back to `diagnostics.json`'s older keys until M3) | `SessionDiagnosticsFiles::golferInput` (step 2.5): the diagnostics model, the club baseline's predecessors, the tendencies, the scratch tools |
 | `convert(shot, deleteJson)` | JSON era → `swing.ppsw`, proven first | `LibraryConverter`, `pps_convert_library`, `SessionArchiver` |
-| `writeSummarySidecar(shot, PersistedShot)` | the JSON-era `swing_summary.json` | `SessionReviewController` |
+| `writeShotCaches(shot, ShotCaches, wait)` | the shot's caches a read rebuilt: `swing_phasegrid.json` and a JSON-era `swing_summary.json` (phase 5) — under the session's lock (best-effort: a 250 ms wait on a worker, one try and no wait on the Shot's own thread, so a cache never stalls the GUI), never with the archive marker there, never over a document rewritten since the read (`Unchanged`) | the `Shot` only (`Shot::cacheKeeper`: its summary and grid reads, and the firing, day-reading and review-load jobs it hands its keeper to) |
 | `writeArchiveStub(shot, stub)` | the archive's stub (FILE-SHOT-10) written over the document as given (no summary rebuilt); a read-only document refused, never thinned | `SessionArchiver` |
 | `writeTruth(shot, view, json)`, `truth(shot, view)` | the markup truth (FILE-SHOT-12)[^dec83]: `truth.json` (face-on) / `truth_dtl.json`, written whole through `atomicWrite` (indented, as the markup tool always wrote it; never into a folder that has gone) | `MarkupController` |
 | `backfillAnalysisContext(shot, AthleteRecordFacts, PersistOptions)` | the step-1 backfill (a one-off migration)[^dec34]: writes `analysisContext` into a document with none, from its legacy fields and the record's height and club set; `Unchanged` when it already has a block or the facts add nothing; `dryRun` honoured | `tools/migrate/backfill_analysis_context` |
@@ -713,7 +713,10 @@ Two API details matter:
   parallel run's firing reader (`pinpoint::parallel::doors`), which must leave
   every file of a session to its one writer; `PhaseGridStore::read`
   (`src/Stores/phase_grid_store.h`) takes the same policy. A `.ppsw`'s own summary block is never
-  written back by any policy.
+  written back by any policy. **Since the shot-ownership plan's phase 5 no reader writes a sidecar
+  under any policy**: a read that parsed hands what it rebuilt back (`ShotCaches`), and the shot's
+  `Shot` keeps it (`Shot::cacheKeeper` → `RecordingRepository::writeShotCaches`: the session's lock,
+  no archive marker, the document still the one read). `ParseAndWrite` now means "hand it back to keep".
 - Both the cheap and the full path extract through **one** function
   (`summaryFromRoot`), so they cannot disagree about a score shape, a club
   fallback or a thumbnail name. `SwingSummary::fromSidecar` is provenance the

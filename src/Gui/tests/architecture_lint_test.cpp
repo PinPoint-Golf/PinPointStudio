@@ -1103,7 +1103,7 @@ const QVector<OwnScope> &ownershipScopes()
         { "Gui/monitor/",           { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
         { "Gui/print/",             { "4b",    LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },
         { "Gui/report/",            { "4b",    "4b",      "4b",       "4d",   "4b",    LOCKED } },
-        { "Gui/review/",            { "4c",    LOCKED,    "4c",       LOCKED, LOCKED,  LOCKED } },
+        { "Gui/review/",            { LOCKED,  LOCKED,    "4c",       LOCKED, LOCKED,  LOCKED } },
         { "Gui/session/",           { LOCKED,  LOCKED,    "5",        LOCKED, LOCKED,  LOCKED } },
         { "Gui/settings/",          { "5",     "5",       "5",        LOCKED, LOCKED,  LOCKED } },
         { "Gui/setup/",             { LOCKED,  LOCKED,    LOCKED,     LOCKED, LOCKED,  LOCKED } },

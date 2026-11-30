@@ -4,8 +4,9 @@
 // Two copies of the same two fixtures (live_measure_source_test's lm_7iron and sparse_noclub) are
 // staged as sessions. Session A goes through measure_dump's core; session B through THE SESSION OWNER'S
 // path as the app runs it (refactor 5.3): its firing reader's grid read with the app's policy
-// (PhaseGridStore::readForMeasures, SidecarPolicy::ParseAndWrite — it writes the phase-grid sidecar on a miss, as the app
-// does), fireFindings' LiveMeasureSource over that grid, and NormMeasureSource. Then:
+// (PhaseGridStore::readForMeasures, SidecarPolicy::ParseAndWrite — it parses a miss and writes nothing: the app's Shot
+// keeps the sidecar, the shot-ownership plan's phase 5), fireFindings' LiveMeasureSource over that grid, and
+// NormMeasureSource. Then:
 //
 //   1. every plain measure's value, grade and corridor flag agree, row for row, on both swings;
 //   1b. the shot's readings fireFindings records (ShotRecord's carry, ball speed, smash, … — the owner's own

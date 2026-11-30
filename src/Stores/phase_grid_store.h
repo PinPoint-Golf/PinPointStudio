@@ -55,8 +55,9 @@ QString sidecarPath(const QString &swingDir);
 
 // One swing's grid, preferring the sidecar and falling back to a parse of the swing's document. `policy` says what a
 // miss or a stale sidecar may cost (src/Vocabulary/Common/sidecar_policy.h): CachedOnly never parses (an unindexed swing reads as an
-// empty grid, or the held grid without a missing millisecond span); ParseNoWrite parses and writes nothing;
-// ParseAndWrite parses and indexes (best-effort, unlocked: the folder-keyed readers' write, as before P-3).
+// empty grid, or the held grid without a missing millisecond span); ParseNoWrite and ParseAndWrite parse. IT WRITES NOTHING
+// (the shot-ownership plan's phase 5): a grid it rebuilt is its shot's to keep, through its Shot (ShotCaches;
+// RecordingRepository::writeShotCaches, the one caller of write() below).
 // `parsed`, when given, is the one parse a caller also reading the summary shares (issue #142); null parses on its own.
 // The grid's swingDir is set on every path that returns a grid; the empty grid of a missing document has none.
 analysis::SwingPhaseGrid read(const QString &swingDir, SidecarPolicy policy, const analysis::PhaseGridConfig &cfg = {},
@@ -70,7 +71,8 @@ analysis::SwingPhaseGrid readForMeasures(const QString &swingDir, const std::vec
                                          SwingStore::LazyDocument *parsed = nullptr);
 
 // Index `grid` under the document stamp it was built from (size, mtime): an atomic write into the swing folder, which
-// must already be there (a trashed folder is not re-made). Best-effort: false when it could not be written.
+// must already be there (a trashed folder is not re-made). Best-effort: false when it could not be written. Called by
+// RecordingRepository::writeShotCaches alone, under the session's lock (the shot-ownership plan's phase 5).
 bool write(const QString &swingDir, const analysis::SwingPhaseGrid &grid, qint64 sourceSize, qint64 sourceMtimeMs);
 
 // THE SHOT'S WRIST READINGS for its wrist checkpoint profile (refactor 3.8-ii; DEC-123: fire_findings.h FiringReadings::

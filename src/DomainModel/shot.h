@@ -252,9 +252,24 @@ public:
     // thumbnail (RecordingReader::mediaPath). Empty, *error set, otherwise.
     QString     mediaPath(const QString &stream, MediaPart part, QString *error = nullptr) const;
     // ITS PHASE GRID (FILE-SHOT-07), through its reader (RecordingReader::phaseGrid), for a tool: the Python tools read the
-    // grid only through pp_swingdoc (the owner, 29 Nov 2026: Q8). nullopt when the reader has no phase-grid door.
+    // grid only through pp_swingdoc (the owner, 29 Nov 2026: Q8). nullopt when the reader has no phase-grid door. Under
+    // ParseAndWrite a grid the read had to parse is kept by this Shot (cacheKeeper's write), in line.
     std::optional<analysis::SwingPhaseGrid> phaseGrid(const analysis::PhaseGridConfig &config = {},
                                                       SidecarPolicy policy = SidecarPolicy::ParseNoWrite) const;
+    // The same read, for a job OFF this Shot's thread (the model browser's swing on screen: diagnosticmodel/
+    // shot_grid_door.h): values only (its reader, its repository and its ShotRef; no Shot is held), ParseAndWrite, the
+    // grid it rebuilds kept as phaseGrid's is. Safe from any thread; nullopt when the session has closed since.
+    using GridRead = std::function<std::optional<analysis::SwingPhaseGrid>(const analysis::PhaseGridConfig &config)>;
+    GridRead phaseGridReader() const;
+    // ITS CACHES ARE ITS OWN (FILE-SHOT-07, FILE-SHOT-09; the shot-ownership plan's phase 5, item 1): no reader writes a
+    // sidecar. A read that rebuilt one hands it back (ShotCaches), and this Shot keeps it through its repository
+    // (RecordingRepository::writeShotCaches: under the session's lock, outside the archive window, only while the document
+    // is still the one the caches were built from). summary()/rereadSummary() and phaseGrid() keep theirs in line, ON
+    // THIS THREAD WITH NO WAIT: the session's lock is tried once, and with another writer holding it nothing is kept (the
+    // next read keeps it), so a cache never stalls the GUI thread. A job that reads this shot on a worker (a firing read,
+    // the summary's day readings, the review load's index, phaseGridReader) is handed cacheKeeper(), values only (its
+    // repository and its ShotRef; no Shot is held), whose keep may wait briefly there. Empty with no repository.
+    ShotCacheKeeper cacheKeeper() const;
     // EVT-02 (refactor step 3.4b-ii; DEC-103): re-analysis's write-back through RecordingRepository::writeAnalysis —
     // the pass's analysis and verdicts (a verdict it could not reach withdrawn), or with no analysis a
     // launch-monitor-only shot's rows derived again; the repository's empty-document guard and `options` (Save pose
@@ -285,6 +300,9 @@ private:
     friend class Session;   // P10: made, held and removed by its Session only
     // `kind` known (addShot) or not (a shot listed from disk: read from its document when first asked).
     Shot(const ShotRef &ref, std::optional<recording::ShotKind> kind, const ShotDoors &doors, Session *parent);
+
+    // Keeps the caches a read on this thread rebuilt: one try at the session's lock, never a wait (cacheKeeper's header).
+    void keepNow(const ShotCaches &caches) const;
 
     enum class Event { None, DeclaredClub, ClubCorrected, ReadingExcluded, LabelCorrected, ShotIntent,
                        CaptureCompleted, Reanalysed };

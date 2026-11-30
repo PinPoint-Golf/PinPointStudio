@@ -67,6 +67,10 @@ struct FiringRead {
     // readings so a re-fire costs one read. Resolved against the older copy (J-33) by golfer_input_rules.h's rule,
     // in the job. ok false: the review could not be read (the older copy then stands, as golferInput has it).
     ShotReview review;
+    // WHAT THE READ REBUILT (the shot-ownership plan's phase 5): a phase grid or a JSON-era summary it had to parse, for
+    // the shot's Shot to keep (the job calls the keeper Shot::cacheKeeper handed it). The read itself writes nothing;
+    // a reader whose policy is not ParseAndWrite (the parallel run's, a tool's) hands nothing back.
+    ShotCaches caches;
 };
 
 class FiringReader
@@ -84,12 +88,14 @@ public:
     // THE SUMMARY'S DAY READINGS (refactor 5.5d; DEC-74): what the session's SessionDiagnostics reads of a shot whose kept
     // result came from the file (a fired shot hands its grid over from read()). Any thread; nothing is written.
     //   phaseGrid  the shot's phase grid as read() reads it for `pack` (its sidecar when current, else one parse of the
-    //              document); none when the session is not open or there is no document.
+    //              document); none when the session is not open or there is no document. A grid it had to parse is
+    //              handed back in `rebuilt` (when given, under read()'s rule) for the shot's Shot to keep.
     //   cameras    the cameras its document's streams record, by view; `known` false when no document could be read.
     // A reader that has none (a test double) answers none: the summary then carries no delivery readings or cameras.
-    virtual std::optional<analysis::SwingPhaseGrid> phaseGrid(const ShotRef &shot, const analysis::CharacteristicPack &pack) const
+    virtual std::optional<analysis::SwingPhaseGrid> phaseGrid(const ShotRef &shot, const analysis::CharacteristicPack &pack,
+                                                              ShotCaches *rebuilt = nullptr) const
     {
-        Q_UNUSED(shot) Q_UNUSED(pack)
+        Q_UNUSED(shot) Q_UNUSED(pack) Q_UNUSED(rebuilt)
         return std::nullopt;
     }
     virtual analysis::SessionCameras cameras(const ShotRef &shot) const

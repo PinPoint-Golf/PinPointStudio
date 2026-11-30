@@ -17,11 +17,10 @@
  */
 
 // SwingStorePhaseGridReader::phaseGrid (recording_loader.h; platform refactor P-3): the Recording's reader's phase grid,
-// in a file of its own so only the targets that make this reader link the sampler and the firing reader's store.
+// in a file of its own so only the targets that make this reader link the sampler.
 
 #include "recording_loader.h"
 
-#include "firing_reader_store.h"   // writeShotSidecarsUnderLock: the shot-keyed guarded write
 #include "phase_grid_store.h"      // the phase grid's file door (FILE-SHOT-07)
 #include "swing_store.h"
 #include "../DomainModel/session_repository.h"
@@ -30,7 +29,7 @@ namespace pinpoint {
 
 std::optional<analysis::SwingPhaseGrid> SwingStorePhaseGridReader::phaseGrid(const ShotRef &shot,
                                                                              const analysis::PhaseGridConfig &config,
-                                                                             SidecarPolicy policy)
+                                                                             SidecarPolicy policy, ShotCaches *rebuilt)
 {
     // The folder ONLY through SessionRepository::swingFolder (any thread). "": the session is not open (trashed,
     // released, its library gone) — no door to the shot, so nothing is read.
@@ -38,13 +37,15 @@ std::optional<analysis::SwingPhaseGrid> SwingStorePhaseGridReader::phaseGrid(con
     if (swingDir.isEmpty())
         return std::nullopt;
 
-    // The read itself never writes: a ParseAndWrite's rebuilt grid is indexed below under the session's lock and outside
-    // the archive window, as the firing read's is (R1-m6), never by the unlocked folder-keyed write.
+    // The read never writes (the shot-ownership plan's phase 5): under ParseAndWrite a grid it had to parse is handed
+    // back, stamped by that parse, for the shot's Shot to keep (Shot::phaseGrid, Shot::phaseGridReader).
     SwingStore::LazyDocument parsed(swingDir);
-    const SidecarPolicy readPolicy = mayWriteSidecar(policy) ? SidecarPolicy::ParseNoWrite : policy;
-    analysis::SwingPhaseGrid grid = PhaseGridStore::read(swingDir, readPolicy, config, &parsed);
-    if (mayWriteSidecar(policy) && parsed.loaded())
-        writeShotSidecarsUnderLock(swingDir, &grid, nullptr, parsed);
+    analysis::SwingPhaseGrid grid = PhaseGridStore::read(swingDir, policy, config, &parsed);
+    if (rebuilt && mayWriteSidecar(policy) && parsed.loaded() && !parsed.overridden()) {
+        const SwingStore::DocInfo &at = parsed.parsedInfo();
+        rebuilt->stamp = { at.exists(), at.size, at.mtimeMs };
+        rebuilt->grid  = grid;
+    }
     parsed.release();
     return grid;
 }

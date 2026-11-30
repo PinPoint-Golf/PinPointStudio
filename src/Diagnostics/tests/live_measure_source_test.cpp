@@ -47,9 +47,9 @@
 // 33 MB blob of per-frame landmarks in the source tree is a cost every clone pays forever. Every
 // metric, every phase, every sample is verbatim.
 //
-// The fixtures are COPIED TO A TEMPORARY DIRECTORY before use, because readPhaseGrid() writes a
-// swing_phasegrid.json sidecar beside the document it parses and a test must not leave artefacts in
-// the source tree. It also means the sidecar write/reload path is exercised on real data.
+// The fixtures are COPIED TO A TEMPORARY DIRECTORY before use, so a test never leaves artefacts in the
+// source tree (the grid's read wrote a swing_phasegrid.json sidecar beside the document it parsed until
+// the shot-ownership plan's phase 5; a sidecar is now kept only by its shot's Shot).
 //
 //   cmake --build build/analysis-tests --target live_measure_source_test
 //   ctest --test-dir build/analysis-tests -R live_measure_source --output-on-failure

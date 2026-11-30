@@ -23,6 +23,8 @@
 #include "swing_doc.h"
 #include "swing_store.h"
 #include "tool_files.h"         // the --out guard's rule (writeOutsideLibrary)
+#include "phase_grid_store.h"   // the phase grid's file door (FILE-SHOT-07): writeShotCaches
+#include "session_files.h"      // the archive marker (FILE-SESS-06): writeShotCaches
 
 #include "athlete_files.h"      // AthleteFiles::read: a legacy session's owner (J-39)
 
@@ -32,6 +34,7 @@
 #include "../Core/pp_debug.h"
 #include "../Vocabulary/Analysis/swing_analysis.h"   // SwingAnalysis: the analysis a document is written with
 #include "../DomainModel/session_repository.h"
+#include "../DomainModel/recording_reader.h"   // ShotCaches: what a read rebuilt, for the Shot to keep
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -554,17 +557,16 @@ ShotReview SwingStoreRecordingRepository::readReview(const ShotRef &shot)
 
 // The carousel's cheap read (SwingDocReader::readSwingSummary), the same fields with the same values, by ShotRef
 // (refactor step 3.4b-ii: the Shot's summary; the carousel's rows over the Shots).
-ShotSummary SwingStoreRecordingRepository::readSummary(const ShotRef &shot, bool parseIfUnindexed)
+ShotSummary SwingStoreRecordingRepository::readSummary(const ShotRef &shot, bool parseIfUnindexed, ShotCaches *rebuilt)
 {
     ShotSummary out;
     QString why;
     const QString swingDir = folderOf(shot, &why);
     if (swingDir.isEmpty())
         return out;
-    // A tool's read (setReadOnly) parses a miss but writes no sidecar: it writes nothing at all.
-    const SwingSummary s = m_readOnly ? SwingDocReader::readSwingSummary(swingDir, parseIfUnindexed ? SidecarPolicy::ParseNoWrite
-                                                                                                  : SidecarPolicy::CachedOnly)
-                                      : SwingDocReader::readSwingSummary(swingDir, parseIfUnindexed);
+    // THE READ WRITES NOTHING (the shot-ownership plan's phase 5): a JSON-era summary it had to parse is handed back in
+    // `rebuilt`, stamped by that parse, for the Shot to keep (writeShotCaches). A tool's read (setReadOnly) hands nothing.
+    const SwingSummary s = SwingDocReader::readSwingSummaryRebuilding(swingDir, parseIfUnindexed, m_readOnly ? nullptr : rebuilt);
     if (!s.ok)
         return out;
     out.ok                = true;
@@ -634,32 +636,64 @@ ConversionResult SwingStoreRecordingRepository::convert(const QString &swingDir,
     return r;
 }
 
-WriteResult SwingStoreRecordingRepository::writeSummarySidecar(const ShotRef &shot, const PersistedShot &summary)
+// THE SHOT'S CACHES (recording_repository.h; the shot-ownership plan's phase 5): the one writer of FILE-SHOT-07 and
+// FILE-SHOT-09, called only through the shot's Shot (Shot::cacheKeeper), from any thread. Best-effort, so the wait is
+// short on a worker and NONE on the Shot's own thread (a cache never holds up the GUI, capture, a review edit or the
+// archive) and nothing is written unless all of it holds:
+// the session's lock had (a hold of this thread's own is joined: J-47); no archive marker (the archiver writes it under
+// this same lock before it thins the first swing, so a write that finds none lands in a swing not yet thinned, which
+// the thinning then clears with the other caches; with the marker there the library keeps no cache of the session:
+// refactor 3.8-ii, R1-m6, J-58); and the document still the one the caches were built from (never old content under a
+// new document's guard).
+namespace {
+constexpr int kCacheLockWaitMs = 250;
+}
+
+WriteResult SwingStoreRecordingRepository::writeShotCaches(const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait)
 {
+    if (!caches.any())
+        return status(WriteResult::Status::Unchanged);
+    if (m_readOnly)
+        return status(WriteResult::Status::ReadOnly, QStringLiteral("this tool reads only: no cache is written"));
     QString why;
     const QString swingDir = folderOf(shot, &why);
     if (swingDir.isEmpty())
         return status(WriteResult::Status::Failed, why);
-    // A swing.ppsw carries its summary inside, written with the document: there is no sidecar.
-    if (SwingStore::info(swingDir).format == SwingStore::Format::Ppsw)
-        return status(WriteResult::Status::Unchanged);
-    PersistedShot at = summary;
-    at.swingDir = swingDir;   // the key's folder, whatever the summary was read under
-    FolderLock lock(sessionFolderOf(swingDir));
-    WriteResult refused;
-    if (refusedByLock(lock, &refused))
-        return refused;
-    return writeSummarySidecar(at);
-}
-
-WriteResult SwingStoreRecordingRepository::writeSummarySidecar(const PersistedShot &shot)
-{
-    if (SwingStore::info(shot.swingDir).format == SwingStore::Format::Ppsw)
-        return status(WriteResult::Status::Unchanged);
-    QString err;
-    if (!SwingDocReader::writeSwingSummary(shot, &err))
-        return status(WriteResult::Status::Failed, err);
-    return status(WriteResult::Status::Written);
+    const QString sessionDir = sessionFolderOf(swingDir);
+    FolderLock lock(sessionDir);
+    switch (lock.lockOrJoin(wait == CacheLockWait::None ? 0 : kCacheLockWaitMs)) {   // None: one try, never a wait
+    case FolderLock::Result::Acquired:
+        break;
+    case FolderLock::Result::Locked:
+        return status(WriteResult::Status::Locked,
+                      QStringLiteral("the session %1 is held by %2: the caches are left for the next read")
+                          .arg(sessionDir, lock.holder().isEmpty() ? QStringLiteral("another writer") : lock.holder()));
+    case FolderLock::Result::Failed:   // no lock can be made there (read-only media, a folder gone): no cache, quietly
+        return status(WriteResult::Status::Unchanged, lock.errorString());
+    }
+    if (QFileInfo::exists(SessionFiles::archiveMarker(sessionDir)))
+        return status(WriteResult::Status::Unchanged, QStringLiteral("the session is being, or has been, archived"));
+    const SwingStore::DocInfo now = SwingStore::info(swingDir);
+    if (!now.exists() || now.size != caches.stamp.size || now.mtimeMs != caches.stamp.mtimeMs)
+        return status(WriteResult::Status::Unchanged, QStringLiteral("the document was rewritten since it was read"));
+    bool    wrote = false;
+    QString failed;
+    if (caches.grid) {
+        if (PhaseGridStore::write(swingDir, *caches.grid, caches.stamp.size, caches.stamp.mtimeMs))
+            wrote = true;
+        else
+            failed = QStringLiteral("the phase grid of %1 could not be written").arg(swingDir);
+    }
+    if (!caches.summary.isEmpty() && now.format == SwingStore::Format::Json) {
+        QString err;
+        if (SwingDocReader::writeSummarySidecarBody(swingDir, caches.summary, &err))
+            wrote = true;
+        else
+            failed = err;
+    }
+    if (!failed.isEmpty())
+        return status(WriteResult::Status::Failed, failed);
+    return status(wrote ? WriteResult::Status::Written : WriteResult::Status::Unchanged);
 }
 
 WriteResult SwingStoreRecordingRepository::writeArchiveStub(const ShotRef &shot, const QJsonObject &stub)

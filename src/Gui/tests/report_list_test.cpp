@@ -117,14 +117,14 @@ static void makeSession(const QString &dir, int n, qint64 startMs, const QString
         const QString sd = dir + QStringLiteral("/swing_%1").arg(i, 4, 10, QLatin1Char('0'));
         touch(sd + QStringLiteral("/swing.json"), "{}");
         if (!indexed) continue;
-        pinpoint::PersistedShot ps;
-        ps.ok          = true;
-        ps.swingDir    = sd;
-        ps.ordinal     = i;
-        ps.wallclockMs = startMs + qint64(i - 1) * 60'000;
-        ps.club        = clubs.at((i - 1) % clubs.size());
-        ps.devices     = devices;
-        pinpoint::SwingDocReader::writeSwingSummary(ps);
+        pinpoint::SwingSummary ss;   // the sidecar as its Shot keeps it (the store's write of its body: phase 5)
+        ss.ok          = true;
+        ss.swingDir    = sd;
+        ss.ordinal     = i;
+        ss.wallclockMs = startMs + qint64(i - 1) * 60'000;
+        ss.club        = clubs.at((i - 1) % clubs.size());
+        ss.devices     = devices;
+        pinpoint::SwingDocReader::writeSummarySidecarBody(sd, pinpoint::SwingDocReader::summarySidecarBody(ss));
     }
 }
 

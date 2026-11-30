@@ -103,20 +103,10 @@ SwingPhaseGrid read(const QString &swingDir, SidecarPolicy policy, const PhaseGr
     grid.swingDir  = swingDir;
     grid.sessionId = QFileInfo(QFileInfo(swingDir).absolutePath()).fileName();
 
-    // The guard written is the size/mtime read at the top of this function. A shared parse can be
-    // older than that (another reader paid for it before a rewrite), and a rewrite can land between
-    // any parse and this write: either way the grid is returned but never indexed under that guard.
-    if (!doc.stillCurrent() || doc.parsedInfo().size != size || doc.parsedInfo().mtimeMs != mtimeMs)
-        return grid;
-
-    // ParseNoWrite (refactor 3.7-0): the same grid, never indexed — the caller leaves the session's files to
-    // their one writer (the parallel run's firing reader, §4.9 "in memory only").
-    if (!mayWriteSidecar(policy))
-        return grid;
-
-    // Best-effort: a library on read-only media still browses, it just re-parses each time. Into the
-    // swing folder, which must already be there (a trashed folder is not re-made).
-    (void)write(swingDir, grid, size, mtimeMs);
+    // NEVER INDEXED HERE (the shot-ownership plan's phase 5): a read writes nothing under any policy. A grid a parse
+    // rebuilt is its shot's to keep, through its Shot, under the stamp of the parse it came from (`parsed`'s parsedInfo):
+    // the shot-keyed readers hand it back (ShotCaches) and RecordingRepository::writeShotCaches writes it under the
+    // session's lock, outside the archive window, only while that document is still current.
     return grid;
 }
 

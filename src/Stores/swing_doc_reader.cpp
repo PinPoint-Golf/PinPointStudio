@@ -17,8 +17,8 @@
  */
 
 // swing_doc_reader.cpp — reading a swing document: SwingDocReader (readSwingJson,
-// streamOrigin, the session-list summary — readSwingSummary,
-// writeSwingSummary and the JSON-era swing_summary.json sidecar — and the session folder
+// streamOrigin, the session-list summary — readSwingSummary, which writes nothing, and the JSON-era
+// swing_summary.json sidecar's body and its one write (writeShotCaches' door) — and the session folder
 // listings), the public read helpers dataWarningDetailFrom, insertDtlTopOutOfView,
 // overallScoreFromAnalysis and swingDeviceTokens, and the summary builders summaryFromRoot and
 // summaryJson, which the writer also calls (swing_doc_internal.h). The writer is
@@ -27,6 +27,7 @@
 
 #include "swing_doc.h"
 #include "swing_doc_internal.h"
+#include "../DomainModel/recording_reader.h"   // ShotCaches: a summary a read rebuilt, for its Shot to keep
 
 #include <QDateTime>
 #include <QDir>
@@ -261,57 +262,29 @@ QJsonObject summaryJson(const SwingSummary &s)
 
 namespace {
 
-SwingSummary summaryFromShot(const PersistedShot &ps)
+// The JSON-era sidecar's body (its `source` guard is added as it is written: writeSidecarJson).
+QJsonObject sidecarBody(const SwingSummary &s)
 {
-    SwingSummary s;
-    s.ok             = ps.ok;
-    s.swingDir       = ps.swingDir;
-    s.ordinal        = ps.ordinal;
-    s.timestampLabel = ps.timestampLabel;
-    s.wallclockMs    = ps.wallclockMs;
-    s.club           = ps.club;
-    s.hasVideo       = ps.hasVideo;
-    s.thumbnailPath  = ps.thumbnailPath;
-    s.score          = ps.score;
-    s.dataWarning    = ps.dataWarning;
-    // The row fields (schema /4). The shot has already been parsed here, so these are copies rather
-    // than work — and without them a sidecar written on the live path would send the next session load
-    // back to the full parse this exists to avoid.
-    s.metrics           = ps.metrics;
-    s.rating            = ps.rating;
-    s.note              = ps.note;
-    s.lmDeviceKind      = ps.lmDeviceKind;
-    s.lmDevice          = ps.lmDevice;
-    s.devices           = ps.devices;
-    s.handedness        = ps.handedness;
-    s.dataWarningDetail = ps.dataWarningDetail;
-    s.excluded          = ps.excluded;
-    s.clubOverride      = ps.clubOverride;
-    return s;
-}
-
-bool writeSummaryFile(const SwingSummary &s, QString *error)
-{
-    if (!s.ok || s.swingDir.isEmpty()) {
-        if (error) *error = QStringLiteral("refusing to index a swing that did not parse");
-        return false;
-    }
-    const QFileInfo src(sourcePath(s.swingDir));
-    if (!src.exists()) {
-        if (error) *error = QStringLiteral("no swing.json in %1").arg(s.swingDir);
-        return false;
-    }
-
     QJsonObject root = summaryJson(s);
     // The board's legacy-stub flag (J-106, interim), in the JSON-era sidecar ONLY: a cache of what the document says,
     // so a swing.json is not fat-parsed on every list to learn it. The .ppsw summary block never carries it.
     root.insert(QStringLiteral("legacyClubStub"), s.legacyClubStub);
+    return root;
+}
+
+bool writeSidecarJson(const QString &swingDir, QJsonObject root, QString *error)
+{
+    const QFileInfo src(sourcePath(swingDir));
+    if (swingDir.isEmpty() || !src.exists()) {
+        if (error) *error = QStringLiteral("no swing.json in %1").arg(swingDir);
+        return false;
+    }
     root.insert(QStringLiteral("source"), QJsonObject{
         { QStringLiteral("size"),     double(src.size()) },
         { QStringLiteral("mtime_ms"), double(src.lastModified().toMSecsSinceEpoch()) } });
 
     // Into the swing folder, which must already be there (a trashed folder is not re-made).
-    const QString path = summaryPath(s.swingDir);
+    const QString path = summaryPath(swingDir);
     const pinpoint::AtomicWriteResult w = pinpoint::atomicWrite(
         path, QJsonDocument(root).toJson(QJsonDocument::Compact), pinpoint::AtomicWriteOptions::intoExistingFolder());
     if (!w.ok) {
@@ -509,20 +482,34 @@ QStringList swingDeviceTokens(const QJsonObject &root)
     return out;
 }
 
-bool SwingDocReader::writeSwingSummary(const PersistedShot &shot, QString *error)
+QJsonObject SwingDocReader::summarySidecarBody(const SwingSummary &summary)
 {
-    // A swing.ppsw carries its summary inside, written with the document — there is nothing to
-    // index. Only a JSON-era swing has a sidecar.
-    if (SwingStore::info(shot.swingDir).format == SwingStore::Format::Ppsw)
-        return true;
-    return writeSummaryFile(summaryFromShot(shot), error);
+    return summary.ok ? sidecarBody(summary) : QJsonObject();
 }
 
-bool SwingDocReader::writeSummarySidecar(const SwingSummary &summary, QString *error)
+SwingSummary SwingDocReader::readSwingSummaryRebuilding(const QString &swingDir, bool parse, ShotCaches *rebuilt)
 {
-    if (SwingStore::info(summary.swingDir).format == SwingStore::Format::Ppsw)
+    SwingStore::LazyDocument parsed(swingDir);
+    const SwingSummary s =
+        readSwingSummary(swingDir, parse ? SidecarPolicy::ParseNoWrite : SidecarPolicy::CachedOnly, &parsed);
+    if (rebuilt && s.ok && parsed.loaded() && !parsed.overridden()
+        && parsed.parsedInfo().format == SwingStore::Format::Json) {
+        const SwingStore::DocInfo &at = parsed.parsedInfo();
+        rebuilt->stamp   = { at.exists(), at.size, at.mtimeMs };
+        rebuilt->summary = summarySidecarBody(s);
+    }
+    return s;
+}
+
+bool SwingDocReader::writeSummarySidecarBody(const QString &swingDir, const QJsonObject &body, QString *error)
+{
+    if (body.isEmpty()) {
+        if (error) *error = QStringLiteral("no summary to index");
+        return false;
+    }
+    if (SwingStore::info(swingDir).format == SwingStore::Format::Ppsw)
         return true;   // its summary is inside the document
-    return writeSummaryFile(summary, error);
+    return writeSidecarJson(swingDir, body, error);
 }
 
 SwingSummary SwingDocReader::readSwingSummary(const QString &swingDir, bool writeSidecar,
@@ -619,14 +606,10 @@ SwingSummary SwingDocReader::readSwingSummary(const QString &swingDir, SidecarPo
     if (root.isEmpty())
         return s;
 
-    s = summaryFromRoot(root, swingDir);
-    // The sidecar's guard is the file's size and mtime AT WRITE TIME (writeSummaryFile). A rewrite
-    // since the parse — after another reader paid for it, or during this one's own parse — would
-    // index old content under the new document's guard, so the summary is returned but not indexed.
-    // ParseNoWrite (refactor 3.7-0): the same summary, never indexed.
-    if (s.ok && mayWriteSidecar(policy) && shared.stillCurrent())
-        writeSummaryFile(s, nullptr);   // best-effort; a read-only library just stays slow
-    return s;
+    // NEVER INDEXED HERE (the shot-ownership plan's phase 5): a read writes nothing under any policy. The summary a parse
+    // rebuilt is the shot's to keep, through its Shot (RecordingRepository::readSummary hands it back with the parse's
+    // stamp; RecordingRepository::writeShotCaches writes it under the session's lock, outside the archive window).
+    return summaryFromRoot(root, swingDir);
 }
 
 QStringList SwingDocReader::findSwingDirs(const QString &sessionDir)

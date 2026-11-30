@@ -708,8 +708,9 @@ int main(int argc, char *argv[])
     // Session review: enumerate saved sessions + show one in its own view of that Session.
     SessionReviewController   sessionReviewController(&shotModel, &appSettings,
                                                       &athleteController);
-    sessionReviewController.setRecordingRepository(&recordingRepository);   // a JSON-era swing's sidecar, at a load
     sessionReviewController.setSessionList(&sessionList);                    // its rows (refactor step 5.7a)
+    // The Session at a folder, whichever athlete's: its Shots keep the sidecars the review load rebuilds (phase 5).
+    sessionReviewController.setSessionResolver([&appObject](const QString &folder) { return appObject.sessionAt(folder); });
     // Opening an ARCHIVED session brings it back: its stubs show at once, the restore runs on a
     // worker, and the session re-opens complete when it lands — if it is still the one on screen.
     QObject::connect(&sessionReviewController, &SessionReviewController::archivedSessionOpened,
@@ -1147,16 +1148,14 @@ int main(int argc, char *argv[])
     // their Session holds, from its owners and its Recording, and follow its events; never the swing file.
     pinpoint::review::installShotDataResolver(pinpoint::review::makeShotDataResolver());
     // THE MODEL BROWSER'S SWING ON SCREEN (platform refactor P-3; diagnosticmodel/shot_grid_door.h): the Shot its Session holds
-    // at the folder (the edge, DEC-90, as the replay's resolver below), its grid read by ShotRef through the Recording's
-    // reader. Only the panel's corridor scan (a recorded exception) and the gate count's fallback still read by folder.
+    // at the folder (the edge, DEC-90, as the replay's resolver below), its grid read through that Shot (Shot::phaseGridReader:
+    // values only, for the panel's worker; a grid it parses kept by the Shot: the shot-ownership plan's phase 5). Only the
+    // panel's corridor scan (a recorded exception) and the gate count's fallback still read by folder, writing nothing.
     pinpoint::diagmodel::installShotGridResolver([&appObject](const QString &swingDir) -> pinpoint::diagmodel::ShotGridRead {
         pinpoint::Session *s = appObject.sessionAt(pinpoint::sessionFolderOf(swingDir));
         pinpoint::Shot *shot = s ? s->shotAtFolder(swingDir) : nullptr;
         if (!shot) return {};
-        const pinpoint::ShotRef ref = shot->ref();
-        return [ref](const pinpoint::analysis::PhaseGridConfig &cfg) {
-            return recordingReader.phaseGrid(ref, cfg, pinpoint::SidecarPolicy::ParseAndWrite);
-        };
+        return shot->phaseGridReader();
     });
     // THE MODEL BROWSER'S GATE COUNT (platform refactor P-3b; diagnosticmodel/gate_counts.h): a sum over every athlete's
     // SessionIndex and each session's summary — the library's athletes and the Unassigned owner, as the Archiving tab lists

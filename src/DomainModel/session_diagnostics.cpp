@@ -141,7 +141,7 @@ ShotDerived deriveOn(const FiringSnapshot &snap, const ShotRecord &findings, con
     return d;
 }
 
-FireOutcome fireOn(const FiringSnapshot &snap, const ShotRef &shot, const FiringReader &reader)
+FireOutcome fireOn(const FiringSnapshot &snap, const ShotRef &shot, const FiringReader &reader, const ShotCacheKeeper &keep)
 {
     FireOutcome out;
     if (!snap.inputs.pack || !snap.inputs.norms) {
@@ -149,6 +149,9 @@ FireOutcome fireOn(const FiringSnapshot &snap, const ShotRef &shot, const Firing
         return out;
     }
     FiringRead read = reader.read(shot, snap.inputs.pack->pack());
+    // What the read rebuilt is the shot's to keep (the shot-ownership plan's phase 5): its Shot's keeper, here on the lane.
+    if (keep && read.caches.any())
+        keep(read.caches);
     out.document = read.stamp;
     if (!read.ok) {   // UNREAD: nothing computed from it (§4.4 step 5)
         out.error = read.error.isEmpty() ? QStringLiteral("the shot could not be read") : read.error;
@@ -204,8 +207,12 @@ DayOutcome dayReadingsOn(const DayReadingsAsk &ask)
         std::optional<analysis::ShotGateRecord>      g = s.gates;
         if (!s.read) {
             // ONE grid read for both: the delivery reading and the gate record (platform refactor P-3b).
-            const std::optional<analysis::SwingPhaseGrid> grid = ask.reader && ask.pack ? ask.reader->phaseGrid(s.ref, ask.pack->pack())
-                                                                                      : std::nullopt;
+            ShotCaches rebuilt;   // a grid the read had to parse: the shot's to keep, through its Shot's keeper
+            const std::optional<analysis::SwingPhaseGrid> grid = ask.reader && ask.pack
+                                                                     ? ask.reader->phaseGrid(s.ref, ask.pack->pack(), &rebuilt)
+                                                                     : std::nullopt;
+            if (s.keep && rebuilt.any())
+                s.keep(rebuilt);
             d = grid ? analysis::shotDeliveryReadingOf(analysis::deliveryGridNumbersOf(*grid), s.swing, grid->ordinal) : std::nullopt;
             g = grid ? std::optional<analysis::ShotGateRecord>(analysis::shotGateRecordOf(grid->gatesVersion, grid->gates, s.swing))
                      : std::nullopt;
@@ -705,11 +712,13 @@ void SessionDiagnostics::askFire(Shot *shot)
     m_inFlight.insert(swing, InFlight{ false, {}, {}, 0, n });
     ++m_outstanding;
     m_asks.push_back({ swing, false, n });
-    // VALUES ONLY: the snapshot pointer, the ShotRef, the reader. No Shot, Session or this.
+    // VALUES ONLY: the snapshot pointer, the ShotRef, the reader, and the Shot's cache keeper (its repository and its
+    // ShotRef: Shot::cacheKeeper). No Shot, Session or this.
     std::shared_ptr<const FiringSnapshot> snap = m_snapshot;
     std::shared_ptr<const FiringReader>   reader = m_doors.reader;
+    const ShotCacheKeeper                 keep   = shot->cacheKeeper();
     submit(WorkAddress{ m_id.toString(), m_instance, ref.toString(), n },
-           [snap, ref, reader]() -> std::any { return fireOn(*snap, ref, *reader); });
+           [snap, ref, reader, keep]() -> std::any { return fireOn(*snap, ref, *reader, keep); });
 }
 
 void SessionDiagnostics::askDerive(Shot *shot, const KeptShot &kept)
@@ -1402,10 +1411,16 @@ DayReadingsAsk SessionDiagnostics::dayAsk() const
     ask.reader = m_doors.reader;
     ask.pack   = m_snapshot ? m_snapshot->inputs.pack : nullptr;
     const QStringList absolutes = ask.pack ? analysis::addressAbsoluteIds(ask.pack->pack()) : QStringList{};
+    // Each kept shot's cache keeper, from its Shot (values only: the lane keeps a grid it parses through it).
+    QHash<int, ShotCacheKeeper> keepers;
+    if (m_session)
+        for (Shot *shot : m_session->shots())
+            if (shot) keepers.insert(shot->swingNumber(), shot->cacheKeeper());
     for (auto it = m_kept.constBegin(); it != m_kept.constEnd(); ++it) {
         DayReadingsAsk::Shot s;
         s.swing    = it.key();
         s.ref      = ShotRef(m_id, it.key());
+        s.keep     = keepers.value(it.key());
         s.document = it->document;
         s.read     = it->deliveryRead;
         s.delivery = it->delivery;

@@ -19,7 +19,7 @@
 #pragma once
 
 // THE MODEL BROWSER'S DOOR TO THE SWING ON ITS SCREEN (platform refactor P-3, ruled 24 Nov 2026): the one shot the panel
-// follows is read by its ShotRef through the Recording's reader (RecordingReader::phaseGrid), never by its folder. Only
+// follows is read through its Shot (Shot::phaseGridReader, over RecordingReader::phaseGrid), never by its folder. Only
 // the panel's corridor scan (a recorded exception) and the gate count's fallback for a session not summarised yet still
 // read by folder (corridor_grid_read.h readPhaseGrid); the gate count itself sums the session summaries (gate_counts.h).
 //
@@ -41,8 +41,8 @@
 
 namespace pinpoint::diagmodel {
 
-// The shot's grid under `cfg` (its sidecar policy is ParseAndWrite: the panel reads on a worker). Any thread. nullopt:
-// the shot could not be read (its session closed since).
+// The shot's grid under `cfg` (Shot::phaseGridReader: ParseAndWrite, the panel reads on a worker, and a grid it parses is
+// kept by the Shot). Any thread. nullopt: the shot could not be read (its session closed since).
 using ShotGridRead = std::function<std::optional<analysis::SwingPhaseGrid>(const analysis::PhaseGridConfig &cfg)>;
 
 // (swingDir) → the read of the Shot a loaded Session holds at that folder; empty when none does. GUI thread.

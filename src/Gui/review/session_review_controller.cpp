@@ -38,7 +38,7 @@
 #include "../../Stores/swing_doc.h"
 #include "../DomainModel/athlete.h"
 #include "../DomainModel/session.h"    // the Session its Athlete holds (the drawer's delete, refactor step 3.4b-ii)
-#include "../DomainModel/recording_repository.h"
+#include "../DomainModel/shot.h"       // Shot::cacheKeeper: the review load's index is kept by each Shot (phase 5)
 #include "../DomainModel/session_repository.h"
 
 namespace {
@@ -320,27 +320,31 @@ void SessionReviewController::loadSession(const QString &sessionId)
 
     // THE SESSION'S INDEX, made in parallel before its rows are read (#173; refactor step 5.2). The review's carousel is
     // a view of the Session (R-QML-5): each row reads its Shot's summary, which for a JSON-era swing is its summary
-    // sidecar. So, one swing per pool thread: the summary read alone (never a write); a swing with none is parsed whole
-    // and indexed through the swing door (RecordingRepository::writeSummarySidecar), as this load always did — the
-    // sidecar also keeps the Sessions list cheap from now on. One after another on the GUI thread the whole parse was
-    // ~1.5 s of a 3.2 s freeze on opening a 32-shot session. The wallclocks give the header's day and time.
+    // sidecar. So, one swing per pool thread: the summary read, which writes nothing; a swing with no current sidecar is
+    // parsed, and the sidecar that parse rebuilt is kept by the swing's own Shot (Shot::cacheKeeper: values only, called
+    // here on the pool; FILE-SHOT-09, the shot-ownership plan's phase 5) — the sidecar also keeps the Sessions list cheap
+    // from now on. One after another on the GUI thread the whole parse was ~1.5 s of a 3.2 s freeze on opening a 32-shot
+    // session. The wallclocks give the header's day and time.
     const QStringList swingDirs = pinpoint::SwingDocReader::findSwingDirs(sessionId);
-    pinpoint::RecordingRepository *repo = m_repo;
-    // The edge (DEC-90): each swing folder to its ShotRef HERE, on the GUI thread; the pool threads write by the ShotRef.
-    QList<QPair<QString, pinpoint::ShotRef>> swings;
-    for (const QString &sd : swingDirs)
-        swings.append({ sd, repo ? repo->shotOfFolder(sd) : pinpoint::ShotRef() });
+    // Each swing's Shot's keeper, HERE on the GUI thread, through the Session that holds the folder, whichever athlete's
+    // (the resolver; else the current athlete's). A folder no Session holds keeps nothing: its carousel row reads, and
+    // its Shot keeps, the sidecar later.
+    pinpoint::Athlete *athlete = m_athlete ? m_athlete->currentAthlete() : nullptr;
+    pinpoint::Session *session = m_sessionAt ? m_sessionAt(dir) : (athlete ? athlete->sessionAt(dir) : nullptr);
+    QList<QPair<QString, pinpoint::ShotCacheKeeper>> swings;
+    for (const QString &sd : swingDirs) {
+        pinpoint::Shot *shot = session ? session->shotAtFolder(sd) : nullptr;
+        swings.append({ sd, shot ? shot->cacheKeeper() : pinpoint::ShotCacheKeeper() });
+    }
     const QList<std::optional<pinpoint::ShotSummaryInput>> read = QtConcurrent::blockingMapped(
-        swings, [repo](const QPair<QString, pinpoint::ShotRef> &sw) -> std::optional<pinpoint::ShotSummaryInput> {
-            const pinpoint::SwingSummary ss = pinpoint::SwingDocReader::readSwingSummary(sw.first, /*writeSidecar=*/false);
-            if (ss.ok)
-                return pinpoint::ShotSummaryInput{ ss.score, ss.hasVideo, ss.wallclockMs, ss.club, ss.thumbnailPath, ss.devices };
-            const pinpoint::PersistedShot ps = pinpoint::SwingDocReader::readSwingJson(sw.first);
-            if (!ps.ok)
+        swings, [](const QPair<QString, pinpoint::ShotCacheKeeper> &sw) -> std::optional<pinpoint::ShotSummaryInput> {
+            pinpoint::ShotCaches         rebuilt;
+            const pinpoint::SwingSummary ss = pinpoint::SwingDocReader::readSwingSummaryRebuilding(sw.first, true, &rebuilt);
+            if (sw.second && rebuilt.any())
+                sw.second(rebuilt);
+            if (!ss.ok)
                 return std::nullopt;
-            if (repo)
-                repo->writeSummarySidecar(sw.second, ps);
-            return pinpoint::ShotSummaryInput{ ps.score, ps.hasVideo, ps.wallclockMs, ps.club, ps.thumbnailPath, ps.devices };
+            return pinpoint::ShotSummaryInput{ ss.score, ss.hasVideo, ss.wallclockMs, ss.club, ss.thumbnailPath, ss.devices };
         });
     QVector<pinpoint::ShotSummaryInput> ins;
     for (const std::optional<pinpoint::ShotSummaryInput> &in : read)

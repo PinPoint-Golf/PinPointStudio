@@ -19,6 +19,8 @@
 #pragma once
 
 #include <QObject>
+
+#include <functional>
 #include <QString>
 #include <QVariantList>
 
@@ -30,7 +32,7 @@
 
 class AppSettings;
 class AthleteController;
-namespace pinpoint { class RecordingRepository; class SessionListPresenter; struct SessionListRow; }
+namespace pinpoint { class Session; class SessionListPresenter; struct SessionListRow; }
 
 // SessionReviewController — the single source of truth for "am I reviewing a
 // saved session, and if so which one". Global (one instance, a QML context
@@ -100,11 +102,13 @@ public:
                             QObject           *parent = nullptr);
     ~SessionReviewController() override;
 
-    // The one door to the swing files (main.cpp's): a JSON-era swing's summary sidecar is written through it when the
-    // review load indexes a session. (The rows' edits go to their Shots, never through this.)
-    void setRecordingRepository(pinpoint::RecordingRepository *repo) { m_repo = repo; }
     // The one session list (main.cpp's; it outlives this controller). The drawer's rows are its current athlete's.
     void setSessionList(pinpoint::SessionListPresenter *list);
+    // A session folder → the Session that holds it, whichever athlete's (main.cpp's: app.sessionAt, as the carousel's
+    // source finds it). The review load asks each of its Shots for its cache keeper, so the sidecars its index rebuilds
+    // are kept by their own Shots (the shot-ownership plan's phase 5). Unset: the current athlete's sessions only.
+    using SessionResolver = std::function<pinpoint::Session *(const QString &folder)>;
+    void setSessionResolver(SessionResolver resolve) { m_sessionAt = std::move(resolve); }
 
     bool     reviewActive()   const { return m_reviewActive; }
     QObject *sessionsModel()        { return &m_sessionsModel; }
@@ -188,7 +192,7 @@ private:
     AthleteController *m_athlete   = nullptr;
 
     SessionListModel   m_sessionsModel;
-    pinpoint::RecordingRepository *m_repo = nullptr;   // stateless: used from the pool too
+    SessionResolver    m_sessionAt;      // setSessionResolver
     ShotListModel      m_reviewModel;     // a view of the loaded Session
 
     // The board (lmBoard): made on first use, after the rule data is installed; boards activeShots while held.

@@ -44,6 +44,7 @@
 #include <QString>
 #include <QVariantMap>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -139,6 +140,24 @@ struct DocumentStamp {
     friend bool operator!=(const DocumentStamp &a, const DocumentStamp &b) { return !(a == b); }
 };
 
+// A SHOT'S CACHES, AS A READ REBUILT THEM (FILE-SHOT-07 the phase grid, FILE-SHOT-09 a JSON-era swing's summary; the
+// shot-ownership plan's phase 5, item 1). No reader writes a sidecar: a read that had to parse the document (a miss or a
+// stale cache, under SidecarPolicy::ParseAndWrite) hands what it rebuilt back here, stamped by the document it parsed, and
+// the shot's own Shot keeps it (Shot::cacheKeeper → RecordingRepository::writeShotCaches), which writes it only under the
+// session's lock, only outside the archive window, and only while the document is still the one stamped. `summary` is
+// the store's own form of the summary sidecar (opaque here: the domain model names no store type); empty: none, as for a
+// .ppsw, which carries its summary inside.
+struct ShotCaches {
+    DocumentStamp                           stamp;   // the document the caches were built from, as stamped before its parse
+    std::optional<analysis::SwingPhaseGrid> grid;
+    QJsonObject                             summary;
+    bool any() const { return stamp.exists && (grid.has_value() || !summary.isEmpty()); }
+};
+
+// What a Shot hands a job that reads it off its thread (Shot::cacheKeeper): keeps the caches that read rebuilt, through
+// the Shot's repository. Values only (no Shot is held), safe from any thread; empty: nothing is kept.
+using ShotCacheKeeper = std::function<void(const ShotCaches &caches)>;
+
 // Which of a stream's files a tool asks for (RecordingReader::mediaPath).
 enum class MediaPart { Video, Raw, BallBaseline, Thumbnail };
 
@@ -150,18 +169,20 @@ public:
     virtual LoadedRecording load(const ShotRef &shot, const RecordingLoadOptions &options = {}) = 0;
 
     // THE SHOT'S PHASE GRID (FILE-SHOT-07, OBJ-PHASE-GRID; platform refactor P-3, ruled 24 Nov 2026, J-104): the sampler's
-    // numbers per phase, its cache read and written by the adapter through the swing store's file door (PhaseGridStore,
-    // src/Stores/phase_grid_store.h), never by the caller. The grid is built under `config` (its millisecond spans
-    // widened to what the cache already holds); `policy` (src/Vocabulary/Common/sidecar_policy.h) says what a miss or a stale cache may
-    // cost: CachedOnly never parses, ParseNoWrite parses and writes nothing, ParseAndWrite parses and indexes the result
-    // under the session's lock and outside the archive window. buildPhaseGrid stays a pure function. Any thread.
+    // numbers per phase, its cache read by the adapter through the swing store's file door (PhaseGridStore,
+    // src/Stores/phase_grid_store.h). The grid is built under `config` (its millisecond spans widened to what the cache
+    // already holds); `policy` (src/Vocabulary/Common/sidecar_policy.h) says what a miss or a stale cache may cost:
+    // CachedOnly never parses, ParseNoWrite and ParseAndWrite parse. THE READ WRITES NOTHING (the shot-ownership plan's
+    // phase 5): under ParseAndWrite a grid it had to parse is handed back in `rebuilt` (when given) for the shot's Shot to
+    // keep (Shot::phaseGrid, Shot::phaseGridReader). buildPhaseGrid stays a pure function. Any thread.
     //
     // nullopt: this reader has no phase-grid door (a test double, the base store adapter), or the shot's session is not
     // open; an EMPTY grid: the shot has no document, or nothing readable under `policy` (CachedOnly on a miss).
     virtual std::optional<analysis::SwingPhaseGrid> phaseGrid(const ShotRef &shot, const analysis::PhaseGridConfig &config = {},
-                                                              SidecarPolicy policy = SidecarPolicy::ParseAndWrite)
+                                                              SidecarPolicy policy = SidecarPolicy::ParseAndWrite,
+                                                              ShotCaches *rebuilt = nullptr)
     {
-        Q_UNUSED(shot) Q_UNUSED(config) Q_UNUSED(policy)
+        Q_UNUSED(shot) Q_UNUSED(config) Q_UNUSED(policy) Q_UNUSED(rebuilt)
         return std::nullopt;
     }
 

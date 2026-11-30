@@ -31,8 +31,12 @@
 //   ParseNoWrite   parse the document on a miss or a stale sidecar, exactly as ParseAndWrite reads it, but write
 //                  NOTHING (no sidecar, no file). For a reader that must leave the session's files to their one
 //                  writer: the parallel run's firing reader (§4.9 "in memory only"; REVIEW-3.5-ii-1 item 5(a)).
-//   ParseAndWrite  parse on a miss and index the result (the sidecar written, best-effort). The old
-//                  `writeSidecar=true`, every reader's default.
+//   ParseAndWrite  parse on a miss, and what was rebuilt may be kept: the reader still writes NOTHING itself — it
+//                  hands the rebuilt grid or summary back (ShotCaches, src/DomainModel/recording_reader.h) and the
+//                  shot's own Shot keeps it, under the session's lock and outside the archive window
+//                  (Shot::cacheKeeper → RecordingRepository::writeShotCaches; the shot-ownership plan's phase 5). A
+//                  store primitive read by folder (PhaseGridStore::read, SwingDocReader::readSwingSummary) reads it as
+//                  ParseNoWrite. The old `writeSidecar=true`, every reader's default.
 //
 // Vocabulary ring: a value type and the stamp rule below, no I/O.
 
@@ -48,6 +52,7 @@ constexpr SidecarPolicy sidecarPolicyOf(bool writeSidecar)
     return writeSidecar ? SidecarPolicy::ParseAndWrite : SidecarPolicy::CachedOnly;
 }
 constexpr bool mayParse(SidecarPolicy p) { return p != SidecarPolicy::CachedOnly; }
+// The caller may keep what the read rebuilt (through the shot's Shot): ParseAndWrite only.
 constexpr bool mayWriteSidecar(SidecarPolicy p) { return p == SidecarPolicy::ParseAndWrite; }
 
 // IS THIS STILL THE DOCUMENT A SIDECAR WAS STAMPED FROM? Every cache written to disk beside a swing

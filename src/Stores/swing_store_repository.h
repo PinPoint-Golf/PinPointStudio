@@ -43,6 +43,10 @@
 //                     launch monitor rows derived again instead
 //   convert           SwingStore's verified conversion, in the domain's terms
 //   writeArchiveStub  the stub as given (no summary rebuild), refused for a read-only document
+//   readSummary       the cheap read, writing nothing: a JSON-era summary it parsed handed back for the Shot to keep
+//   writeShotCaches   the shot's caches (the phase grid, a JSON-era summary), through its Shot only: a short lock wait on a
+//                     worker, one try and no wait on the Shot's own thread (best-effort), never with the archive marker
+//                     there, never over a document rewritten since its read
 //   writeTruth/truth  truth.json / truth_dtl.json, written whole through atomicWrite (src/Core)
 //   backfillAnalysisContext  the step-1 backfill (DEC-34): the writer's recordBackfilledContext
 //
@@ -138,12 +142,12 @@ public:
 
     WriteResult editReview(const ShotRef &shot, const ReviewEdit &edit) override;
     ShotReview  readReview(const ShotRef &shot) override;
-    ShotSummary readSummary(const ShotRef &shot, bool parseIfUnindexed = true) override;
+    ShotSummary readSummary(const ShotRef &shot, bool parseIfUnindexed = true, ShotCaches *rebuilt = nullptr) override;
     analysis::MeasurementSet readMeasurements(const ShotRef &shot) override;
 
     ConversionResult convert(const ShotRef &shot, bool deleteJson) override;
 
-    WriteResult writeSummarySidecar(const ShotRef &shot, const PersistedShot &summary) override;
+    WriteResult writeShotCaches(const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait) override;
 
     WriteResult writeArchiveStub(const ShotRef &shot, const QJsonObject &stub) override;
 
@@ -169,7 +173,6 @@ private:
                               const PersistOptions &options);
     WriteResult editReview(const QString &swingDir, const ReviewEdit &edit);
     ConversionResult convert(const QString &swingDir, bool deleteJson);
-    WriteResult writeSummarySidecar(const PersistedShot &shot);
     WriteResult backfillAnalysisContext(const QString &swingDir, const AthleteRecordFacts &facts,
                                         const PersistOptions &options);
     bool isDeviceOnly(const QString &swingDir);

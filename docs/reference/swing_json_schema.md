@@ -1637,8 +1637,8 @@ Per-stage analyser wall times in ms, reported by the analyser itself so that eve
 | `<alias>.raw` | `SwingVideoWriter`, through the `Shot` (`Shot::recordMedia`) | When raw-frame saving is on: the undecoded sensor frames as one blob (see `streams[].raw`). |
 | `thumb.jpg` | `SwingVideoWriter`, through the `Shot` (`Shot::recordMedia`) | The impact thumbnail. Not written for a launch-monitor-only swing. |
 | `<alias>.ballbase.f32` | `SwingVideoWriter`, through the `Shot` (`Shot::recordMedia`) | When the face-on ball detector had a learned empty-mat baseline at export. Raw row-major `float32`, `w*h*4` bytes — the live detector's learned empty-mat DoG-response baseline `B` over the search ROI at seed time. Loaded by `BallRunner` on re-analysis; see `streams[].setup.ballDetection.baseline`. |
-| `swing_phasegrid.json` | `measure_sample.cpp` (`savePhaseGrid`) | A rebuildable cache of the per-phase metric grid used by diagnostics and charts. `schema` is an int (`kPhaseGridSchemaVersion` = 10, `measure_sample.h`). Checked against the document's size and mtime and the reduction parameters. Safe to delete. |
-| `swing_summary.json` | `SwingDocReader::writeSwingSummary` | **JSON-era swings only.** The legacy list cache (see "Legacy: `swing_summary.json`"). A `.ppsw` swing never has one. |
+| `swing_phasegrid.json` | the shot's `Shot`, through `RecordingRepository::writeShotCaches` (`savePhaseGrid`'s format, `measure_sample.cpp`) | A rebuildable cache of the per-phase metric grid used by diagnostics and charts. `schema` is an int (`kPhaseGridSchemaVersion` = 10, `measure_sample.h`). Checked against the document's size and mtime and the reduction parameters. Safe to delete. |
+| `swing_summary.json` | the shot's `Shot`, through `RecordingRepository::writeShotCaches` | **JSON-era swings only.** The legacy list cache (see "Legacy: `swing_summary.json`"). A `.ppsw` swing never has one. |
 | `truth.json` / `truth_dtl.json` | Markup lab (`src/Gui/markup/markup_truth.cpp`) | Hand-marked ground truth for the face-on and DTL views. Separate schema ([`truth_json_schema.md`](truth_json_schema.md)). |
 
 **No longer written:**

@@ -18,53 +18,35 @@
 
 #include "firing_reader_store.h"
 
-#include "session_files.h"
 #include "swing_doc.h"
 #include "swing_store.h"
-#include "../Core/atomic_write.h"
-#include "../Core/folder_lock.h"
 #include "../DomainModel/recording_repository.h"
 #include "../DomainModel/session_repository.h"
 #include "../Diagnostics/engine/live_measure_source.h"
 #include "phase_grid_store.h"   // the phase grid's file door (FILE-SHOT-07; platform refactor P-3)
 #include "../Diagnostics/derived/session_day_readings_rules.h"   // sessionCamerasOf: the cameras' one rule (refactor 5.5d)
 
-#include <QFileInfo>
 #include <QJsonDocument>
 
 namespace pinpoint {
 
-namespace {
-
-// How long a firing read waits for the session's lock before it leaves a sidecar unwritten (a best-effort cache: the
-// next read that misses writes it). Short: a firing job never holds up capture, a review edit or the archive.
-constexpr int kSidecarLockWaitMs = 250;
-
-} // namespace
-
-// THE SIDECARS A FIRING READ REBUILT, WRITTEN ONLY UNDER THE SESSION'S LOCK AND ONLY OUTSIDE THE ARCHIVE WINDOW (refactor
-// 3.8-ii; REVIEW-e R1-m6, J-58). The read itself never writes (ParseNoWrite): a job already on a worker when an archive
-// starts can parse a swing the archive is about to thin, or a stub it has just thinned. The archiver writes its marker
-// (archived.json) under this same lock BEFORE it thins the first swing, and re-checks it under the lock before each swing
-// (session_archiver.cpp), so a write that finds no marker under the lock lands in a swing not yet thinned, and the
-// thinning then removes it with the other caches; with the marker there, nothing is written. Each sidecar keeps its old
-// guard: the document must still be the one parsed (LazyDocument::stillCurrent).
-
-void writeShotSidecarsUnderLock(const QString &swingDir, const analysis::SwingPhaseGrid *grid, const SwingSummary *summary,
-                                const SwingStore::LazyDocument &parsed)
+// WHAT A SHOT-KEYED READ REBUILT, HANDED BACK FOR ITS SHOT TO KEEP (the shot-ownership plan's phase 5): the phase grid
+// (when the read parsed it) and a JSON-era summary, under the stamp of the parse they came from. Nothing is written here:
+// the Shot's keeper writes them through RecordingRepository::writeShotCaches (the session's lock, the archive marker, the
+// document still the one stamped). An overridden document (a tool's analysis in memory) is never kept.
+static ShotCaches rebuiltCaches(const SwingStore::LazyDocument &parsed, const analysis::SwingPhaseGrid *grid,
+                                const SwingSummary *summary)
 {
-    const QString sessionDir = QFileInfo(swingDir).absolutePath();
-    FolderLock lock(sessionDir);
-    if (lock.lockOrJoin(kSidecarLockWaitMs) != FolderLock::Result::Acquired)
-        return;   // another writer holds the session: no index this time
-    if (QFileInfo::exists(SessionFiles::archiveMarker(sessionDir)))
-        return;   // the session is being, or has been, archived: the library keeps no cache of it
-    if (!parsed.stillCurrent())
-        return;   // rewritten since the parse: never index old content under the new document's guard
+    ShotCaches out;
+    if (!parsed.loaded() || parsed.overridden())
+        return out;
+    const SwingStore::DocInfo &at = parsed.parsedInfo();
+    out.stamp = { at.exists(), at.size, at.mtimeMs };
     if (grid)
-        (void)PhaseGridStore::write(swingDir, *grid, parsed.parsedInfo().size, parsed.parsedInfo().mtimeMs);
-    if (summary && summary->ok)
-        (void)SwingDocReader::writeSummarySidecar(*summary);
+        out.grid = *grid;
+    if (summary && summary->ok && at.format == SwingStore::Format::Json)
+        out.summary = SwingDocReader::summarySidecarBody(*summary);
+    return out;
 }
 
 DocumentStamp SwingStoreFiringReader::stamp(const ShotRef &shot) const
@@ -109,8 +91,8 @@ FiringRead SwingStoreFiringReader::read(const ShotRef &shot, const analysis::Cha
         }
         parsed.overrideAnalysis(std::move(*swept));
     }
-    // Always parsed on a miss or a stale sidecar (3.7-0, the D22 fix), and NEVER written by the read: ParseAndWrite's
-    // sidecars are written below, under the session's lock and outside the archive window (R1-m6).
+    // Always parsed on a miss or a stale sidecar (3.7-0, the D22 fix), and NEVER written by the read: under ParseAndWrite
+    // what it rebuilt is handed back for the shot's Shot to keep (below; the job calls Shot::cacheKeeper's keeper).
     out.readings.grid = PhaseGridStore::readForMeasures(swingDir, pack.measures, SidecarPolicy::ParseNoWrite, {}, &parsed);
     const bool gridParsed = parsed.loaded();   // the grid came from the document, not from a current sidecar
     // The capture instant the document records, not the file's mtime (the firing read's ⚠); the mtime as the fallback.
@@ -119,8 +101,8 @@ FiringRead SwingStoreFiringReader::read(const ShotRef &shot, const analysis::Cha
     out.captureMs   = summary.wallclockMs > 0 ? summary.wallclockMs : 0;   // the cohort's date: never the mtime
     // The shot's wrist readings for its checkpoint profile (refactor 3.8-ii; DEC-123): only when the grid names a wrist DOF.
     out.readings.wrist = PhaseGridStore::readWristInput(swingDir, out.readings.grid, &parsed);
-    if (mayWriteSidecar(m_policy) && parsed.loaded())
-        writeShotSidecarsUnderLock(swingDir, gridParsed ? &out.readings.grid : nullptr, &summary, parsed);
+    if (mayWriteSidecar(m_policy))
+        out.caches = rebuiltCaches(parsed, gridParsed ? &out.readings.grid : nullptr, &summary);
     parsed.release();
 
     out.readings.handedness    = summary.handedness;
@@ -135,7 +117,8 @@ FiringRead SwingStoreFiringReader::read(const ShotRef &shot, const analysis::Cha
 }
 
 std::optional<analysis::SwingPhaseGrid> SwingStoreFiringReader::phaseGrid(const ShotRef &shot,
-                                                                     const analysis::CharacteristicPack &pack) const
+                                                                     const analysis::CharacteristicPack &pack,
+                                                                     ShotCaches *rebuilt) const
 {
     const QString swingDir = m_sessions.swingFolder(shot);
     if (swingDir.isEmpty() || !SwingStore::info(swingDir).exists())
@@ -147,8 +130,8 @@ std::optional<analysis::SwingPhaseGrid> SwingStoreFiringReader::phaseGrid(const 
         parsed.overrideAnalysis(std::move(*swept));
     }
     analysis::SwingPhaseGrid grid = PhaseGridStore::readForMeasures(swingDir, pack.measures, SidecarPolicy::ParseNoWrite, {}, &parsed);
-    if (mayWriteSidecar(m_policy) && parsed.loaded())
-        writeShotSidecarsUnderLock(swingDir, &grid, nullptr, parsed);
+    if (rebuilt && mayWriteSidecar(m_policy))
+        *rebuilt = rebuiltCaches(parsed, &grid, nullptr);
     parsed.release();
     return grid;
 }

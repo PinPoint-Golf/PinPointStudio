@@ -421,10 +421,12 @@ static void testReader()
     check(QStringLiteral("R2 ...and writes no sidecar"),
           !QFile::exists(pinpoint::PhaseGridStore::sidecarPath(sw)) && !QFile::exists(sw + QStringLiteral("/swing_summary.json")));
     const FiringRead b = indexing.read(shot->ref(), pack);
-    check(QStringLiteral("R3 the default reader reads the same grid and indexes it"),
+    check(QStringLiteral("R3 the default reader reads the same grid, writes nothing, and hands it back for the Shot"),
           b.ok && QJsonDocument(analysis::savePhaseGrid(b.readings.grid, 0, 0)).toJson()
                       == QJsonDocument(analysis::savePhaseGrid(a.readings.grid, 0, 0)).toJson()
-               && QFile::exists(pinpoint::PhaseGridStore::sidecarPath(sw)));
+               && !QFile::exists(pinpoint::PhaseGridStore::sidecarPath(sw)) && b.caches.grid && !a.caches.any());
+    shot->cacheKeeper()(b.caches);   // the Shot keeps it (the shot-ownership plan's phase 5)
+    check(QStringLiteral("R3b ...and its Shot keeps it"), QFile::exists(pinpoint::PhaseGridStore::sidecarPath(sw)));
 
     // A stale sidecar: the document rewritten (the late reading's fold) after the sidecar was written.
     QJsonObject root = readJson(sw + QStringLiteral("/swing.json"));

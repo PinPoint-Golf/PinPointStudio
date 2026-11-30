@@ -1599,8 +1599,8 @@ pp_add_test(diag_uncertainty_test
 # conditions to 3 looks exactly like a healthy run.
 #
 # The fixtures under ${DIAG}/tests/data/live_swings are copied out of the corpus; the test stages
-# them into a temporary directory before reading, because readPhaseGrid() writes a sidecar beside
-# whatever it parses and a test must not leave artefacts in the source tree.
+# them into a temporary directory before reading, so a test never leaves artefacts in the source tree
+# (the grid's read wrote a sidecar beside whatever it parsed until the shot-ownership plan's phase 5).
 #
 # The RESOURCE providers are used rather than the merged ones (which is why file_/merged_ are on the
 # line at all — the factories reach them), so the pinned numbers do not depend on which packs and
