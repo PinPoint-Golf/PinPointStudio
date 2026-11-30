@@ -117,6 +117,8 @@
 #include "../Stores/session_index_summary.h"   // the index entry's summary's file work, set on the store (5.7a-P1)
 #include "../Stores/recording_loader.h"     // SwingStorePhaseGridReader (by ShotRef, step 2.4; P-3)
 #include "../Stores/athlete_store.h"        // AthleteRepository's adapter (step 2.3)
+#include "../Stores/library_files_store.h"  // the library's own files (phase 5, Q3): constructed here only
+#include "../Core/bundled_fonts.h"        // the bundled font faces (Platform; EXT-13)
 #include "../App/housekeeping.h"             // the one application service that ends things for good (DEC-80)
 #include "../App/app.h"                      // `app` (D1) and the composition root's callables (D18 (c))
 #include "app/gui_app.h"                     // `app` as QML reaches it, with the app-wide objects hung from it (5.8b)
@@ -292,15 +294,11 @@ int main(int argc, char *argv[])
     // Variable files first, statics after: the order the hand-written list always had, so a family
     // carrying both resolves a weight exactly as it did before the list was enumerated.
     {
-        const QDir fontDir(QStringLiteral(":/fonts"));
-        QStringList faces = fontDir.entryList({ QStringLiteral("*.ttf") }, QDir::Files, QDir::Name);
-        std::stable_partition(faces.begin(), faces.end(), [](const QString &f) {
-            return f.contains(QLatin1String("Variable"));
-        });
+        const QStringList faces = pinpoint::bundledFontFaces();   // Platform's listing (Core/bundled_fonts.h; EXT-13)
         if (faces.isEmpty())
             ppWarn() << "[Fonts] no bundled faces under :/fonts — every Theme family falls back";
         for (const QString &face : faces) {
-            if (QFontDatabase::addApplicationFont(fontDir.filePath(face)) < 0)
+            if (QFontDatabase::addApplicationFont(face) < 0)
                 ppWarn() << "[Fonts] failed to load" << face;
         }
     }
@@ -327,6 +325,10 @@ int main(int argc, char *argv[])
     // auto-pauses; the first registerSource() call auto-resumes it.
     eventBuffer.start();
 
+    // THE LIBRARY'S OWN FILES (LibraryFiles; Housekeeping's door, below). Declared before AppSettings and the
+    // ArchiveController: their destructors join workers (the session-size and scan/measure watchers) whose copies of
+    // the door still call it, so it must outlive both.
+    const pinpoint::LibraryFilesStore libraryFiles;
     AppSettings              appSettings;
     // THE PACKS AND NORMS, ONE OWNER (RuleData, refactor step 3.2; D5: DEC-170). Made here, on the GUI
     // thread, before anything grades, so no reader ever builds them first on a worker (audit B-03); its
@@ -521,17 +523,12 @@ int main(int argc, char *argv[])
     };
     // HOUSEKEEPING (refactor step 3.8; DEC-80, DEC-137): the one application service that ends things for good — the one
     // purge, the startup pass (a session an Athlete holds archived through its Session) — and the library's size for the
-    // settings page (DEC-188). Its doors are the composition root's callables (D18 (c): DEC-167): the athlete callables
-    // above, and the purge and the size, carried out in Export (SwingPaths). The Archiving tab keeps a pointer (it is
-    // stopped after exec, before this goes); the settings page keeps a copy of the size door.
-    const pinpoint::Housekeeping housekeeping(pinpoint::HousekeepingDoors{
-        athleteCallables,
-        [](const QString &root, const QDateTime &cutoff) {
-            const pinpoint::SwingPaths::Purged p = pinpoint::SwingPaths::purgeTrash(root, cutoff);
-            return pinpoint::TrashPurge{ p.removed, p.failed };
-        },
-        [](const QString &root, const std::atomic_bool *abort) { return pinpoint::SwingPaths::libraryBytes(root, abort); },
-    });
+    // settings page (DEC-188). Its doors are the composition root's (D18 (c): DEC-167): the athlete callables above, and
+    // the library's own files (LibraryFiles: the purge, the trash, the size, the free space, the write probe, what a swing
+    // costs; the shot-ownership plan's phase 5, Q3), constructed here and nowhere else. The Archiving tab keeps a pointer
+    // (it is stopped after exec, before this goes); the settings page keeps a copy of the size door. The door itself,
+    // libraryFiles, is declared above AppSettings: their workers' copies call it until their destructors join them.
+    const pinpoint::Housekeeping housekeeping(pinpoint::HousekeepingDoors{ athleteCallables, &libraryFiles });
     appSettings.setLibrarySizer(housekeeping.librarySize());
     archiveController.setHousekeeping(&housekeeping);
     AthleteController       athleteController;
@@ -1673,12 +1670,8 @@ int main(int argc, char *argv[])
             n.actionId    = QStringLiteral("settings.storage");
             notificationCenter.post(n);
         } else {
-            // §7.7's one mkpath: cheap, and it answers the only question that
-            // matters — can this session write where it is about to write.
-            const QString probe = root + QStringLiteral("/.pinpoint-write-probe");
-            QDir          probeDir(probe);
-            const bool    writable = QDir().mkpath(probe);
-            if (writable) probeDir.removeRecursively();
+            // §7.7's one mkpath, through the library's door: can this session write where it is about to write.
+            const bool writable = housekeeping.canWrite(root);
 
             if (!writable) {
                 N::Notification n;

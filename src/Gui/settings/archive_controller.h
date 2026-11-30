@@ -127,7 +127,7 @@ private:
     struct Scan;
     bool startJob(const QString &what, std::function<QString(ArchiveController *self,
                                                                 std::shared_ptr<std::atomic_bool>)> job,
-                  const QString &restoredDir = {});
+                  const QString &restoredDir = {}, std::shared_ptr<std::atomic_bool> restored = {});
     void applyScan(const Scan &scan);
     void rebuildSessions();            // m_sessions from the one session list's rows
     void measureSoon();                // the swing size, over the newest swings the list holds

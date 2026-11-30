@@ -24,8 +24,8 @@
 //
 //   purge(root, cutoff)   THE ONE PURGE (MD-08: DEC-80, DEC-137): every entry of the library's own trash (FILE-LIB-01)
 //                 trashed before `cutoff` (invalid: every entry) deleted for good — sessions, swings and whole athletes
-//                 alike. "Empty now" and the retention pass both call it. Carried out in Export (SwingPaths::purgeTrash)
-//                 through the composition root's callable (D18 (c): DEC-167). What the app moved to the OS trash is the
+//                 alike. "Empty now" and the retention pass both call it. Carried out by the library's door
+//                 (LibraryFiles::purgeTrash, which the composition root hands in: D18 (c), DEC-167). What the app moved to the OS trash is the
 //                 OS's: the OS emptying it is a permanent delete OUTSIDE the app (today's trash behaviour kept: Mark,
 //                 15 Nov 2026; DEC-175)
 //   run(plan, owner)   the housekeeping pass, every part of it OFF until its setting is set, ON A WORKER: the trash
@@ -44,11 +44,14 @@
 //                 here, and the session folders no golfer holds handed to the Unassigned owner back there
 //   libraryBytes(root)   the library's size for the settings page (DEC-188): every file under it, hidden ones included; -1
 //                 when aborted part-way. librarySize() hands the same door out, to keep and call from any thread
+//   trashContents, freeBytes, isArchiveLocation, canWrite, measureSwingSize   what the Archiving tab and the launch show,
+//                 read through the same door (the tab and main.cpp read no library file themselves: phase 5, Q3)
 //
 // It keeps no state: a copy is the same service, so a worker job may carry one. In the app the pass and the purge run on
 // the Archiving tab's worker (ArchiveController forwards to this).
 
 #include "app.h"   // AthleteCallables; Athlete, Session (SessionArchiveOptions / Result / Job)
+#include "../DomainModel/library_files.h"   // the library's own files (TrashPurge, TrashContents, SwingSizeSample)
 
 #include <QDate>
 #include <QDateTime>
@@ -63,20 +66,15 @@ class QObject;
 
 namespace pinpoint {
 
-// What the one purge did.
-struct TrashPurge {
-    int removed = 0;
-    int failed  = 0;
-};
-
-// The composition root's callables (D18 (c); DEC-167). `athletes` are the app's own, over its one athlete repository
-// (listAthletes, loadAthlete, censusInput and holdUnheld on the athletes' thread only; census and readSessionDates on the
-// worker). The purge and the size are carried out in Export
-// and are safe from any thread; each takes the library root it acts on (SET-03, read by the caller).
+// The composition root's doors (D18 (c); DEC-167). `athletes` are the app's own callables, over its one athlete
+// repository (listAthletes, loadAthlete, censusInput and holdUnheld on the athletes' thread only; census and
+// readSessionDates on the worker). `library` is the library's own files (DomainModel/library_files.h: the trash, the size,
+// the free space, the write probe, what a swing costs; the shot-ownership plan's phase 5, Q3), constructed by the
+// composition root and outliving this service; safe from any thread, each call taking the library root it acts on
+// (SET-03, read by the caller). Null: no purge, no size, nothing measured.
 struct HousekeepingDoors {
-    AthleteCallables                                                                  athletes;
-    std::function<TrashPurge(const QString &libraryRoot, const QDateTime &cutoff)>    purgeTrash;   // THE ONE PURGE
-    std::function<qint64(const QString &libraryRoot, const std::atomic_bool *abort)>  libraryBytes;
+    AthleteCallables    athletes;
+    const LibraryFiles *library = nullptr;
 };
 
 class Housekeeping
@@ -90,7 +88,18 @@ public:
     // The library's size (DEC-188); -1 when `abort` stopped it, or with no door.
     qint64 libraryBytes(const QString &libraryRoot, const std::atomic_bool *abort = nullptr) const;
     using LibrarySizer = std::function<qint64(const QString &libraryRoot, const std::atomic_bool *abort)>;
-    LibrarySizer librarySize() const { return m_doors.libraryBytes; }
+    LibrarySizer librarySize() const;
+
+    // WHAT THE ARCHIVING TAB SHOWS, read through the library's door (the tab words it, and reads no file itself): the
+    // trash's entries and size; the free bytes on the library's volume (-1: unreadable); whether an archive location is a
+    // folder here; whether the library can be written (the launch's probe; nothing of it stays); and what a swing costs
+    // here — the mean of the most recent `swings` swings, `sessionFolders` walked in the order given (newest first). Any
+    // thread; with no door, nothing (0, -1 or false).
+    TrashContents   trashContents(const QString &libraryRoot) const;
+    qint64          freeBytes(const QString &libraryRoot) const;
+    bool            isArchiveLocation(const QString &path) const;
+    bool            canWrite(const QString &libraryRoot) const;
+    SwingSizeSample measureSwingSize(const QStringList &sessionFolders, int swings = 30) const;
 
     // The pass's settings, read by the caller (SET-10…SET-14) and the facts of the moment.
     struct Plan {

@@ -41,11 +41,11 @@ TrashPurge Housekeeping::purge(const QString &libraryRoot, const QDateTime &cuto
 {
     if (libraryRoot.isEmpty())
         return {};
-    if (!m_doors.purgeTrash) {
-        ppWarn() << "[Housekeeping] no purge door: the trash was not emptied";
+    if (!m_doors.library) {
+        ppWarn() << "[Housekeeping] no library door: the trash was not emptied";
         return {};
     }
-    const TrashPurge p = m_doors.purgeTrash(libraryRoot, cutoff);
+    const TrashPurge p = m_doors.library->purgeTrash(libraryRoot, cutoff);
     const QString line = QStringLiteral("[Housekeeping] purged %1 trash entries %2%3")
                              .arg(p.removed)
                              .arg(cutoff.isValid() ? QStringLiteral("trashed before ") + cutoff.toString(Qt::ISODate)
@@ -57,9 +57,42 @@ TrashPurge Housekeeping::purge(const QString &libraryRoot, const QDateTime &cuto
 
 qint64 Housekeeping::libraryBytes(const QString &libraryRoot, const std::atomic_bool *abort) const
 {
-    if (libraryRoot.isEmpty() || !m_doors.libraryBytes)
+    if (libraryRoot.isEmpty() || !m_doors.library)
         return -1;
-    return m_doors.libraryBytes(libraryRoot, abort);
+    return m_doors.library->libraryBytes(libraryRoot, abort);
+}
+
+Housekeeping::LibrarySizer Housekeeping::librarySize() const
+{
+    const LibraryFiles *library = m_doors.library;   // the composition root's: it outlives every holder of the sizer
+    if (!library)
+        return {};
+    return [library](const QString &root, const std::atomic_bool *abort) { return library->libraryBytes(root, abort); };
+}
+
+TrashContents Housekeeping::trashContents(const QString &libraryRoot) const
+{
+    return libraryRoot.isEmpty() || !m_doors.library ? TrashContents{} : m_doors.library->trashContents(libraryRoot);
+}
+
+qint64 Housekeeping::freeBytes(const QString &libraryRoot) const
+{
+    return libraryRoot.isEmpty() || !m_doors.library ? -1 : m_doors.library->freeBytes(libraryRoot);
+}
+
+bool Housekeeping::isArchiveLocation(const QString &path) const
+{
+    return m_doors.library && m_doors.library->isFolder(path);
+}
+
+bool Housekeeping::canWrite(const QString &libraryRoot) const
+{
+    return !libraryRoot.isEmpty() && m_doors.library && m_doors.library->canWrite(libraryRoot);
+}
+
+SwingSizeSample Housekeeping::measureSwingSize(const QStringList &sessionFolders, int swings) const
+{
+    return m_doors.library ? m_doors.library->measureSwingSize(sessionFolders, swings) : SwingSizeSample{};
 }
 
 namespace {

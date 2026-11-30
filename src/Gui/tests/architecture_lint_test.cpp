@@ -628,6 +628,9 @@ const QVector<StoreHeader> &storeHeaders()
         { "Stores/capture_stream_json", false },
         { "Stores/capture_writers", false },          { "Stores/export_tone", false },
         { "Stores/ffmpeg_video_encoder", false },     { "Stores/firing_reader_store", false },
+        // The library's own files (DomainModel/library_files.h): only the composition root constructs it, for Housekeeping
+        // (the shot-ownership plan's phase 5, stage 5.4).
+        { "Stores/library_files_store", false },
         // The phase grid's file door (FILE-SHOT-07; platform refactor P-3): the model browser's folder read includes it (B1.14, R11).
         { "Stores/phase_grid_store", true },          { "Stores/ppsw_qt", false },
         { "Stores/recording_header", false },         { "Stores/recording_loader", true },

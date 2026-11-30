@@ -29,7 +29,8 @@
 // archive_controller.cpp kept them before the move (today's sessions and the live one never touched; the oldest first
 // below the floor).
 //
-//   H1  ONE PURGE: an entry trashed before the cutoff goes, a newer one stays; no cutoff empties the trash; the retention
+//   H1  ONE PURGE: an entry trashed before the cutoff goes, a newer one stays, nothing outside the trash is touched; no
+//       cutoff empties the trash; the retention
 //       pass goes through the same purge door, once; the pass purges nothing with retention off
 //   H2  BY AGE, THROUGH THE APP'S Session, FROM A WORKER: the pass on another thread; an ended session older than SET-11 is
 //       archived (its marker, its mirror) and EVT-18 is heard on the app's one Session (held before the pass), on its own
@@ -40,6 +41,10 @@
 //   H5  SET-14 off: the archive leaves the raw frames out (a permanent delete of raw frames, DEC-137)
 //   H6  the library's size: every file, hidden ones included; -1 when aborted part-way
 //   H7  nothing switched on: the pass does nothing (no purge, no athlete listed)
+//   H12 THE LIBRARY'S OWN FILES, THROUGH ONE DOOR (LibraryFiles; the shot-ownership plan's phase 5, Q3): what a swing costs
+//       is exactly the Archiving tab's measurement before 5.4 (the 30 most recent swings, newest first) on the same
+//       library; the trash's entries and bytes; the free space; an archive location that is a folder or not; the write
+//       probe, which leaves nothing behind
 //   H11 THE TRASH IS NOT WALKED (#242): the census and the athletes' indexes skip the library's .pinpoint-trash by name, as
 //       Windows needs: a session folder in it is held by nobody and never archived
 //   H9  CANCEL WHILE A GUI STEP RUNS (review 2, A2): the started step is waited for, its session finished and landed, no
@@ -65,6 +70,7 @@
 #include "../../DomainModel/session.h"
 #include "../../Stores/athlete_store.h"
 #include "../../Stores/session_archiver.h"
+#include "../../Stores/library_files_store.h"   // the library's own files (phase 5, Q3)
 #include "../../Stores/session_files.h"
 #include "../../Stores/session_report_io.h"   // the report's records, read and written for H10 (step 5.6b)
 #include "../../Stores/session_store.h"
@@ -173,14 +179,31 @@ static QMap<QString, QString> treeOf(const QString &root)
 }
 
 // The app's composition root in small: one session store (its archive job wired, its trash the library's own), one
-// athlete store over it, the athlete callables over that (every Athlete handed out recorded), the purge and the size
-// over SwingPaths, and an owner object on this (the "GUI") thread.
+// athlete store over it, the athlete callables over that (every Athlete handed out recorded), the library's own files
+// (LibraryFilesStore, its purges counted), and an owner object on this (the "GUI") thread.
+struct CountingLibrary : LibraryFiles {
+    LibraryFilesStore real;
+    mutable int       purges = 0;
+    TrashPurge purgeTrash(const QString &r, const QDateTime &cutoff) const override { ++purges; return real.purgeTrash(r, cutoff); }
+    TrashContents trashContents(const QString &r) const override { return real.trashContents(r); }
+    qint64 libraryBytes(const QString &r, const std::atomic_bool *abort) const override { return real.libraryBytes(r, abort); }
+    qint64 freeBytes(const QString &r) const override { return real.freeBytes(r); }
+    bool isFolder(const QString &path) const override { return real.isFolder(path); }
+    bool canWrite(const QString &r) const override { return real.canWrite(r); }
+    SwingSizeSample measureSwingSize(const QStringList &folders, int swings) const override
+    {
+        return real.measureSwingSize(folders, swings);
+    }
+};
+
 struct AppRig {
     SessionStore                 sessions;
     std::unique_ptr<AthleteStore> athletes;
     QObject                      owner;
     QSet<Athlete *>              handedOut;
-    int                          purges = 0, lists = 0;
+    CountingLibrary              library;
+    int                          lists = 0;
+    int                         &purges = library.purges;
     QString                      root;
 
     explicit AppRig(const QString &libraryRoot) : root(libraryRoot)
@@ -201,12 +224,7 @@ struct AppRig {
         d.athletes.census           = [this](const LibraryCensusInput &in) { return athletes->census(in); };
         d.athletes.holdUnheld       = [this](const QVector<UnheldSession> &found) { athletes->holdUnheld(found); };
         d.athletes.readSessionDates = [this](const SessionOwner &o) { return athletes->readSessionDates(o); };
-        d.purgeTrash = [this](const QString &r, const QDateTime &cutoff) {
-            ++purges;
-            const SwingPaths::Purged p = SwingPaths::purgeTrash(r, cutoff);
-            return TrashPurge{ p.removed, p.failed };
-        };
-        d.libraryBytes = [](const QString &r, const std::atomic_bool *abort) { return SwingPaths::libraryBytes(r, abort); };
+        d.library = &library;
         return d;
     }
 };
@@ -275,11 +293,22 @@ int main(int argc, char **argv)
                                  + "_2026-01-02_Test-Golfer_Wrist_01_swing_0001";
         put(oldEntry + "/session.json", "{}");
         put(newEntry + "/swing.ppsw", "x");
+        // A golfer's own session, older than the cutoff, outside the trash: never the purge's.
+        const QString kept = makeSession(lib.athleteDir, lib.athlete, today.addDays(-60), 1, false, 1);
+        const auto outsideTrash = [&lib] {
+            QMap<QString, QString> t = treeOf(lib.root);
+            for (auto it = t.begin(); it != t.end();)
+                it = it.key().startsWith(SwingPaths::trashFolderName()) ? t.erase(it) : std::next(it);
+            return t;
+        };
+        const QMap<QString, QString> libraryBefore = outsideTrash();
         AppRig app(lib.root);
         const Housekeeping hk(app.doors());
         const TrashPurge p = hk.purge(lib.root, QDateTime::currentDateTime().addDays(-7));
         check("H1 an entry trashed before the cutoff is deleted for good", p.removed == 1 && !QFileInfo::exists(oldEntry));
         check("H1 one trashed after it stays", QFileInfo::exists(newEntry) && p.failed == 0);
+        check("H1 nothing outside the library's trash is touched (an old session of the golfer's included)",
+              QFileInfo::exists(kept + "/swing_0001/Face-On.mp4") && outsideTrash() == libraryBefore);
         check("H1 the purge went through the one purge door", app.purges == 1);
         put(oldEntry + "/session.json", "{}");
         Housekeeping::Plan plan;
@@ -414,6 +443,50 @@ int main(int argc, char **argv)
         for (int i = 0; i < 300; ++i) put(lib.root + QStringLiteral("/many/f%1").arg(i), "x");
         std::atomic_bool stop{ true };
         check("H6 aborted part-way: -1, never a partial sum", hk.libraryBytes(lib.root, &stop) == -1);
+    }
+
+    std::printf("\n=== H12 the library's own files, through its door (the shot-ownership plan's phase 5, Q3) ===\n");
+    {
+        Library lib;
+        AppRig app(lib.root);
+        const Housekeeping hk(app.doors());
+        // What a swing costs (the Archiving tab's "hours left"): exactly today's measurement — the 30 most recent swings,
+        // the sessions newest first, each one's swings newest first, raw frames and all — on the same library.
+        QStringList newestFirst;
+        for (int d = 0; d < 4; ++d)   // 4 sessions of 9 swings: the 30 stop inside the oldest
+            newestFirst << makeSession(lib.athleteDir, lib.athlete, today.addDays(-10 - d), 1, false, 9, /*withRaw=*/d % 2 == 0);
+        put(newestFirst.at(1) + "/swing_0003/extra.bin", QByteArray(777, 'e'));   // one swing bigger than the rest
+        qint64 bytes = 0;
+        int measured = 0;
+        for (const QString &folder : std::as_const(newestFirst)) {   // today's loop (archive_controller.cpp before 5.4)
+            QStringList swings = SwingPaths::swingFolders(folder);
+            std::sort(swings.begin(), swings.end());
+            std::reverse(swings.begin(), swings.end());
+            for (const QString &sw : swings) {
+                if (measured >= 30) break;
+                bytes += SessionArchiver::folderBytes(folder + QLatin1Char('/') + sw);
+                ++measured;
+            }
+            if (measured >= 30) break;
+        }
+        const SwingSizeSample sample = hk.measureSwingSize(newestFirst, 30);
+        check(QStringLiteral("H12 hours left: the door measures exactly today's 30 swings (%1 measured, %2 bytes a swing)")
+                  .arg(sample.measured).arg(sample.bytesPerSwing),
+              measured == 30 && sample.measured == measured && sample.bytesPerSwing == double(bytes) / measured);
+        // The trash: its entries and their size, as the tab showed them.
+        const QString trash = lib.root + "/" + SwingPaths::trashFolderName() + "/Test-Golfer";
+        put(trash + "/20260101-100000_2026-01-01_Test-Golfer_Wrist_01/session.json", QByteArray(100, 's'));
+        put(trash + "/20260101-100000_2026-01-01_Test-Golfer_Wrist_01/swing_0001/swing.ppsw", QByteArray(400, 'p'));
+        put(trash + "/20260102-100000_2026-01-02_Test-Golfer_Wrist_01_swing_0002/swing.ppsw", QByteArray(250, 'q'));
+        const TrashContents t = hk.trashContents(lib.root);
+        check("H12 the trash: its two entries and every byte under them", t.entries == 2 && t.bytes == 750.0);
+        check("H12 the free space on the library's volume is read", hk.freeBytes(lib.root) > 0);
+        check("H12 an archive location is a folder here, or not one", hk.isArchiveLocation(lib.archive)
+                  && !hk.isArchiveLocation(lib.root + "/not-made-yet") && !hk.isArchiveLocation(QString()));
+        // The launch's write probe: the library can be written, and nothing of the probe stays.
+        const QMap<QString, QString> before = treeOf(lib.root);
+        check("H12 the library can be written, and the probe leaves nothing behind",
+              hk.canWrite(lib.root) && treeOf(lib.root) == before);
     }
 
     std::printf("\n=== H7 nothing switched on ===\n");

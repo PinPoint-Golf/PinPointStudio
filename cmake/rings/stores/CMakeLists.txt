@@ -27,6 +27,7 @@ add_library(pp_stores STATIC
     ${_st}/athlete_store.cpp
     ${_st}/ball_track_writer.cpp
     ${_st}/firing_reader_store.cpp
+    ${_st}/library_files_store.cpp   # the library's own files (shot-ownership plan phase 5, Q3)
     ${_st}/phase_grid_store.cpp
     ${_st}/recording_header.cpp
     ${_st}/rig_store.cpp

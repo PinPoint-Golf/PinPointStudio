@@ -20,15 +20,12 @@
 
 #include "../app/app_settings.h"
 #include "../../Core/pp_debug.h"
-#include "../../Stores/session_archiver.h"
-#include "../../Stores/swing_paths.h"
 #include "../session/session_list_presenter.h"   // the one session list (refactor step 5.7a)
 
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
-#include <QStorageInfo>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -37,7 +34,6 @@
 
 namespace {
 
-using pinpoint::SessionArchiver;
 
 // A row as the tab shows it: every session with a swing, newest first by its day.
 struct TabRow {
@@ -155,29 +151,21 @@ void ArchiveController::measureSoon()
     std::sort(folders.begin(), folders.end(), [](const auto &x, const auto &y) {
         return x.first != y.first ? x.first > y.first : x.second > y.second;
     });
-    auto result = std::make_shared<QPair<double, int>>(0.0, 0);
+    QStringList newestFirst;
+    for (const auto &row : std::as_const(folders)) newestFirst << row.second;
+    if (!m_housekeeping) return;
+    const pinpoint::Housekeeping housekeeping = *m_housekeeping;   // a copy for the worker: it keeps no state
+    auto result = std::make_shared<pinpoint::SwingSizeSample>();
     m_measureWatcher.disconnect();
     connect(&m_measureWatcher, &QFutureWatcher<void>::finished, this, [this, result] {
-        m_swingBytes     = result->first;
-        m_swingsMeasured = result->second;
+        m_swingBytes     = result->bytesPerSwing;
+        m_swingsMeasured = result->measured;
         emit changed();
         if (m_measureArmed) { m_measureArmed = false; measureSoon(); }
     });
-    m_measureWatcher.setFuture(QtConcurrent::run([folders, result] {
-        qint64 bytes = 0;
-        int measured = 0;
-        for (const auto &row : folders) {
-            QStringList swings = pinpoint::SwingPaths::swingFolders(row.second);
-            std::sort(swings.begin(), swings.end());
-            std::reverse(swings.begin(), swings.end());
-            for (const QString &sw : swings) {
-                if (measured >= 30) break;
-                bytes += SessionArchiver::folderBytes(row.second + QLatin1Char('/') + sw);
-                ++measured;
-            }
-            if (measured >= 30) break;
-        }
-        *result = { measured > 0 ? double(bytes) / measured : 0.0, measured };
+    // The 30 most recent swings, measured through the library's door (Housekeeping::measureSwingSize).
+    m_measureWatcher.setFuture(QtConcurrent::run([housekeeping, newestFirst, result] {
+        *result = housekeeping.measureSwingSize(newestFirst, 30);
     }));
 }
 
@@ -195,18 +183,19 @@ void ArchiveController::refresh()
         for (const pinpoint::AthleteId &a : std::as_const(m_athletes)) m_list->reload(a);
         rebuildSessions();
     }
-    if (m_scanWatcher.isRunning()) return;
+    if (m_scanWatcher.isRunning() || !m_housekeeping) return;
+    const pinpoint::Housekeeping housekeeping = *m_housekeeping;   // a copy for the worker: it keeps no state
     auto result = std::make_shared<Scan>();
     m_scanWatcher.disconnect();
     connect(&m_scanWatcher, &QFutureWatcher<void>::finished, this, [this, result] { applyScan(*result); });
-    m_scanWatcher.setFuture(QtConcurrent::run([root, result] {
+    // The free space and the trash, through the library's door (the tab reads no file itself).
+    m_scanWatcher.setFuture(QtConcurrent::run([housekeeping, root, result] {
         Scan &s = *result;
-        const QStorageInfo si(root);
-        s.freeBytes = si.isValid() ? double(si.bytesAvailable()) : 0.0;
-        for (const QString &e : pinpoint::SwingPaths::trashEntries(root)) {
-            ++s.trashEntries;
-            s.trashBytes += QFileInfo(e).isDir() ? double(SessionArchiver::folderBytes(e)) : double(QFileInfo(e).size());
-        }
+        const qint64 free = housekeeping.freeBytes(root);
+        s.freeBytes = free > 0 ? double(free) : 0.0;
+        const pinpoint::TrashContents t = housekeeping.trashContents(root);
+        s.trashEntries = t.entries;
+        s.trashBytes   = t.bytes;
     }));
 }
 
@@ -248,7 +237,7 @@ pinpoint::ReportFingerprintFn ArchiveController::reportFingerprint() const
 
 bool ArchiveController::startJob(const QString &what,
                                  std::function<QString(ArchiveController *, std::shared_ptr<std::atomic_bool>)> job,
-                                 const QString &restoredDir)
+                                 const QString &restoredDir, std::shared_ptr<std::atomic_bool> restored)
 {
     if (m_busy) return false;
     m_busy = true;
@@ -259,14 +248,15 @@ bool ArchiveController::startJob(const QString &what,
     auto abort = std::make_shared<std::atomic_bool>(false);
     m_abort = abort;
     m_watcher.disconnect();
-    connect(&m_watcher, &QFutureWatcher<QString>::finished, this, [this, restoredDir] {
+    connect(&m_watcher, &QFutureWatcher<QString>::finished, this, [this, restoredDir, restored] {
         const QString outcome = m_watcher.result();
         m_busy = false;
         m_progress = 1.0;
         m_status = outcome;
         ppInfo() << "[Archive]" << outcome;
         emit changed();
-        if (!restoredDir.isEmpty() && !pinpoint::SessionArchiver::isArchived(restoredDir))
+        // Restored whole: the restore's result says so (its marker goes last, only over a whole library: step 2.8b).
+        if (!restoredDir.isEmpty() && restored && restored->load())
             emit sessionRestored(restoredDir);
         refresh();
     });
@@ -336,7 +326,8 @@ void ArchiveController::restoreSession(const QString &sessionDir)
     const pinpoint::ReportFingerprintFn fp = reportFingerprint();
     const std::optional<pinpoint::Housekeeping> housekeeping =
         m_housekeeping ? std::optional<pinpoint::Housekeeping>(*m_housekeeping) : std::nullopt;
-    startJob(tr("Restoring %1…").arg(name), [sessionDir, name, fp, housekeeping](ArchiveController *self,
+    auto restored = std::make_shared<std::atomic_bool>(false);
+    startJob(tr("Restoring %1…").arg(name), [sessionDir, name, fp, housekeeping, restored](ArchiveController *self,
                                                                              std::shared_ptr<std::atomic_bool> abort) {
         QPointer<ArchiveController> p(self);
         auto post = [p](double v, QString s) {
@@ -354,8 +345,9 @@ void ArchiveController::restoreSession(const QString &sessionDir)
             ppWarn() << "[Archive] restoring" << sessionDir << "failed:" << r.error;
             return QObject::tr("%1 was not restored: %2").arg(name, r.error);
         }
+        restored->store(true);
         return QObject::tr("%1 restored: %2 swings are back in the library.").arg(name).arg(r.swings);
-    }, sessionDir);
+    }, sessionDir, restored);
 }
 
 void ArchiveController::emptyTrash()
@@ -399,7 +391,7 @@ void ArchiveController::runHousekeeping()
     plan.liveFolder         = m_liveDir;
     // An archive location that is not a folder here archives nothing (as before).
     const QString location = m_settings->archiveLocation();
-    plan.archiveLocation = !location.isEmpty() && QFileInfo(location).isDir() ? location : QString();
+    plan.archiveLocation = m_housekeeping && m_housekeeping->isArchiveLocation(location) ? location : QString();
     if (plan.libraryRoot.isEmpty()) return;
     if (!plan.anythingOn()) {
         refresh();
@@ -414,7 +406,7 @@ void ArchiveController::runHousekeeping()
     plan.keepReport = fp;   // a held session's archive keeps its report current through its Session (refactor 5.6b)
     const pinpoint::Housekeeping housekeeping = *m_housekeeping;   // a copy for the worker: it keeps no state
     const QString root = plan.libraryRoot;
-    plan.freeBytes = [root] { return QStorageInfo(root).bytesAvailable(); };
+    plan.freeBytes = [housekeeping, root] { return housekeeping.freeBytes(root); };
 
     startJob(tr("Housekeeping…"), [plan, housekeeping](ArchiveController *self, std::shared_ptr<std::atomic_bool> abort) {
         // The Athletes and their Sessions are reached on this controller's (the GUI) thread; the census's walk and the
