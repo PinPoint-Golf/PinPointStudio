@@ -28,15 +28,17 @@ load_swing() returns what json.load() of the swing.json would have: plain dicts,
 distinction kept as the file holds it (a real-valued array that held a whole number such as 37 reads back from swing.ppsw
 as 37.0). It needs only the standard library.
 
-FINDING THE BACKEND, by fixed rules: $PP_SWINGDOC_BIN (an executable file, or SwingDocError); else pps_swingdoc on PATH;
+FINDING THE BACKEND, by fixed rules: $PP_SWINGDOC_BIN (an executable file, or SwingDocError); else pps_swingdoc on PATH
+(the folders PATH names, never the current folder);
 else the one build/<tree>/ (or build/<tree>/<dir>/) of this checkout that holds pps_swingdoc[.exe], two or more being
-refused as ambiguous. A backend whose protocol is not this module's is refused at its hello. Its stderr is the caller's. On Windows it runs in place, beside its DLLs (the
-Release tree's), as swinglab_run.exe does.
+refused as ambiguous. A backend whose protocol is not this module's is refused at its hello. Its stderr is the caller's.
+On Windows it runs in place, beside its DLLs (the Release tree's), with Qt's bin folder on PATH, as swinglab_run.exe does
+(tools/parity/run_analysis_golfsimpc.cmd); without Qt it ends before its hello (exit 3221225781, a DLL not found). Paths
+it hands back are in the platform's own spelling (backslashes on Windows).
 """
 import glob
 import json
 import os
-import shutil
 import subprocess
 import sys
 
@@ -51,6 +53,22 @@ class SwingDocError(RuntimeError):
     """The backend refused (not a shot, in progress, no document) or could not be reached."""
 
 
+def _native(path):
+    """A path the backend hands back (Qt's form, "C:/Users/..." on Windows) in this platform's own spelling, so it equals
+    the os.path.join spelling a script built for the same file."""
+    return os.path.normpath(path)
+
+
+def _on_path(file_name):
+    """`file_name` in a folder named on PATH, the first that holds it, or None. Never the current folder: shutil.which on
+    Windows looks there first, so a script run from a folder holding an older backend would take that one."""
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        p = os.path.join(d, file_name)
+        if d and os.path.isabs(d) and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
 def _find_binary(name):
     """The backend binary, by fixed rules, never by guessing: $PP_SWINGDOC_BIN (or $PP_TRUTH_BIN), which must name an
     executable file; else `name` on PATH; else the one build/<tree>/ or build/<tree>/<dir>/ of this checkout that holds
@@ -61,7 +79,7 @@ def _find_binary(name):
         if not (os.path.isfile(env) and os.access(env, os.X_OK)):
             raise SwingDocError(f"{var}={env} names no executable file")
         return env
-    on_path = shutil.which(name)
+    on_path = _on_path(name + _EXE)
     if on_path:
         return on_path
     found = sorted(p for p in glob.glob(os.path.join(_REPO, "build", "*", name + _EXE))
@@ -180,7 +198,7 @@ def set_truth(path, obj, view="faceon", only_replace_sources=None):
 def find_swing_dirs(root):
     """Every shot with a document under root, sorted: root a swing's session folder, an athlete folder (the corpus's
     swings/ included) or a library root. Sessions in progress are left out."""
-    return list(_backend.ask({"op": "swings", "root": os.path.abspath(os.fspath(root))})["swings"])
+    return [_native(p) for p in _backend.ask({"op": "swings", "root": os.path.abspath(os.fspath(root))})["swings"]]
 
 
 def media(path, stream, part="video"):
@@ -190,7 +208,7 @@ def media(path, stream, part="video"):
     Bayer sidecar), "ballbase" (its ball baseline) or "thumbnail" (the shot's thumbnail; `stream` ignored)."""
     if isinstance(stream, dict):
         stream = stream.get("alias") or (stream.get("setup") or {}).get("perspectiveName") or ""
-    return _backend.ask({"op": "media", "swing": _swing_folder(path), "stream": stream or "", "part": part})["path"]
+    return _native(_backend.ask({"op": "media", "swing": _swing_folder(path), "stream": stream or "", "part": part})["path"])
 
 
 def phase_grid(path):
@@ -224,13 +242,15 @@ def copy_sessions(sessions, dest_library, athlete_files=False, shots=None, leave
     if shots is not None:
         req["shots"] = list(shots)
     r = _backend.ask(req)
-    return {"sessions": r["sessions"], "athleteFiles": r["athleteFiles"], "sources": r.get("sources", [])}
+    return {"sessions": [_native(p) for p in r["sessions"]], "athleteFiles": [_native(p) for p in r["athleteFiles"]],
+            "sources": [[_native(s[0])] + list(s[1:]) for s in r.get("sources", [])]}
 
 
 def file_stamps(paths):
     """Each path's [path, exists, size, mtimeMs] now (a stat, no read): what a "the sources were left untouched" check
     compares with the sources a copy_sessions recorded."""
-    return _backend.ask({"op": "stamps", "paths": [os.path.abspath(os.fspath(p)) for p in paths]})["stamps"]
+    stamps = _backend.ask({"op": "stamps", "paths": [os.path.abspath(os.fspath(p)) for p in paths]})["stamps"]
+    return [[_native(s[0])] + list(s[1:]) for s in stamps]
 
 
 def inside_swing_folder(path):

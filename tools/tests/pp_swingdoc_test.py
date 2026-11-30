@@ -12,7 +12,8 @@ Standard library only; run by ctest (pp_swingdoc_test), which sets PP_SWINGDOC_B
   S8 run_result / run_document: the newer of a run's result.json and its own document; a swing folder refused.
   S9 every session let go after every request: the backend holds 0 between requests, whatever was asked.
   S10 protocol 2: a backend that speaks another protocol is refused at its hello, with SwingDocError.
-  S11 finding the backend by fixed rules: a PP_SWINGDOC_BIN naming no file, PATH, one build tree, two (ambiguous), none.
+  S11 finding the backend by fixed rules: a PP_SWINGDOC_BIN naming no file, PATH, none, never the current folder, one
+     build tree, two (ambiguous).
   S12 has_swing: False only for a path that names no shot; a missing backend and a refused shot raise.
   S13 the backend's stderr is the caller's: its warning of a refused request reaches the script's stderr.
   S14 a backend that ends mid-request: a clear SwingDocError, and the next call starts it again (and a killed one too).
@@ -63,23 +64,41 @@ def old_in_place_write(path, obj):
     json.dump(obj, open(path, "w"), indent=1)
 
 
-def child(code, env_over=None, env_drop=()):
-    """`code` run in a fresh Python (its own backend, as a script gets one), tools/ on its path: (rc, stdout, stderr)."""
+def child(code, env_over=None, env_drop=(), cwd=None):
+    """`code` run in a fresh Python (its own backend, as a script gets one), tools/ on its path, in `cwd` (default this
+    process's): (rc, stdout, stderr)."""
     env = dict(os.environ)
     for k in env_drop:
         env.pop(k, None)
     env.update(env_over or {})
     r = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, %r)\n" % os.path.join(HERE, "..") + code],
-                       capture_output=True, text=True, env=env, timeout=300)
+                       capture_output=True, text=True, env=env, timeout=300, cwd=cwd)
     return r.returncode, r.stdout, r.stderr
 
 
 def fake_backend(path, body):
-    """An executable stand-in for pps_swingdoc: a Python script whose `body` answers each request line."""
-    with open(path, "w") as f:
+    """An executable stand-in for pps_swingdoc: a Python script whose `body` answers each request line. Windows runs no #!
+    script, so there it is <path>.py, started by <path>.cmd with this Python, its exit code passed back; the .cmd is
+    returned."""
+    script = path + ".py" if os.name == "nt" else path
+    with open(script, "w") as f:
         f.write("#!%s\nimport json, os, sys\n" % sys.executable + body)
-    os.chmod(path, 0o755)
-    return path
+    os.chmod(script, 0o755)
+    if os.name != "nt":
+        return path
+    with open(path + ".cmd", "w") as f:
+        f.write('@"%s" -I "%s" %%*\n@exit /b %%errorlevel%%\n' % (sys.executable, script))
+    return path + ".cmd"
+
+
+def stand_in(folder):
+    """A file of the backend's name (pps_swingdoc, pps_swingdoc.exe on Windows) in `folder`: S11 asks only which one is
+    found, never runs it."""
+    os.makedirs(folder, exist_ok=True)
+    p = os.path.join(folder, "pps_swingdoc" + pp_swingdoc._EXE)
+    open(p, "wb").close()
+    os.chmod(p, 0o755)
+    return p
 
 
 def main():
@@ -96,7 +115,7 @@ def main():
             swings.append(d)
 
         print("S1 load_swing")
-        want = json.load(open(os.path.join(swings[0], "swing.json")))
+        want = json.load(open(os.path.join(swings[0], "swing.json"), encoding="utf-8"))   # the fixture is UTF-8 (°), not the locale's
         check(strict_equal(pp_swingdoc.load_swing(swings[0]), want), "S1a a shot's document, type for type, by its folder")
         check(strict_equal(pp_swingdoc.load_swing(os.path.join(swings[0], "swing.json")), want),
               "S1b …and by its swing.json path")
@@ -157,7 +176,7 @@ def main():
         for i in (1, 2):
             d = os.path.join(src_session, f"swing_{i:04d}")
             os.makedirs(d)
-            doc = json.load(open(os.path.join(fixtures, "lm_7iron", "swing.json")))
+            doc = json.load(open(os.path.join(fixtures, "lm_7iron", "swing.json"), encoding="utf-8"))
             doc["streams"] = [stream]
             with open(os.path.join(d, "swing.json"), "w") as f:
                 json.dump(doc, f)
@@ -253,29 +272,29 @@ def main():
                              {"PP_SWINGDOC_BIN": os.path.join(tmp, "no_such_backend")})
         check(out.startswith("REFUSED") and "names no executable file" in out,
               "S11a a PP_SWINGDOC_BIN that names no file: SwingDocError")
-        real = os.environ["PP_SWINGDOC_BIN"]
+        bare = {"PATH": os.pathsep.join(["/usr/bin", "/bin"])}
         on_path = os.path.join(tmp, "path_dir")
-        os.makedirs(on_path)
-        os.symlink(real, os.path.join(on_path, "pps_swingdoc"))
+        found_on_path = stand_in(on_path)
         rc, out, err = child("import pp_swingdoc\nprint(pp_swingdoc._find_binary('pps_swingdoc'))\n",
-                             {"PATH": on_path + os.pathsep + "/usr/bin:/bin"}, ("PP_SWINGDOC_BIN",))
-        check(out.strip() == os.path.join(on_path, "pps_swingdoc"), "S11b with no PP_SWINGDOC_BIN, the one on PATH")
+                             {"PATH": on_path + os.pathsep + bare["PATH"]}, ("PP_SWINGDOC_BIN",))
+        check(out.strip() == found_on_path, "S11b with no PP_SWINGDOC_BIN, the one on PATH")
         repo = os.path.join(tmp, "repo")
         probe = ("import pp_swingdoc\npp_swingdoc._REPO = %r\ntry:\n    print('FOUND', pp_swingdoc._find_binary('pps_swingdoc'))\n"
                  "except pp_swingdoc.SwingDocError as e:\n    print('REFUSED', e)\n" % repo)
-        bare = {"PATH": "/usr/bin:/bin"}
         rc, out, err = child(probe, bare, ("PP_SWINGDOC_BIN",))
         check(out.startswith("REFUSED") and "no pps_swingdoc binary" in out, "S11c no build tree holds it: refused")
-        os.makedirs(os.path.join(repo, "build", "tests", "Analysis"))
-        os.symlink(real, os.path.join(repo, "build", "tests", "Analysis", "pps_swingdoc"))
+        here = os.path.join(tmp, "cwd_dir")
+        stand_in(here)
+        rc, out, err = child(probe, bare, ("PP_SWINGDOC_BIN",), cwd=here)
+        check(out.startswith("REFUSED") and "no pps_swingdoc binary" in out,
+              "S11d one in the current folder is never taken (shutil.which on Windows looks there first)")
+        in_tree = stand_in(os.path.join(repo, "build", "tests", "Analysis"))
         rc, out, err = child(probe, bare, ("PP_SWINGDOC_BIN",))
-        check(out.strip() == "FOUND " + os.path.join(repo, "build", "tests", "Analysis", "pps_swingdoc"),
-              "S11d one build tree holds it: that one")
-        os.makedirs(os.path.join(repo, "build", "tools-tree"))
-        os.symlink(real, os.path.join(repo, "build", "tools-tree", "pps_swingdoc"))
+        check(out.strip() == "FOUND " + in_tree, "S11e one build tree holds it: that one")
+        stand_in(os.path.join(repo, "build", "tools-tree"))
         rc, out, err = child(probe, bare, ("PP_SWINGDOC_BIN",))
         check(out.startswith("REFUSED") and "2 build trees hold pps_swingdoc" in out and "set PP_SWINGDOC_BIN" in out,
-              "S11e two build trees hold it: refused as ambiguous, naming both (no newest-by-time guess)")
+              "S11f two build trees hold it: refused as ambiguous, naming both (no newest-by-time guess)")
 
         print("S12 has_swing")
         check(pp_swingdoc.has_swing(session) is False and pp_swingdoc.has_swing(tmp) is False,

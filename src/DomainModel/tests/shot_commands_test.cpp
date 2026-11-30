@@ -1602,9 +1602,10 @@ static void firstWriteIsTheShots()
     WriteLater<DocumentWritten> nowLater;
     nowLater.done = [&](const DocumentWritten &d) { again = d; };
     shot->recordFirstDocument(firstDocumentOf(gotMedia), PersistOptions{}, nowLater);
-    QFile f(a.swingFolder + QStringLiteral("/swing.ppsw"));
+    // Read and closed at once: an open handle would make Windows refuse the late part's replace below (C22j).
+    const bool untouched = [&] { QFile f(a.swingFolder + QStringLiteral("/swing.ppsw")); return f.open(QIODevice::ReadOnly) && f.readAll() == bytes; }();
     check(QStringLiteral("C22i a second first document is refused, the first untouched, no second EVT-01"),
-          !again.result.ok() && f.open(QIODevice::ReadOnly) && f.readAll() == bytes && added.size() == 1);
+          !again.result.ok() && untouched && added.size() == 1);
     // …and a reading after it is a late part (EVT-22), not a first document.
     DeviceOnlyMeta meta;
     const WriteResult late = shot->completeCapture(reading("c22"), QJsonObject(), nullptr, &meta);

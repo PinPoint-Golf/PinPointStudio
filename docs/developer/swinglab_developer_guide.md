@@ -143,9 +143,11 @@ objects: `load_swing` (the document, type for type), `has_swing`, `find_swing_di
 `set_truth`, `phase_grid`, `media` (a stream's file, read-only: the Python-only media exception),
 `session_diagnostics`, `session_work_ons`, `document_stamp`, `run_result` (a run folder's newer
 answer), `copy_sessions` (a tools-only copy into a scratch library) and `load_document` (a tool's
-own JSON). The backend is found by fixed rules: `$PP_SWINGDOC_BIN`, else `pps_swingdoc` on PATH,
-else the one build tree that holds it (two are refused as ambiguous: set the variable). It reads
-only, releases every session after every request, and its stderr is the script's. The A13 lint
+own JSON). The backend is found by fixed rules: `$PP_SWINGDOC_BIN`, else `pps_swingdoc` in a
+folder PATH names (never the current folder), else the one build tree that holds it (two are
+refused as ambiguous: set the variable). On Windows it needs Qt's bin folder on PATH, as
+`swinglab_run.exe` does. It reads only, releases every session after every request, and its stderr
+is the script's. Paths it hands back are in the platform's own spelling. The A13 lint
 fails a script that names a shot's file, imports `ppswing`, names a media file or reads a stream's
 `file` key.
 
