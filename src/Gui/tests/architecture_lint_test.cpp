@@ -139,7 +139,9 @@
 //       Pending scopes are not checked yet; one that scans clean fails until it is locked, so the locked set only
 //       grows. A folder with no row fails (a new folder is placed on purpose), and so does a row with no files.
 //       src/ Python is locked everywhere. Since phase 3 every tools/ folder is locked, C++, QML and Python, but the two
-//       that phase 7 deletes (tools/migrate, tools/storage).
+//       that phase 7 deletes (tools/migrate, tools/storage). Since phase 5 Gui/settings and Gui/session are locked too;
+//       the library's own files and the settings-page converter reach the disk through Stores doors
+//       (library_files_store, library_conversion_store) that only the composition root constructs.
 //
 // THE RING TABLE. A file's ring is its directory's (dirRings(), longest prefix wins) unless it is
 // named in fileRings(), which exists because four directories straddled rings (03 §2) — Analysis,
@@ -1065,8 +1067,8 @@ const QRegularExpression &shotFileNameRe()
 // The phases of the shot-ownership plan a pending scope may wait on (its scope table; phase 7 is step 3.0).
 bool isOwnershipPhase(const QString &p)
 {
-    static const QStringList t{ QStringLiteral("3"),  QStringLiteral("4a"), QStringLiteral("4b"), QStringLiteral("4c"),
-                                QStringLiteral("4d"), QStringLiteral("5"),  QStringLiteral("6"),  QStringLiteral("7") };
+    static const QStringList t{ QStringLiteral("4a"), QStringLiteral("4b"), QStringLiteral("4c"),
+                                QStringLiteral("4d"), QStringLiteral("6"),  QStringLiteral("7") };
     return t.contains(p);
 }
 
@@ -2064,7 +2066,7 @@ int main()
         for (const QString &e : emptyRows) std::printf("      %s\n", qPrintable(e));
         check(emptyRows.isEmpty(), QStringLiteral("A13 every scope row names a folder that holds a file it checks"));
         for (const QString &b : badPhases) std::printf("      %s\n", qPrintable(b));
-        check(badPhases.isEmpty(), QStringLiteral("A13 every pending scope names a phase of the plan (3, 4a-4d, 5, 6, 7)"));
+        check(badPhases.isEmpty(), QStringLiteral("A13 every pending scope names a phase of the plan (4a-4d, 6, 7)"));
 
         // Locked: nothing found. Pending: still something to clean (else it is locked now, and the row must say so).
         auto judge = [&](int chk, const QString &scope, const char *phase,
