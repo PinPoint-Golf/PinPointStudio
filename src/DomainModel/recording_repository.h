@@ -116,6 +116,7 @@
 #include <QVariantMap>
 #include <QVector>
 
+#include <functional>
 #include <optional>
 
 namespace pinpoint::analysis { struct SwingAnalysis; }
@@ -263,6 +264,14 @@ struct ConversionResult {
     QString error;     // Failed: what failed (a newer document is refused here too)
 };
 
+// ── keepStubReview, keptStubReview, releaseStubReview (the shot-ownership plan's phase 5) ─────────────
+// THE STUB'S REVIEW, KEPT ASIDE WHILE A RESTORE PUTS THE ARCHIVED DOCUMENT BACK (<swing>/.pinpoint-stub-review.json): written
+// just before the archived document replaces the stub, let go once the review is merged into it, so a restore stopped in
+// between loses no edit made on the stub (the next restore merges it).
+struct KeptStubReview {
+    QJsonObject review;
+};
+
 // ── backfillAnalysisContext (the step-1 backfill; D4, DEC-34) ────────────────────────────────────
 // The athlete facts the old capture never wrote, as the athlete's record holds them. The store
 // turns them into the context the shot would have recorded (backfilledAnalysisContext,
@@ -347,6 +356,11 @@ public:
     // The archive's stub over the shot's document (FILE-SHOT-10): `stub` is the whole stub document
     // (the archiver thins it, session_archiver.h). A read-only document is refused like every write.
     virtual WriteResult writeArchiveStub(const ShotRef &shot, const QJsonObject &stub) = 0;
+    // The stub's review kept aside during a restore (KeptStubReview, above): written, read back (none when there is none,
+    // or it cannot be read), let go (Unchanged when there was none). Called only through the shot's archive commands.
+    virtual WriteResult                   keepStubReview(const ShotRef &shot, const KeptStubReview &kept) = 0;
+    virtual std::optional<KeptStubReview> keptStubReview(const ShotRef &shot) = 0;
+    virtual WriteResult                   releaseStubReview(const ShotRef &shot) = 0;
 
     // The markup truth (FILE-SHOT-12), written whole and atomically; `truth` reads it back ({} when the
     // shot has none, or it cannot be read).
@@ -366,5 +380,26 @@ public:
 
     virtual bool isDeviceOnly(const ShotRef &shot) = 0;
 };
+
+// A SHOT'S WRITES IN ITS SESSION'S ARCHIVE AND RESTORE (FILE-SHOT-10, FILE-SHOT-02, FILE-SHOT-01; the shot-ownership plan's
+// phase 5, item 2). Built by the Shot (Shot::archiveCommands) on its own thread and collected by its Session's archiveJob /
+// restoreJob, values only (the Shot's ShotRef; no Shot is held), then run by the archiver on its worker, inside its own
+// hold of the session's lock, through `via` — the run's own repository (it joins that hold: J-47). `at` is the shot as
+// the run names it, the same swing of the same session; a command refuses any other swing. The archiver writes into a
+// swing ONLY through its Shot's commands: a swing with none is left whole by an archive, and refuses a restore.
+//   convertFirst  a JSON-era document to swing.ppsw (proven) before it is archived (RecordingRepository::convert)
+//   writeStub     the archive's stub over the document (writeArchiveStub)
+//   mergeReview   the review made on the stub while archived, merged into the restored document (editReview)
+//   keepReview, keptReview, releaseReview   the stub's review kept aside until that merge has landed (keepStubReview, …)
+struct ShotArchiveCommands {
+    ShotRef                                                                                     shot;
+    std::function<ConversionResult(RecordingRepository &via, const ShotRef &at)>                convertFirst;
+    std::function<WriteResult(RecordingRepository &via, const ShotRef &at, const QJsonObject &stub)> writeStub;
+    std::function<WriteResult(RecordingRepository &via, const ShotRef &at, const ReviewEdit &edit)>  mergeReview;
+    std::function<WriteResult(RecordingRepository &via, const ShotRef &at, const KeptStubReview &kept)> keepReview;
+    std::function<std::optional<KeptStubReview>(RecordingRepository &via, const ShotRef &at)>    keptReview;
+    std::function<WriteResult(RecordingRepository &via, const ShotRef &at)>                      releaseReview;
+};
+using ShotArchiveCommandSet = QVector<ShotArchiveCommands>;
 
 } // namespace pinpoint

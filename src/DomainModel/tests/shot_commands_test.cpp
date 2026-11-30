@@ -74,6 +74,22 @@
 //   C24 A SHOT'S SIDECARS ARE ITS OWN (the shot-ownership plan's phase 5): reading a JSON-era shot's summary writes nothing
 //       itself; the Shot keeps the sidecar the read rebuilt, never while another writer holds the session's lock, never
 //       with the archive marker there; and the Shot's own read never waits for another writer's lock (C24e)
+//   C25 THE ARCHIVE AND THE RESTORE WRITE INTO A SWING ONLY THROUGH ITS SHOT (phase 5): the stub, the conversion before it
+//       and the merged review are its Shot's commands; a club merged from an edit made on the stub by another computer
+//       raises EVT-21; the documents and raw frames come back whole; a swing with no commands is left whole, a restore
+//       missing one refused; the job runs after its Shots are gone
+//   C26 A RESTORE PUTS BACK ONLY THE LIBRARY'S STUBS: a swing trashed while archived (or after an earlier restore) is not put
+//       back and never blocks the restore, its archive copy left as it is; a whole document is never overwritten; a swing
+//       with no Shot's commands (a JSON-era one included) and a swing_* folder that is not a shot are left untouched; a
+//       swing folder that appeared since the Shots were listed gets its Shot
+//   C27 an edit in the restore window (on the stub before the copy-back, on the restored document after) is announced once
+//   C28 with no Shot's commands an archive and a restore are refused and move nothing
+//   C29 a fresh run's restore announces a club changed on the stub by another computer once, nothing else
+//   C30 a shot's archive commands refuse another shot's swing (the same session's other, another session's same number)
+//   C31 a restore stopped part-way (after a swing's first file, or after its document) loses nothing: run again, every
+//       archived file is back byte for byte, and the marker goes only then
+//   C32 a stub that cannot be read is kept as it is, named, and the session stays archived
+//   C33 a swing whose stub has gone (deleted by hand, lost) is put back from the archive, every file of it
 //
 //   cmake --build build/tests --target shot_commands_test -j 6
 //   ctest --test-dir build/tests -R '^shot_commands_test$' --output-on-failure
@@ -96,6 +112,9 @@
 #include "../../Stores/swing_doc.h"
 #include "../../Stores/swing_store.h"
 #include "../../Stores/swing_store_repository.h"
+#include "../../Stores/swing_paths.h"
+#include "../../Stores/session_archiver.h"   // SessionArchiveRun: the app's path for a folder no Session holds (C28)
+#include "../../Vocabulary/Club/club_vocabulary.h"   // canonicalClubId (C25)
 #include "../../Stores/swing_video_writer.h"   // SwingExportJob, SwingExportResult: the fake video writer (C22)
 #include "../../Gui/diagnostics/session_diagnostics_model.h"
 #include "../../Gui/shot/reanalysis_controller.h"
@@ -105,6 +124,8 @@
 #include "../../Vocabulary/LaunchMonitor/launch_monitor_reading.h"
 
 #include <QCoreApplication>
+#include <QMap>
+#include <QDirIterator>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -1862,6 +1883,544 @@ static void sidecarsAreTheShots()
     }
 }
 
+// C25 AN ARCHIVE AND A RESTORE WRITE INTO A SWING ONLY THROUGH ITS SHOT, AND THE RESTORE ANNOUNCES WHAT IT CHANGED (the
+// shot-ownership plan's phase 5, item 2; FILE-SHOT-10, FILE-SHOT-02, R-PERS-8, EVT-21). The Session collects its Shots'
+// commands (Shot::archiveCommands) and the archiver runs them inside its own hold: the stub, the conversion before it, the
+// review merged by the restore. A club changed on the stub while archived — by another computer, a second repository here —
+// is merged by the restore, and the Shot raises EVT-21 for it, as setDeclaredClub would. The data comes back whole: every
+// full document identical apart from the merged review, the raw frames kept. A swing whose Shot handed no commands is left
+// whole; a restore missing one is refused before anything moves. The job holds no Shot: it runs after they are gone.
+static QByteArray bytesOf(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+static QJsonObject withoutReview(const QString &swingDir)
+{
+    QJsonObject root = SwingStore::load(swingDir);
+    root.remove(QStringLiteral("review"));
+    root.remove(QStringLiteral("summary"));   // the summary block carries the review's facts too
+    return root;
+}
+static bool isStubDoc(const QString &swingDir)
+{
+    return SwingStore::loadParts(swingDir, QStringList()).contains(QStringLiteral("archive"));
+}
+static void archiveThroughTheShots()
+{
+    std::printf("\nC25: the archive and the restore write into a swing only through its Shot; the restore announces a club change\n");
+    Rig rig;
+    const QString archiveRoot = rig.dir.path() + QStringLiteral("/archive");
+    QDir().mkpath(archiveRoot);
+    const SessionArchiveOptions opt{ archiveRoot, /*keepRaw=*/true };
+    Session *s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+    Shot *a = s ? shotWithDocument(s, rig) : nullptr;
+    Shot *b = s ? shotWithDocument(s, rig) : nullptr;
+    Shot *c = s ? shotWithDocument(s, rig) : nullptr;   // left JSON-era: the archive converts it first, through its Shot
+    check(QStringLiteral("C25 a session with three shots"), a && b && c);
+    if (!a || !b || !c) return;
+    check(QStringLiteral("C25 two of them converted to swing.ppsw (so their bytes can be compared after the round trip)"),
+          rig.recordings->convert(a->ref(), true).outcome == ConversionResult::Outcome::Converted
+              && rig.recordings->convert(b->ref(), true).outcome == ConversionResult::Outcome::Converted);
+    const QString rawPath = a->folder() + QStringLiteral("/Face-On.raw");
+    {
+        QFile raw(rawPath);
+        check(QStringLiteral("C25 a raw sidecar beside a's document"), raw.open(QIODevice::WriteOnly) && raw.write("RAWFRAMES-0123") == 14);
+    }   // closed before the archive moves it (Windows)
+    const QByteArray aDocBefore = bytesOf(SwingStore::ppswPath(a->folder()));
+    const QJsonObject aBefore   = withoutReview(a->folder());
+    const QByteArray bDocBefore = bytesOf(SwingStore::ppswPath(b->folder()));
+    const QByteArray rawBefore  = bytesOf(rawPath);
+    check(QStringLiteral("C25 the session ended"), s->end().ok());
+    const QString clubBefore = canonicalClubId(a->summary().club);   // what a knows of its club
+    const QString clubAfter  = clubBefore == canonicalClubId(QStringLiteral("9 IRON")) ? QStringLiteral("5 IRON")
+                                                                                       : QStringLiteral("9 IRON");
+
+    const SessionArchiveResult archived = s->archive(opt);
+    check(QStringLiteral("C25a archived through the Session: every swing thinned by its Shot's command (%1)").arg(archived.error),
+          archived.ok && archived.swings == 3 && archived.leftUntouched.isEmpty() && isStubDoc(a->folder())
+              && isStubDoc(b->folder()) && isStubDoc(c->folder()));
+    check(QStringLiteral("C25a the JSON-era swing converted first, through its Shot"),
+          SwingStore::info(c->folder()).format == SwingStore::Format::Ppsw);
+    check(QStringLiteral("C25a the raw frames left the library for the archive, whole"),
+          !QFile::exists(rawPath) && bytesOf(archived.archivePath + QLatin1Char('/') + QFileInfo(a->folder()).fileName()
+                                             + QStringLiteral("/Face-On.raw")) == rawBefore);
+
+    // Another computer edits a's club on the stub while the session is archived (its own store and swing door).
+    {
+        SessionStore other;
+        other.setOsTrashForTest(false);
+        SwingStoreRecordingRepository otherDoor(other);
+        ReviewEdit e;
+        e.club = clubAfter;
+        check(QStringLiteral("C25 another computer changes a's club on its stub"),
+              otherDoor.editReview(otherDoor.shotOfFolder(a->folder()), e).ok());
+    }
+    rig.events.clear();
+    // c's own edit on its stub while archived: announced once, by its own command, and never again by the restore.
+    const QString cClub = canonicalClubId(c->summary().club) == canonicalClubId(QStringLiteral("7 IRON")) ? QStringLiteral("8 IRON")
+                                                                                                           : QStringLiteral("7 IRON");
+    check(QStringLiteral("C25 c's club changed by its own command while archived"), c->setDeclaredClub(cClub).ok());
+    const SessionArchiveJob restore = s->restoreJob();
+    check(QStringLiteral("C25 the restore is asked"), bool(restore));
+    if (!restore) return;
+    const SessionArchiveResult restored = restore.run({});
+    s->restoreLanded(restored);
+    check(QStringLiteral("C25b restored (%1)").arg(restored.error), restored.ok && !isStubDoc(a->folder()));
+    check(QStringLiteral("C25c THE RESTORE ANNOUNCES THE CLUB IT MERGED: EVT-21 once for a, none for b, and c's own edit "
+                         "once only, by its command (heard: %1)").arg(rig.events.join(QStringLiteral(", "))),
+          rig.events.count(ev("EVT-21", a->ref())) == 1 && !rig.events.contains(ev("EVT-21", b->ref()))
+              && rig.events.count(ev("EVT-21", c->ref())) == 1
+              && canonicalClubId(c->summary().club) == canonicalClubId(cClub));
+    check(QStringLiteral("C25d …and a's club is the one merged"), canonicalClubId(a->summary().club) == canonicalClubId(clubAfter));
+    check(QStringLiteral("C25e b's document comes back byte for byte"), bytesOf(SwingStore::ppswPath(b->folder())) == bDocBefore);
+    check(QStringLiteral("C25e a's document comes back whole, apart from the merged review"),
+          withoutReview(a->folder()) == aBefore && bytesOf(SwingStore::ppswPath(a->folder())) != aDocBefore);
+    check(QStringLiteral("C25e a's raw frames come back byte for byte"), bytesOf(rawPath) == rawBefore);
+
+    // A swing whose Shot handed no commands is left untouched (not copied, not thinned); a restore that lacks a stub's
+    // commands is refused before anything moves.
+    {
+        const QString root2 = rig.dir.path() + QStringLiteral("/archive2");
+        QDir().mkpath(root2);
+        ShotArchiveCommandSet withoutB;
+        withoutB << a->archiveCommands() << c->archiveCommands();
+        const SessionArchiveJob partial = rig.store.archiveJob(s->id(), SessionArchiveOptions{ root2, true }, withoutB);
+        const SessionArchiveResult pr = partial ? partial.run({}) : partial.refused;
+        rig.store.archiveLanded(s->id());
+        const QString bName = QFileInfo(b->folder()).fileName();
+        check(QStringLiteral("C25f a swing with no Shot's commands is left untouched, named, not copied (%1)").arg(pr.error),
+              pr.ok && pr.leftUntouched == QStringList{ bName } && !isStubDoc(b->folder())
+                  && bytesOf(SwingStore::ppswPath(b->folder())) == bDocBefore && isStubDoc(a->folder())
+                  && !QFileInfo::exists(pr.archivePath + QLatin1Char('/') + bName));
+        ShotArchiveCommandSet withoutA;
+        withoutA << b->archiveCommands() << c->archiveCommands();
+        const SessionArchiveJob refused = rig.store.restoreJob(s->id(), withoutA);
+        const SessionArchiveResult rr = refused ? refused.run({}) : refused.refused;
+        check(QStringLiteral("C25g a restore missing a stub's commands is refused, nothing moved (%1)").arg(rr.error),
+              !rr.ok && isStubDoc(a->folder()) && isStubDoc(c->folder())
+                  && QFile::exists(SessionFiles::archiveMarker(QFileInfo(a->folder()).absolutePath())));
+        const SessionArchiveJob whole = s->restoreJob();
+        const SessionArchiveResult wr = whole ? whole.run({}) : whole.refused;
+        s->restoreLanded(wr);
+        check(QStringLiteral("C25g …and through the Session, every Shot's, it is restored (%1)").arg(wr.error),
+              wr.ok && !isStubDoc(a->folder()) && bytesOf(SwingStore::ppswPath(b->folder())) == bDocBefore);
+    }
+
+    // The job holds no Shot: the Athlete, its Sessions and their Shots gone while it waits, it still archives through the
+    // commands it carries.
+    {
+        const QString root3 = rig.dir.path() + QStringLiteral("/archive3");
+        QDir().mkpath(root3);
+        const QString sessionDir = QFileInfo(a->folder()).absolutePath();
+        const SessionArchiveJob job = s->archiveJob(SessionArchiveOptions{ root3, true });
+        check(QStringLiteral("C25h the archive is asked"), bool(job));
+        rig.app.reset();
+        rig.athletes.reset();   // every Athlete, Session and Shot deleted
+        rig.athlete = nullptr;
+        const SessionArchiveResult jr = job ? job.run({}) : job.refused;
+        bool allStubs = true;
+        for (const QString &name : SwingPaths::swingFolders(sessionDir))
+            allStubs = allStubs && isStubDoc(sessionDir + QLatin1Char('/') + name);
+        check(QStringLiteral("C25h …its Shots deleted meanwhile, the job still archives through their commands (%1)").arg(jr.error),
+              jr.ok && jr.swings == 3 && allStubs);
+    }
+}
+
+// THE ARCHIVE AND THE RESTORE, REVIEWED (the shot-ownership plan's phase 5, item 2: the independent review of stage 5.2).
+// A shared rig for C26–C30: an ended session of `n` JSON-era shots, converted to swing.ppsw unless `keepJson`.
+struct ArchiveRig {
+    Rig                   rig;
+    Session              *s = nullptr;
+    QList<Shot *>         shots;
+    QString               sessionDir;
+    SessionArchiveOptions opt;
+    explicit ArchiveRig(int n, int keepJsonFrom = 0)   // shots numbered >= keepJsonFrom (1-based) stay JSON-era
+    {
+        const QString archiveRoot = rig.dir.path() + QStringLiteral("/archive");
+        QDir().mkpath(archiveRoot);
+        opt = SessionArchiveOptions{ archiveRoot, true };
+        s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+        for (int i = 0; s && i < n; ++i) {
+            Shot *shot = shotWithDocument(s, rig);
+            if (!shot) { shots.clear(); return; }
+            if (!(keepJsonFrom > 0 && i + 1 >= keepJsonFrom))
+                (void)rig.recordings->convert(shot->ref(), true);
+            shots << shot;
+        }
+        if (s && shots.size() == n && s->end().ok())
+            sessionDir = QFileInfo(shots.first()->folder()).absolutePath();
+    }
+    bool ok() const { return !sessionDir.isEmpty(); }
+    SessionArchiveResult restore()
+    {
+        const SessionArchiveJob job = s->restoreJob();
+        const SessionArchiveResult r = job ? job.run({}) : job.refused;
+        if (job) s->restoreLanded(r);
+        return r;
+    }
+};
+static QMap<QString, QString> treeOf(const QString &root)
+{
+    QMap<QString, QString> out;
+    QDirIterator it(root, QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString p = it.next();
+        const QFileInfo fi(p);
+        out.insert(QDir(root).relativeFilePath(p), fi.isDir() ? QStringLiteral("dir")
+                                                              : QStringLiteral("%1/%2").arg(fi.size()).arg(fi.lastModified().toMSecsSinceEpoch()));
+    }
+    return out;
+}
+static QString otherClub(const QString &club, const char *a, const char *b)
+{
+    return canonicalClubId(club) == canonicalClubId(QString::fromLatin1(a)) ? QString::fromLatin1(b) : QString::fromLatin1(a);
+}
+
+// C26 A RESTORE PUTS BACK ONLY THE SWINGS THAT ARE STUBS IN THE LIBRARY.
+static void restorePutsBackOnlyStubs()
+{
+    std::printf("\nC26: a restore puts back only the library's stubs: a trashed swing stays deleted, a whole document is never "
+                "overwritten\n");
+    // (a) A stub trashed while archived: the restore completes; the trashed swing is not put back, its archive copy
+    //     exactly as it was, and it is named.
+    {
+        ArchiveRig ar(2);
+        check(QStringLiteral("C26a setup"), ar.ok());
+        if (!ar.ok()) return;
+        Shot *a = ar.shots[0];
+        Shot *b = ar.shots[1];
+        const QString aFolder = a->folder(), bName = QFileInfo(b->folder()).fileName();
+        const SessionArchiveResult archived = ar.s->archive(ar.opt);
+        const QString bCopy = archived.archivePath + QLatin1Char('/') + bName;
+        check(QStringLiteral("C26a archived, then b (a stub) trashed while archived"),
+              archived.ok && ar.s->trashShot(b->ref()).ok() && !QFileInfo::exists(ar.sessionDir + QLatin1Char('/') + bName));
+        const QMap<QString, QString> bCopyBefore = treeOf(bCopy);
+        const SessionArchiveResult r = ar.restore();
+        check(QStringLiteral("C26a the restore completes (%1), a is back whole").arg(r.error), r.ok && !isStubDoc(aFolder));
+        check(QStringLiteral("C26a …b is not put back (the delete stands), and is named"),
+              !QFileInfo::exists(ar.sessionDir + QLatin1Char('/') + bName) && r.notPutBack == QStringList{ bName });
+        check(QStringLiteral("C26a …b's archive copy exactly as it was"), !bCopyBefore.isEmpty() && treeOf(bCopy) == bCopyBefore);
+    }
+    // (b) Archive, restore, trash a swing, archive again to the same place, restore: the archive's older copy of the
+    //     trashed swing never blocks the restore.
+    {
+        ArchiveRig ar(2);
+        check(QStringLiteral("C26b setup"), ar.ok());
+        if (!ar.ok()) return;
+        Shot *a = ar.shots[0];
+        Shot *b = ar.shots[1];
+        const QString aFolder = a->folder(), bName = QFileInfo(b->folder()).fileName();
+        check(QStringLiteral("C26b archived and restored once"), ar.s->archive(ar.opt).ok && ar.restore().ok);
+        check(QStringLiteral("C26b b trashed from the library"), ar.s->trashShot(b->ref()).ok());
+        const SessionArchiveResult again = ar.s->archive(ar.opt);
+        check(QStringLiteral("C26b archived again to the same place (%1)").arg(again.error), again.ok && isStubDoc(aFolder));
+        const SessionArchiveResult r = ar.restore();
+        check(QStringLiteral("C26b the second restore completes (%1); b not put back, named").arg(r.error),
+              r.ok && !isStubDoc(aFolder) && !QFileInfo::exists(ar.sessionDir + QLatin1Char('/') + bName)
+                  && r.notPutBack == QStringList{ bName });
+    }
+    // (c) A WHOLE DOCUMENT IS NEVER OVERWRITTEN: archived and restored once, b is then edited and given a truth; archived
+    //     again with b left untouched (no Shot's commands for it), the archive's older copy of b must not come back over it.
+    {
+        ArchiveRig ar(2);
+        check(QStringLiteral("C26c setup"), ar.ok());
+        if (!ar.ok()) return;
+        Shot *a = ar.shots[0];
+        Shot *b = ar.shots[1];
+        check(QStringLiteral("C26c archived and restored once"), ar.s->archive(ar.opt).ok && ar.restore().ok);
+        check(QStringLiteral("C26c b edited after the restore"), b->note(QStringLiteral("newer than the archive's copy")).ok());
+        const QString truth = b->folder() + QStringLiteral("/truth.json");
+        {
+            QFile t(truth);
+            check(QStringLiteral("C26c …and a truth written into it"), t.open(QIODevice::WriteOnly) && t.write("{\"hand\":1}") > 0);
+        }
+        const QMap<QString, QString> bBefore = treeOf(b->folder());
+        const QByteArray bDoc = bytesOf(SwingStore::ppswPath(b->folder()));
+        ShotArchiveCommandSet onlyA;
+        onlyA << a->archiveCommands();
+        const SessionArchiveJob partial = ar.rig.store.archiveJob(ar.s->id(), ar.opt, onlyA);
+        const SessionArchiveResult pr = partial ? partial.run({}) : partial.refused;
+        ar.rig.store.archiveLanded(ar.s->id());
+        check(QStringLiteral("C26c archived again, b left untouched (%1)").arg(pr.error),
+              pr.ok && isStubDoc(a->folder()) && treeOf(b->folder()) == bBefore);
+        const SessionArchiveResult r = ar.restore();
+        check(QStringLiteral("C26c the restore leaves b's newer document and its truth exactly as they were (%1)").arg(r.error),
+              r.ok && bytesOf(SwingStore::ppswPath(b->folder())) == bDoc && treeOf(b->folder()) == bBefore
+                  && QFileInfo::exists(truth));
+    }
+    // (d) A JSON-era swing with no Shot's commands is left untouched: not copied, so a restore never puts a swing.json
+    //     back, and an edit made to it while the session is archived is kept.
+    {
+        ArchiveRig ar(2, /*keepJsonFrom=*/2);
+        check(QStringLiteral("C26d setup (b JSON-era)"), ar.ok());
+        if (!ar.ok()) return;
+        Shot *a = ar.shots[0];
+        Shot *j = ar.shots[1];
+        ShotArchiveCommandSet onlyA;
+        onlyA << a->archiveCommands();
+        const SessionArchiveJob partial = ar.rig.store.archiveJob(ar.s->id(), ar.opt, onlyA);
+        const SessionArchiveResult pr = partial ? partial.run({}) : partial.refused;
+        ar.rig.store.archiveLanded(ar.s->id());
+        const QString jName = QFileInfo(j->folder()).fileName();
+        check(QStringLiteral("C26d the JSON-era swing left untouched, not copied (%1)").arg(pr.error),
+              pr.ok && pr.leftUntouched == QStringList{ jName } && QFile::exists(SwingStore::jsonPath(j->folder()))
+                  && !QFileInfo::exists(pr.archivePath + QLatin1Char('/') + jName));
+        check(QStringLiteral("C26d …converted and edited while archived"),
+              ar.rig.recordings->convert(j->ref(), true).outcome == ConversionResult::Outcome::Converted
+                  && j->note(QStringLiteral("kept")).ok());
+        const QByteArray jDoc = bytesOf(SwingStore::ppswPath(j->folder()));
+        const SessionArchiveResult r = ar.restore();
+        check(QStringLiteral("C26d the restore keeps its edit and puts no swing.json beside it (%1)").arg(r.error),
+              r.ok && bytesOf(SwingStore::ppswPath(j->folder())) == jDoc && !QFile::exists(SwingStore::jsonPath(j->folder())));
+    }
+    // (e) A numbered swing folder that appeared after the Session listed its Shots gets its Shot, and is archived through
+    //     it; a swing_* folder with no number is not a shot, and archive and restore alike leave it exactly as it is.
+    {
+        ArchiveRig ar(1);
+        check(QStringLiteral("C26e setup"), ar.ok());
+        if (!ar.ok()) return;
+        (void)ar.s->shots();   // listed now
+        const QString late = ar.sessionDir + QStringLiteral("/swing_0009");
+        const QString extra = ar.sessionDir + QStringLiteral("/swing_extra");
+        QDir().mkpath(late);
+        QDir().mkpath(extra);
+        check(QStringLiteral("C26e a swing written by another computer, and a folder that is not a shot"),
+              QFile::copy(QDir(QLatin1String(PP_LIVE_SWINGS_DIR)).filePath(QStringLiteral("rich_7iron/swing.json")),
+                          late + QStringLiteral("/swing.json"))
+                  && [&] { QFile f(extra + QStringLiteral("/notes.txt")); return f.open(QIODevice::WriteOnly) && f.write("mine") == 4; }());
+        const QMap<QString, QString> extraBefore = treeOf(extra);
+        const SessionArchiveResult a = ar.s->archive(ar.opt);
+        check(QStringLiteral("C26e the late swing archived through its new Shot (%1)").arg(a.error),
+              a.ok && isStubDoc(late) && a.leftUntouched == QStringList{ QStringLiteral("swing_extra") });
+        check(QStringLiteral("C26e …the folder that is not a shot untouched, and not copied"),
+              treeOf(extra) == extraBefore && !QFileInfo::exists(a.archivePath + QStringLiteral("/swing_extra")));
+        const SessionArchiveResult r = ar.restore();
+        check(QStringLiteral("C26e the restore puts the late swing back and leaves the folder that is not a shot as it was (%1)")
+                  .arg(r.error),
+              r.ok && !isStubDoc(late) && treeOf(extra) == extraBefore);
+    }
+}
+
+// C27 AN EDIT IN THE RESTORE WINDOW IS ANNOUNCED ONCE: by its own command, never again by the restore — whether it lands on
+// the stub before the copy-back or on the restored document after it.
+static void restoreWindowEdits()
+{
+    std::printf("\nC27: an edit made while the restore is out is announced once\n");
+    for (const bool afterCopyBack : { false, true }) {
+        const QString when = afterCopyBack ? QStringLiteral("on the restored document, after the copy-back")
+                                           : QStringLiteral("on the stub, before the copy-back");
+        ArchiveRig ar(1);
+        check(QStringLiteral("C27 setup (%1)").arg(when), ar.ok());
+        if (!ar.ok()) return;
+        Shot *a = ar.shots[0];
+        check(QStringLiteral("C27 archived (%1)").arg(when), ar.s->archive(ar.opt).ok);
+        const QString to = otherClub(a->summary().club, "7 IRON", "8 IRON");
+        const SessionArchiveJob job = ar.s->restoreJob();
+        ar.rig.events.clear();
+        if (!afterCopyBack)
+            check(QStringLiteral("C27 the edit lands (%1)").arg(when), a->setDeclaredClub(to).ok());
+        const SessionArchiveResult r = job ? job.run({}) : job.refused;
+        if (afterCopyBack)
+            check(QStringLiteral("C27 the edit lands (%1)").arg(when), a->setDeclaredClub(to).ok());
+        ar.s->restoreLanded(r);
+        check(QStringLiteral("C27 %1: EVT-21 once (heard: %2)").arg(when, ar.rig.events.join(QStringLiteral(", "))),
+              r.ok && ar.rig.events.count(ev("EVT-21", a->ref())) == 1
+                  && canonicalClubId(a->summary().club) == canonicalClubId(to));
+    }
+}
+
+// C28 THE APP'S PATH FOR A FOLDER NO SESSION HOLDS: an archive and a restore with no Shot's commands are refused, and the
+// library and the archive are left exactly as they were (every path, size and mtime).
+static void noCommandsMoveNothing()
+{
+    std::printf("\nC28: an archive or a restore with no Shot's commands moves nothing\n");
+    ArchiveRig ar(2);
+    check(QStringLiteral("C28 setup"), ar.ok());
+    if (!ar.ok()) return;
+    const QMap<QString, QString> before = treeOf(ar.rig.dir.path());
+    const SessionArchiveResult a = SessionArchiveRun::archiveInOwnRun(ar.sessionDir, ar.opt, ShotArchiveCommandSet{});
+    check(QStringLiteral("C28 the archive is refused (%1), nothing touched").arg(a.error),
+          !a.ok && treeOf(ar.rig.dir.path()) == before);
+    check(QStringLiteral("C28 archived through the Session"), ar.s->archive(ar.opt).ok);
+    const QMap<QString, QString> before2 = treeOf(ar.rig.dir.path());
+    const SessionArchiveResult r = SessionArchiveRun::restoreInOwnRun(ar.sessionDir, ShotArchiveCommandSet{});
+    check(QStringLiteral("C28 the restore is refused (%1), nothing touched").arg(r.error),
+          !r.ok && treeOf(ar.rig.dir.path()) == before2);
+    // A run asked for one session that names its folder as another (the store's jobs pass the Session's own id) is
+    // refused before anything moves.
+    ShotArchiveCommandSet all;
+    for (Shot *x : ar.s->shots()) all << x->archiveCommands();
+    const SessionArchiveResult wrong = SessionArchiveRun::restoreInOwnRun(ar.sessionDir, all, {}, SessionId::create());
+    check(QStringLiteral("C28 a run asked for another session's id is refused (%1), nothing touched").arg(wrong.error),
+          !wrong.ok && treeOf(ar.rig.dir.path()) == before2);
+}
+
+// C29 A FRESH RUN (the Session released after the archive, as housekeeping does, and loaded again): a club changed on the
+// stub by another computer is announced once by the restore, the unchanged shot raises nothing.
+static void restoreInAFreshRun()
+{
+    std::printf("\nC29: a restore in a fresh run announces the club changed on the stub, once\n");
+    ArchiveRig ar(2);
+    check(QStringLiteral("C29 setup"), ar.ok());
+    if (!ar.ok()) return;
+    const QString aFolder = ar.shots[0]->folder();
+    check(QStringLiteral("C29 archived"), ar.s->archive(ar.opt).ok);
+    QString why;
+    check(QStringLiteral("C29 the Session released (%1)").arg(why), ar.rig.athlete->releaseSession(ar.s->id(), &why));
+    ar.s = nullptr;
+    QCoreApplication::processEvents();   // the released Session is deleted later
+    Session *s2 = ar.rig.athlete->sessionAt(ar.sessionDir);
+    check(QStringLiteral("C29 loaded again"), s2 != nullptr);
+    if (!s2) return;
+    for (Shot *x : s2->shots()) ar.rig.listen(x);
+    Shot *a2 = s2->shotAtFolder(aFolder);
+    const QString to = otherClub(a2 ? a2->summary().club : QString(), "9 IRON", "5 IRON");
+    {
+        SessionStore other;
+        other.setOsTrashForTest(false);
+        SwingStoreRecordingRepository otherDoor(other);
+        ReviewEdit e;
+        e.club = to;
+        check(QStringLiteral("C29 another computer edits a's stub"), otherDoor.editReview(otherDoor.shotOfFolder(aFolder), e).ok());
+    }
+    ar.rig.events.clear();
+    const SessionArchiveJob job = s2->restoreJob();
+    const SessionArchiveResult r = job ? job.run({}) : job.refused;
+    s2->restoreLanded(r);
+    check(QStringLiteral("C29 EVT-21 once for a, nothing else (heard: %1)").arg(ar.rig.events.join(QStringLiteral(", "))),
+          r.ok && a2 && ar.rig.events.count(ev("EVT-21", a2->ref())) == 1 && ar.rig.events.size() == 1);
+}
+
+// C30 A SHOT'S ARCHIVE COMMANDS WRITE ITS OWN SWING ONLY: handed another swing's ref — the same session's other swing, or
+// another session's swing of the same number — each refuses and writes nothing.
+static void commandsWriteTheirOwnShotOnly()
+{
+    std::printf("\nC30: a shot's archive commands refuse another shot's swing\n");
+    ArchiveRig ar(2);
+    check(QStringLiteral("C30 setup"), ar.ok());
+    if (!ar.ok()) return;
+    Shot *a = ar.shots[0];
+    Shot *b = ar.shots[1];
+    // Another session of the same golfer, open, whose first shot has a's number.
+    Session *s2 = ar.rig.athlete->startSession(kSwing, kPat);
+    Shot *twin = s2 ? shotWithDocument(s2, ar.rig) : nullptr;
+    check(QStringLiteral("C30 another session's shot of the same number"), twin && twin->swingNumber() == a->swingNumber()
+                                                                             && twin->ref().session() != a->ref().session());
+    if (!twin) return;
+    const QString twinDir = QFileInfo(twin->folder()).absolutePath();
+    const ShotArchiveCommands cmd = a->archiveCommands();
+    const QMap<QString, QString> before = treeOf(ar.sessionDir), twinBefore = treeOf(twinDir);
+    for (const ShotRef &wrong : { b->ref(), twin->ref() }) {
+        const QString what = wrong.session() == a->ref().session() ? QStringLiteral("the same session's other swing")
+                                                                   : QStringLiteral("another session's swing of the same number");
+        ReviewEdit e;
+        e.note = QStringLiteral("not mine");
+        const WriteResult stub   = cmd.writeStub(*ar.rig.recordings, wrong, QJsonObject{ { QStringLiteral("archive"), QJsonObject{} } });
+        const WriteResult merged = cmd.mergeReview(*ar.rig.recordings, wrong, e);
+        const ConversionResult conv = cmd.convertFirst(*ar.rig.recordings, wrong);
+        check(QStringLiteral("C30 handed %1: every command refuses").arg(what),
+              !stub.ok() && !merged.ok() && conv.outcome == ConversionResult::Outcome::Failed);
+    }
+    check(QStringLiteral("C30 …and nothing in either session was written"),
+          treeOf(ar.sessionDir) == before && treeOf(twinDir) == twinBefore);
+}
+
+// C31 A RESTORE STOPPED PART-WAY LOSES NOTHING (the review of stage 5.2, RV5): within each swing the document is put back
+// LAST, so a library document that reads whole means every file of that swing is back. Stopped just after a swing's first
+// file, or just after its document, the next restore brings back every archived file byte for byte, and the marker goes
+// only then.
+static void restoreStoppedPartWay()
+{
+    std::printf("\nC31: a restore stopped part-way, then run again, brings back every file\n");
+    for (const bool afterDocument : { false, true }) {
+        const QString when = afterDocument ? QStringLiteral("after a's document") : QStringLiteral("after a's first file");
+        ArchiveRig ar(2);
+        check(QStringLiteral("C31 setup (%1)").arg(when), ar.ok());
+        if (!ar.ok()) return;
+        const QString aF = ar.shots[0]->folder();
+        for (const char *name : { "truth.json", "truth_dtl.json" }) {
+            QFile t(aF + QLatin1Char('/') + QLatin1String(name));
+            check(QStringLiteral("C31 a hand-marked %1 (%2)").arg(QLatin1String(name), when),
+                  t.open(QIODevice::WriteOnly) && t.write("{\"marked\":\"by hand\"}") > 0);
+        }
+        const SessionArchiveResult archived = ar.s->archive(ar.opt);
+        const QString aCopy = archived.archivePath + QLatin1Char('/') + QFileInfo(aF).fileName();
+        check(QStringLiteral("C31 archived (%1)").arg(when), archived.ok && !QFile::exists(aF + QStringLiteral("/truth.json")));
+        const SessionArchiveJob first = ar.s->restoreJob();
+        const SessionArchiveResult r1 = first ? first.run([&](int, int) {
+            return afterDocument ? isStubDoc(aF) : !QFile::exists(aF + QStringLiteral("/truth.json"));
+        }) : first.refused;
+        if (first) ar.s->restoreLanded(r1);
+        check(QStringLiteral("C31 stopped %1: not restored, still archived").arg(when),
+              !r1.ok && SessionArchiver::isArchived(ar.sessionDir));
+        const SessionArchiveResult r2 = ar.restore();
+        bool allBack = true;
+        QDirIterator it(aCopy, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        int files = 0;
+        while (it.hasNext()) {
+            const QString copy = it.next();
+            const QString rel  = QDir(aCopy).relativeFilePath(copy);
+            ++files;
+            allBack = allBack && QFileInfo::exists(aF + QLatin1Char('/') + rel)
+                      && (rel == QLatin1String("swing.ppsw") || bytesOf(aF + QLatin1Char('/') + rel) == bytesOf(copy));
+        }
+        check(QStringLiteral("C31 stopped %1, restored again: every archived file of a back, byte for byte (%2 files; %3)")
+                  .arg(when).arg(files).arg(r2.error),
+              r2.ok && files >= 3 && allBack && !isStubDoc(aF) && !SessionArchiver::isArchived(ar.sessionDir)
+                  && !QFile::exists(aF + QStringLiteral("/.pinpoint-stub-review.json")));
+    }
+}
+
+// C32 A STUB THAT CANNOT BE READ IS NEVER OVERWRITTEN AND NEVER COUNTED AS RESTORED (the review of stage 5.2, RV6): kept as
+// it is for someone to look at, named with the reason, and the session stays archived — the full copy stays in the archive.
+static void unreadableStubStaysArchived()
+{
+    std::printf("\nC32: a stub that cannot be read keeps the session archived\n");
+    ArchiveRig ar(2);
+    check(QStringLiteral("C32 setup"), ar.ok());
+    if (!ar.ok()) return;
+    const QString aF = ar.shots[0]->folder(), bF = ar.shots[1]->folder();
+    check(QStringLiteral("C32 archived"), ar.s->archive(ar.opt).ok);
+    {
+        QFile f(SwingStore::ppswPath(aF));
+        check(QStringLiteral("C32 a's stub torn"), f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write("torn") == 4);
+    }
+    const SessionArchiveResult r = ar.restore();
+    check(QStringLiteral("C32 not reported restored (%1); the session stays archived").arg(r.error),
+          !r.ok && SessionArchiver::isArchived(ar.sessionDir));
+    check(QStringLiteral("C32 …a's document kept exactly as it was, and named"),
+          bytesOf(SwingStore::ppswPath(aF)) == QByteArray("torn") && r.unreadable == QStringList{ QFileInfo(aF).fileName() });
+    check(QStringLiteral("C32 …b put back whole"), !isStubDoc(bF) && SwingStore::hasDocument(bF));
+}
+
+// C33 A STUB THAT HAS GONE IS PUT BACK FROM THE ARCHIVE (the review of stage 5.2, RV8): the archive copy holds a document and
+// the library's swing folder has none (deleted by hand — the obvious response to "cannot be read" — or lost), so the swing
+// was thinned and its stub lost: every file of it comes back, and only then does the marker go.
+static void lostStubComesBack()
+{
+    std::printf("\nC33: a swing whose stub has gone is put back from the archive\n");
+    ArchiveRig ar(2);
+    check(QStringLiteral("C33 setup"), ar.ok());
+    if (!ar.ok()) return;
+    const QString aF = ar.shots[0]->folder();
+    {
+        QFile t(aF + QStringLiteral("/truth.json"));
+        check(QStringLiteral("C33 a hand-marked truth"), t.open(QIODevice::WriteOnly) && t.write("{\"marked\":1}") > 0);
+    }
+    const QByteArray truth = bytesOf(aF + QStringLiteral("/truth.json"));
+    const SessionArchiveResult archived = ar.s->archive(ar.opt);
+    const QString aCopy = archived.archivePath + QLatin1Char('/') + QFileInfo(aF).fileName();
+    check(QStringLiteral("C33 archived, then a's stub deleted by hand"),
+          archived.ok && QFile::remove(SwingStore::ppswPath(aF)) && !SwingStore::info(aF).exists());
+    const SessionArchiveResult r = ar.restore();
+    check(QStringLiteral("C33 restored (%1): a's document back whole, from its archive copy").arg(r.error),
+          r.ok && SwingStore::info(aF).exists() && !isStubDoc(aF)
+              && bytesOf(SwingStore::ppswPath(aF)) == bytesOf(aCopy + QStringLiteral("/swing.ppsw")));
+    check(QStringLiteral("C33 …its truth back byte for byte, and only then the marker gone"),
+          bytesOf(aF + QStringLiteral("/truth.json")) == truth && !SessionArchiver::isArchived(ar.sessionDir));
+}
+
 int main(int argc, char **argv)
 {
     // ppSettings() is IniFormat/UserScope: pointed at a scratch folder before the first QSettings (never the live INI).
@@ -1889,6 +2448,15 @@ int main(int argc, char **argv)
     firstWriteIsTheShots();
     aWriterThatThrowsIsAFailedWrite();
     sidecarsAreTheShots();
+    archiveThroughTheShots();
+    restorePutsBackOnlyStubs();
+    restoreWindowEdits();
+    noCommandsMoveNothing();
+    restoreInAFreshRun();
+    commandsWriteTheirOwnShotOnly();
+    restoreStoppedPartWay();
+    unreadableStubStaysArchived();
+    lostStubComesBack();
     std::printf("\n%s: %d of %d checks failed\n", g_fail ? "FAIL" : "PASS", g_fail, g_run);
     return g_fail ? 1 : 0;
 }

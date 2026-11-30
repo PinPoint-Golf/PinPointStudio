@@ -37,7 +37,15 @@
 //   3. thin each swing to a STUB: a swing.ppsw holding the summary, the metric and phase rows and
 //      the review — so the session list, trends and the diagnostics ledger keep working — plus an
 //      `archive` block naming where the rest went; thumb.jpg stays so the drawer still shows it. The
-//      stub is written through RecordingRepository::writeArchiveStub (FILE-SHOT-10). Nothing more is
+//      stub is written by the swing's Shot (its ShotArchiveCommands' writeStub, which its Session hands
+//      the job; the shot-ownership plan's phase 5) through RecordingRepository::writeArchiveStub (FILE-SHOT-10).
+//      EVERY WRITE INTO A SWING IS ITS SHOT'S: the stub, the conversion before it (convertFirst) and the
+//      review a restore merges (mergeReview). A swing folder whose Shot handed no commands (or a swing_*
+//      folder with no number) is LEFT UNTOUCHED in the library, not copied (SessionArchiveResult::
+//      leftUntouched); a session with no swing to archive is not archived. A RESTORE puts back only the
+//      swings that are stubs in the library: a swing trashed since is not put back (its copy stays in the
+//      archive: notPutBack), a whole document is never overwritten, and a stub with no commands refuses the
+//      restore before anything moves. Nothing more is
 //      needed in it: the session's findings stay in its diagnostics.json, which stays in the library
 //      (MD-06: DEC-135);
 //   4. <session>/archived.json (FILE-SESS-06, schema "pinpoint.archive/1"), the marker every reader checks,
@@ -127,9 +135,10 @@ public:
     // SessionArchiving: the file work on a folder the store has checked. Call SessionRepository::archive /
     // restore, not these.
     SessionArchiveResult archiveFolder(const QString &sessionDir, const SessionArchiveOptions &options,
-                                       const SessionArchiveProgress &progress,
+                                       const ShotArchiveCommandSet &shots, const SessionArchiveProgress &progress,
                                        const StillArchivable &stillArchivable) override;
-    SessionArchiveResult restoreFolder(const QString &sessionDir, const SessionArchiveProgress &progress) override;
+    SessionArchiveResult restoreFolder(const QString &sessionDir, const ShotArchiveCommandSet &shots,
+                                       const SessionArchiveProgress &progress) override;
 
     static QString markerPath(const QString &sessionDir);   // <session>/archived.json (SessionFiles)
     // The marker is there. What a list checks; restore reads it with its schema checked (readMarker).
@@ -197,18 +206,28 @@ public:
     // its swings record (the swing door's rule, J-39) — the id every other reader of that folder derives.
     // Null when the folder cannot be named (no session file, no owner, no swing that records one). The
     // session is then held, so SessionRepository::open answers for it.
-    SessionId openSession(const QString &sessionDir);
+    // `owner`, when given, is the athlete the session's Session belongs to: a session older than step 2 is named from it, as
+    // its Athlete names it (the shot-ownership plan's phase 5: so the Shots' commands, keyed by the Session's ShotRefs,
+    // name the very swings the run names).
+    SessionId openSession(const QString &sessionDir, const AthleteId &owner = {});
 
     // ONE SESSION FOLDER ARCHIVED IN A RUN OF ITS OWN (refactor step 3.8; moved unchanged from the Archiving tab's
     // archiveOne): the folder translated to its SessionId at this edge, then SessionRepository::archive. Safe on any thread
     // (it shares nothing). The Archiving tab's by-hand archive, housekeeping's archive of a folder no Athlete holds (N1),
     // and the app's SessionStore::archiveJob all run this.
+    // `as` and `owner` (the store's jobs: SessionStore::archiveJob, restoreJob): the Session's own id and its athlete. The run
+    // names the folder as that Session does (openSession's `owner`), and refuses, before anything moves, a folder it names
+    // otherwise — every Shot's command refuses a swing that is not its own (the whole identity: phase 5).
     static SessionArchiveResult archiveInOwnRun(const QString &sessionDir, const SessionArchiveOptions &options,
-                                                const SessionArchiveProgress &progress = {});
+                                                const ShotArchiveCommandSet &shots,
+                                                const SessionArchiveProgress &progress = {}, const SessionId &as = {},
+                                                const AthleteId &owner = {});
     // The same for a restore (refactor step 5.6b, moved unchanged from the Archiving tab's restore): SessionRepository::
     // restore in a run of its own. The app's SessionStore::restoreJob runs this; so does the tab, for a folder no Athlete
     // holds.
-    static SessionArchiveResult restoreInOwnRun(const QString &sessionDir, const SessionArchiveProgress &progress = {});
+    static SessionArchiveResult restoreInOwnRun(const QString &sessionDir, const ShotArchiveCommandSet &shots,
+                                                const SessionArchiveProgress &progress = {}, const SessionId &as = {},
+                                                const AthleteId &owner = {});
 
     // AN ARCHIVE OR RESTORE OF A FOLDER NO ATHLETE HOLDS KEEPS A CURRENT REPORT CURRENT (S-D6; refactor step 5.6a; since
     // 5.6b only that folder's: a held session's restamp is its Session's archive and restore command): the folder translated to its

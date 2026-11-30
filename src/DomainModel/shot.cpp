@@ -21,6 +21,7 @@
 #include "recording_repository.h"
 
 #include "../Core/pp_debug.h"
+#include "../Vocabulary/Club/club_vocabulary.h"   // canonicalClubId: the restore's club comparison (phase 5)
 #include "../Core/post_shot_trace.h"   // [PostShot]: EVT-01's listeners, timed (refactor 3.7-S)
 
 #include <QCoreApplication>
@@ -33,6 +34,7 @@
 #include <condition_variable>
 #include <exception>
 #include <mutex>
+#include <utility>
 
 namespace pinpoint {
 
@@ -157,6 +159,8 @@ WriteResult Shot::saveReview(const ReviewEdit &edit, Event event, const char *co
     const WriteResult w = m_doors.recordings ? m_doors.recordings->editReview(m_ref, edit) : noDoor();
     if (w.ok() && m_summaryRead)
         keepInSummary(edit);   // before the event, so a listener reads the saved value
+    if (w.ok())
+        noteOwnReviewEdit(edit);   // announced by its own event: never again by a restore (phase 5)
     return finish(w, event, command);
 }
 
@@ -187,6 +191,8 @@ void Shot::saveReviewLater(const ReviewEdit &edit, Event event, const char *comm
                     self->m_lastCorrection = *note;
                 if (w.ok() && self->m_summaryRead)
                     self->keepInSummary(edit);
+                if (w.ok())
+                    self->noteOwnReviewEdit(edit);
                 self->finish(w, event, command);
             } else if (!w.ok()) {
                 ppWarn() << "[Shot]" << command << "not saved for" << ref.toString() << "-" << w.error;
@@ -668,6 +674,108 @@ ShotCacheKeeper Shot::cacheKeeper() const
     return [repo, ref](const ShotCaches &caches) {
         keepCaches(repo, ref, caches, RecordingRepository::CacheLockWait::Brief);
     };
+}
+
+// ── The archive and the restore (header; the shot-ownership plan's phase 5) ─────────────────────────────────
+
+ShotArchiveCommands Shot::archiveCommands() const
+{
+    ShotArchiveCommands c;
+    c.shot = m_ref;
+    // This shot and no other: the whole identity, its session's id and its swing's number (the run names the same shot).
+    const ShotRef self = m_ref;
+    const auto    mine = [self](const ShotRef &at) { return !at.isNull() && at == self; };
+    const auto notMine = [](const ShotRef &at) {
+        return QStringLiteral("%1 is not this shot's swing").arg(at.toString());
+    };
+    c.convertFirst = [mine, notMine](RecordingRepository &via, const ShotRef &at) {
+        if (!mine(at)) {
+            ConversionResult refused;
+            refused.error = notMine(at);
+            return refused;
+        }
+        return via.convert(at, /*deleteJson=*/true);
+    };
+    c.writeStub = [mine, notMine](RecordingRepository &via, const ShotRef &at, const QJsonObject &stub) {
+        return mine(at) ? via.writeArchiveStub(at, stub) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
+    };
+    c.mergeReview = [mine, notMine](RecordingRepository &via, const ShotRef &at, const ReviewEdit &edit) {
+        return mine(at) ? via.editReview(at, edit) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
+    };
+    c.keepReview = [mine, notMine](RecordingRepository &via, const ShotRef &at, const KeptStubReview &kept) {
+        return mine(at) ? via.keepStubReview(at, kept) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
+    };
+    c.keptReview = [mine](RecordingRepository &via, const ShotRef &at) -> std::optional<KeptStubReview> {
+        return mine(at) ? via.keptStubReview(at) : std::nullopt;
+    };
+    c.releaseReview = [mine, notMine](RecordingRepository &via, const ShotRef &at) {
+        return mine(at) ? via.releaseStubReview(at) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
+    };
+    return c;
+}
+
+void Shot::archiveLanded()
+{
+    m_summaryRead      = false;
+    m_measurementsRead = false;
+    // The facts as archived (the stub's, or the document kept whole): what a restore compares with, updated only by this
+    // Shot's own edits (noteOwnReviewEdit), so an edit made on the stub by anything else is announced when it is merged.
+    const ShotSummary &now = rereadSummary();
+    m_archivedFacts = now.ok ? std::optional<ShotRestoreMark>(factsOf(now)) : std::nullopt;
+}
+
+ShotRestoreMark Shot::factsOf(const ShotSummary &sum)
+{
+    ShotRestoreMark m;
+    if (!sum.ok)
+        return m;
+    m.known        = true;
+    m.club         = canonicalClubId(sum.club);
+    m.clubOverride = canonicalClubId(sum.lmClubOverride);
+    m.excluded     = sum.lmExcluded;
+    return m;
+}
+
+void Shot::noteOwnReviewEdit(const ReviewEdit &edit)
+{
+    if (!m_archivedFacts)
+        return;
+    if (edit.club)         m_archivedFacts->club         = canonicalClubId(*edit.club);
+    if (edit.clubOverride) m_archivedFacts->clubOverride = canonicalClubId(*edit.clubOverride);
+    if (edit.excluded)     m_archivedFacts->excluded     = *edit.excluded;
+}
+
+void Shot::beginRestore()
+{
+    // The facts as this Shot archived them, its own edits since applied; for a session archived before this run, its
+    // summary as it reads now (the stub's: kept, else read).
+    if (!m_archivedFacts) {
+        const ShotSummary &sum = summary();
+        if (sum.ok)
+            m_archivedFacts = factsOf(sum);
+    }
+}
+
+void Shot::restoreLanded(bool ok)
+{
+    const std::optional<ShotRestoreMark> facts = std::exchange(m_archivedFacts, std::nullopt);
+    m_summaryRead      = false;
+    m_measurementsRead = false;
+    const ShotSummary &now = rereadSummary();
+    if (!ok && now.ok)
+        m_archivedFacts = factsOf(now);   // a restore that stopped part-way: the next compares with what is there now
+    if (!facts || !now.ok)
+        return;
+    const ShotRestoreMark &before = *facts;
+    if (canonicalClubId(now.club) != before.club) {
+        ppInfo() << "[Shot] restore: the club of" << m_ref.toString() << "changed while archived:" << before.club << "->"
+                 << canonicalClubId(now.club);
+        emitEvent(Event::DeclaredClub);   // EVT-21
+    }
+    if (canonicalClubId(now.lmClubOverride) != before.clubOverride)
+        emitEvent(Event::ClubCorrected);     // EVT-04
+    if (now.lmExcluded != before.excluded)
+        emitEvent(Event::ReadingExcluded);   // EVT-05
 }
 
 // On this Shot's own thread (the GUI thread in the app): one try at the lock, never a wait.

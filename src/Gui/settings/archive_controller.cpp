@@ -293,7 +293,8 @@ pinpoint::SessionArchiveResult archiveOne(const QString &sessionDir, const QStri
     pinpoint::SessionArchiveOptions opt;
     opt.archiveRoot = location;
     opt.keepRaw     = keepRaw;
-    return pinpoint::SessionArchiveRun::archiveInOwnRun(sessionDir, opt, progress);
+    // No Session holds the folder, so no Shot can write its stubs (the shot-ownership plan's phase 5): refused, unchanged.
+    return pinpoint::SessionArchiveRun::archiveInOwnRun(sessionDir, opt, pinpoint::ShotArchiveCommandSet{}, progress);
 }
 } // namespace
 
@@ -358,7 +359,8 @@ void ArchiveController::restoreSession(const QString &sessionDir)
         const pinpoint::Housekeeping::UnheldAct unheld = [&] {   // a folder no Athlete holds: today's path
             return pinpoint::SessionArchiveRun::keepReportCurrent(sessionDir, fp, [&] {
                 pinpoint::SessionArchiveRun run;   // this job's own (a worker thread)
-                return run.sessions().restore(sessionFor(run, sessionDir), progress);
+                // No Session holds it, so no Shot can keep its review (phase 5): refused before anything moves.
+                return run.sessions().restore(sessionFor(run, sessionDir), pinpoint::ShotArchiveCommandSet{}, progress);
             });
         };
         // Through the held Session's own commands (refactor step 5.6b): Session::restoreJob, then restoreLanded.
@@ -393,21 +395,6 @@ void ArchiveController::emptyTrash()
 void ArchiveController::cancel()
 {
     if (m_abort) m_abort->store(true);
-}
-
-ArchiveController::ArchiveJobs ArchiveController::archiveJobs()
-{
-    return [](const QString &sessionDir, const pinpoint::SessionArchiveOptions &options,
-              const pinpoint::SessionArchiveProgress &progress) {
-        return pinpoint::SessionArchiveRun::archiveInOwnRun(sessionDir, options, progress);
-    };
-}
-
-ArchiveController::RestoreJobs ArchiveController::restoreJobs()
-{
-    return [](const QString &sessionDir, const pinpoint::SessionArchiveProgress &progress) {
-        return pinpoint::SessionArchiveRun::restoreInOwnRun(sessionDir, progress);
-    };
 }
 
 void ArchiveController::stopJobs()
@@ -453,7 +440,8 @@ void ArchiveController::runHousekeeping()
         return out;
     };
     walk.archiveUnheld = [](const QString &folder, const pinpoint::SessionArchiveOptions &options) {
-        return pinpoint::SessionArchiveRun::archiveInOwnRun(folder, options);
+        // No Session holds it, so no Shot can write its stubs (phase 5): refused, the library unchanged.
+        return pinpoint::SessionArchiveRun::archiveInOwnRun(folder, options, pinpoint::ShotArchiveCommandSet{});
     };
 
     startJob(tr("Housekeeping…"), [plan, housekeeping, fp, walk](ArchiveController *self, std::shared_ptr<std::atomic_bool> abort) {

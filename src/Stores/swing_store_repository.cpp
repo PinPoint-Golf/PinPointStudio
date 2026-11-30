@@ -709,6 +709,68 @@ WriteResult SwingStoreRecordingRepository::writeArchiveStub(const ShotRef &shot,
     return SwingDocWriter::writeArchiveStub(swingDir, stub);
 }
 
+// ── The stub's review kept aside during a restore (the shot-ownership plan's phase 5) ────────────────────────────
+
+QString SwingStoreRecordingRepository::stubReviewFileName() { return QStringLiteral(".pinpoint-stub-review.json"); }
+
+namespace {
+constexpr const char *kStubReviewSchema = "pinpoint.stubreview/1";
+}
+
+WriteResult SwingStoreRecordingRepository::keepStubReview(const ShotRef &shot, const KeptStubReview &kept)
+{
+    QString why;
+    const QString swingDir = folderOf(shot, &why);
+    if (swingDir.isEmpty())
+        return status(WriteResult::Status::Failed, why);
+    FolderLock lock(sessionFolderOf(swingDir));   // joins the restore's own hold (J-47)
+    WriteResult refused;
+    if (refusedByLock(lock, &refused))
+        return refused;
+    const QJsonObject file{
+        { QStringLiteral("schema"), QString::fromLatin1(kStubReviewSchema) },
+        { QStringLiteral("review"), kept.review } };
+    const AtomicWriteResult w = atomicWrite(swingDir + QLatin1Char('/') + stubReviewFileName(),
+                                            QJsonDocument(file).toJson(QJsonDocument::Compact),
+                                            AtomicWriteOptions::intoExistingFolder());
+    return w.ok ? status(WriteResult::Status::Written) : status(WriteResult::Status::Failed, w.error);
+}
+
+std::optional<KeptStubReview> SwingStoreRecordingRepository::keptStubReview(const ShotRef &shot)
+{
+    QString why;
+    const QString swingDir = folderOf(shot, &why);
+    if (swingDir.isEmpty())
+        return std::nullopt;
+    QFile f(swingDir + QLatin1Char('/') + stubReviewFileName());
+    if (!f.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    f.close();
+    if (o.value(QStringLiteral("schema")).toString() != QLatin1String(kStubReviewSchema))
+        return std::nullopt;
+    KeptStubReview k;
+    k.review = o.value(QStringLiteral("review")).toObject();
+    return k;
+}
+
+WriteResult SwingStoreRecordingRepository::releaseStubReview(const ShotRef &shot)
+{
+    QString why;
+    const QString swingDir = folderOf(shot, &why);
+    if (swingDir.isEmpty())
+        return status(WriteResult::Status::Failed, why);
+    const QString path = swingDir + QLatin1Char('/') + stubReviewFileName();
+    if (!QFileInfo::exists(path))
+        return status(WriteResult::Status::Unchanged);
+    FolderLock lock(sessionFolderOf(swingDir));
+    WriteResult refused;
+    if (refusedByLock(lock, &refused))
+        return refused;
+    return QFile::remove(path) ? status(WriteResult::Status::Written)
+                               : status(WriteResult::Status::Failed, QStringLiteral("cannot remove %1").arg(path));
+}
+
 // ── The markup truth (FILE-SHOT-12) ──────────────────────────────────────────────────────────────
 
 QString SwingStoreRecordingRepository::truthFileName(TruthView view)

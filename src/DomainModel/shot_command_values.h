@@ -86,4 +86,14 @@ struct SessionIntentEdit {
     bool                         screenPresent = false;
 };
 
+// WHAT A SHOT KNEW OF ITS FACTS WHEN ITS SESSION'S RESTORE WAS ASKED (Shot::restoreMark, restoreLanded; the shot-ownership
+// plan's phase 5): the review facts that raise an event when they change — the club (EVT-21), the board's club correction
+// (EVT-04) and its exclusion (EVT-05) — so the restore announces what its merge changed. Canonical club ids.
+struct ShotRestoreMark {
+    bool    known = false;   // the summary was read: a fact to compare
+    QString club;
+    QString clubOverride;
+    bool    excluded = false;
+};
+
 } // namespace pinpoint

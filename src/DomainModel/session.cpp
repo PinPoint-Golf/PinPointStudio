@@ -87,6 +87,20 @@ void Session::hear(Shot *shot)
         m_athlete->hearLabelCorrections(shot);
 }
 
+// A swing folder on disk with no Shot yet — allocated by another computer since this Session listed its Shots — gets its
+// Shot (the archive and the restore write into a swing only through its Shot: phase 5).
+void Session::takeUpNewShots()
+{
+    if (!m_sessions)
+        return;
+    if (!m_shotsLoaded) {
+        loadShots();
+        return;
+    }
+    for (const ShotRef &ref : m_sessions->shots(m_id))
+        hold(ref, std::nullopt);
+}
+
 void Session::loadShots()
 {
     if (m_shotsLoaded || !m_sessions)
@@ -515,7 +529,13 @@ SessionArchiveJob Session::archiveJob(const SessionArchiveOptions &options, cons
         ppWarn() << "[Session] archive refused: in progress:" << m_id.toString();
         return job;
     }
-    job = m_sessions->archiveJob(m_id, options);
+    // EVERY WRITE INTO A SWING IS ITS SHOT'S (the shot-ownership plan's phase 5): each Shot's commands, collected here —
+    // a swing folder that appeared since its Shots were listed (another computer's) gets its Shot first.
+    takeUpNewShots();
+    ShotArchiveCommandSet commands;
+    for (Shot *shot : shots())
+        if (shot) commands << shot->archiveCommands();
+    job = m_sessions->archiveJob(m_id, options, commands);
     if (!job) {
         ppWarn() << "[Session] archive refused:" << m_id.toString() << "-" << job.refused.error;
         return job;
@@ -536,6 +556,13 @@ void Session::archiveLanded(const SessionArchiveResult &result)
         m_archiving = false;
         emit archiveBack(result.ok);
     }
+    // Each Shot reads its document again when next asked: a stub now, or kept whole (phase 5). Whatever happened: a run
+    // that stopped part-way thinned some.
+    for (Shot *shot : shots())
+        if (shot) shot->archiveLanded();
+    if (!result.leftUntouched.isEmpty())
+        ppWarn() << "[Session] archived with" << result.leftUntouched.size() << "swing folder(s) left untouched (no shot's"
+                 << "commands):" << result.leftUntouched.join(QStringLiteral(", "));
     if (!result.ok) {
         ppWarn() << "[Session] not archived:" << m_id.toString() << "-" << result.error;
         return;   // nothing changed for good: no event
@@ -551,11 +578,19 @@ SessionArchiveJob Session::restoreJob(const ReportFingerprintFn &keepReport)
         job.refused.error = QStringLiteral("No session store.");
         return job;
     }
-    job = m_sessions->restoreJob(m_id);
+    // Each Shot's commands (its review merged through it: phase 5); each Shot keeps what it knows now of the facts a
+    // restore may change, kept up to date by its own edits until the landing (Shot::beginRestore, restoreLanded).
+    takeUpNewShots();
+    ShotArchiveCommandSet commands;
+    for (Shot *shot : shots())
+        if (shot) commands << shot->archiveCommands();
+    job = m_sessions->restoreJob(m_id, commands);
     if (!job) {
         ppWarn() << "[Session] restore refused:" << m_id.toString() << "-" << job.refused.error;
         return job;
     }
+    for (Shot *shot : shots())
+        if (shot) shot->beginRestore();
     armReportRestamp(keepReport);
     // Out until it lands, as an archive is: its diagnostics ask and write nothing while the restore rewrites the files
     // (a session loaded only to restore it would otherwise judge its stubs).
@@ -575,6 +610,14 @@ void Session::restoreLanded(const SessionArchiveResult &result)
         // the documents as the restore left them.
         emit archiveBack(false);
     }
+    // EACH SHOT ANNOUNCES WHAT THE RESTORE CHANGED (phase 5): a review fact merged from an edit made while archived (on
+    // the stub by another computer, say) raises its event, after the hold is back so its listeners act on it. Part-way
+    // too: the swings already put back are merged.
+    for (Shot *shot : shots())
+        if (shot) shot->restoreLanded(result.ok);
+    if (!result.notPutBack.isEmpty())
+        ppWarn() << "[Session] restore: not put back, no longer in the library (their copies stay in the archive):"
+                 << result.notPutBack.join(QStringLiteral(", "));
     if (!result.ok) {
         ppWarn() << "[Session] not restored:" << m_id.toString() << "-" << result.error;
         return;

@@ -213,8 +213,6 @@ int main(int argc, char **argv)
 
     SessionStore sessions;
     sessions.setOsTrashForTest(false);
-    sessions.setArchiveJobs(&SessionArchiveRun::archiveInOwnRun);
-    sessions.setRestoreJobs(&SessionArchiveRun::restoreInOwnRun);
     sessions.setSummaryReads(&SessionIndexSummaries::read);   // main.cpp's wiring (5.7a-P1)
     AthleteStore athletes([&root] { return root; }, &sessions);
     athletes.setOsTrashForTest(false);

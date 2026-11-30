@@ -48,8 +48,10 @@
 //       Session's own archiveJob / restoreJob (never today's unheld path), and the Session re-stamps FILE-SESS-07's
 //       fingerprint after each: a report current before stays current, its other derived facts kept, report_input.json
 //       untouched; a report out of date before stays out of date
-//   H8  A FOLDER NO ATHLETE HOLDS (an athlete this machine does not list): archived by today's path, in the one
-//       oldest-first order with the athletes' sessions. The no-golfer `unknown` folder is no longer one: since step 5.1
+//   H8  A FOLDER NO ATHLETE HOLDS (an athlete this machine does not list): REFUSED by today's path (the shot-ownership
+//       plan's phase 5: no Session, so no Shot can write its stubs or keep its review), leaving the library and the archive
+//       exactly as they were (every path, size and mtime), counted as a failure; the athletes' sessions in the one
+//       oldest-first order are archived through their Sessions; a restore with no Shot's commands is refused the same way. The no-golfer `unknown` folder is no longer one: since step 5.1
 //       its sessions are the Unassigned owner's (§5.11; J-66: held where they are), archived through their Sessions
 //
 //   cmake --build build/tests --target housekeeping_test -j 6
@@ -71,6 +73,8 @@
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
+#include <QMap>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -151,6 +155,20 @@ static QString makeSession(const QString &athleteDir, const AthleteId &athlete, 
 
 static bool archivedMark(const QString &sessionDir) { return QFileInfo::exists(SessionFiles::archiveMarker(sessionDir)); }
 
+// Every file and folder under `root`, with its size and mtime: two snapshots equal = nothing touched (H8).
+static QMap<QString, QString> treeOf(const QString &root)
+{
+    QMap<QString, QString> out;
+    QDirIterator it(root, QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString p = it.next();
+        const QFileInfo fi(p);
+        out.insert(QDir(root).relativeFilePath(p), fi.isDir() ? QStringLiteral("dir")
+                                                              : QStringLiteral("%1/%2").arg(fi.size()).arg(fi.lastModified().toMSecsSinceEpoch()));
+    }
+    return out;
+}
+
 // The app's composition root in small: one session store (its archive job wired, its trash the library's own), one
 // athlete store over it, the athlete callables over that (every Athlete handed out recorded), the purge and the size
 // over SwingPaths, the Archiving tab's walk, and an owner object on this (the "GUI") thread.
@@ -165,8 +183,6 @@ struct AppRig {
     explicit AppRig(const QString &libraryRoot) : root(libraryRoot)
     {
         sessions.setOsTrashForTest(false);
-        sessions.setArchiveJobs(&SessionArchiveRun::archiveInOwnRun);
-        sessions.setRestoreJobs(&SessionArchiveRun::restoreInOwnRun);   // main.cpp's wiring (refactor 5.6b)
         athletes = std::make_unique<AthleteStore>([this] { return root; }, &sessions);
     }
     HousekeepingDoors doors()
@@ -195,7 +211,9 @@ struct AppRig {
             return out;
         };
         w.archiveUnheld = [](const QString &folder, const SessionArchiveOptions &o) {
-            return SessionArchiveRun::archiveInOwnRun(folder, o);
+            // The app's own door: no Session holds the folder, so no Shot hands its commands, and the archive refuses it
+            // (the shot-ownership plan's phase 5: every write into a swing is its Shot's).
+            return SessionArchiveRun::archiveInOwnRun(folder, o, ShotArchiveCommandSet{});
         };
         return w;
     }
@@ -445,17 +463,26 @@ int main(int argc, char **argv)
         const QString mine30 = makeSession(lib.athleteDir, lib.athlete, today.addDays(-30), 1, false, 1);
         AppRig app(lib.root);
         const Housekeeping hk(app.doors());
-        // By age: both kinds archived, each by its own path.
+        // By age: the unheld session refused, nothing of it touched; the athlete's two archived through their Sessions.
         {
             Housekeeping::Plan plan;
             plan.libraryRoot      = lib.root;
             plan.archiveAfterDays = 20;
             plan.archiveLocation  = lib.archive;
+            const QMap<QString, QString> strangerBefore = treeOf(unknownDir);
             const Housekeeping::Report r = hk.run(plan, AppRig::walk(), &app.owner);
-            check("H8 the unheld session is archived (its marker, its mirror under stranger/)", archivedMark(lone)
-                      && QFileInfo::exists(lib.archive + "/stranger/" + QFileInfo(lone).fileName() + "/swing_0001/Face-On.mp4"));
-            check("H8 …by today's path, counted as such; the athlete's two through their Sessions",
-                  r.archived == 3 && r.archivedUnheld == 1 && archivedMark(mine40) && archivedMark(mine30));
+            check("H8 the unheld session is refused: no marker, nothing in the archive under stranger/",
+                  !archivedMark(lone) && !QFileInfo::exists(lib.archive + "/stranger"));
+            check("H8 …its folder exactly as it was (every path, size and mtime)", treeOf(unknownDir) == strangerBefore);
+            check("H8 …counted as a failure, said why; the athlete's two through their Sessions",
+                  r.archived == 2 && r.archivedUnheld == 0 && r.archiveFailed == 1 && !r.why.isEmpty()
+                      && archivedMark(mine40) && archivedMark(mine30));
+            // A restore with no Shot's commands (the app's unheld restore) is refused too, the library and the archive
+            // exactly as they were.
+            const QMap<QString, QString> libBefore = treeOf(lib.root), archiveBefore = treeOf(lib.archive);
+            const SessionArchiveResult rr = SessionArchiveRun::restoreInOwnRun(mine30, ShotArchiveCommandSet{});
+            check("H8 a restore with no Shot's commands is refused, the library and the archive untouched",
+                  !rr.ok && archivedMark(mine30) && treeOf(lib.root) == libBefore && treeOf(lib.archive) == archiveBefore);
         }
     }
     {
@@ -485,10 +512,13 @@ int main(int argc, char **argv)
         plan.libraryRoot     = lib.root;
         plan.archiveFloorGb  = 50;
         plan.archiveLocation = lib.archive;
-        plan.freeBytes = [&]() -> qint64 { return archivedMark(lone) ? qint64(100) << 30 : 0; };
+        plan.freeBytes = [&]() -> qint64 { return archivedMark(mine40) ? qint64(100) << 30 : 0; };
+        const QMap<QString, QString> strangerBefore = treeOf(unknownDir);
         const Housekeeping::Report r = hk.run(plan, AppRig::walk(), &app.owner);
-        check("H8 below the floor the unheld session, the oldest, goes first; then there is room",
-              archivedMark(lone) && !archivedMark(mine40) && r.archived == 1 && r.archivedUnheld == 1);
+        check("H8 below the floor the unheld session, the oldest, is tried first and refused, untouched; the athlete's "
+              "goes next, and then there is room",
+              !archivedMark(lone) && treeOf(unknownDir) == strangerBefore && archivedMark(mine40) && r.archived == 1
+                  && r.archiveFailed == 1 && r.archivedUnheld == 0);
     }
 
     std::printf("\n=== H9 cancel while a GUI step runs: nothing left in use ===\n");

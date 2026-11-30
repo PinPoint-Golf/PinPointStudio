@@ -40,7 +40,8 @@
 //                 job (values only) here on the worker, and the result posted back to the Session, which emits EVT-18
 //                 (R-CON-3). A folder no Athlete holds — the no-golfer `unknown` folder, an athlete this machine does not
 //                 list — keeps today's path (Mark's N1): `walk.archiveUnheld`, the repository's archive in a run of its
-//                 own. Both kinds are in the one date order, so SET-12's "oldest first" is the whole library's
+//                 own, which the app's walk hands no Shot's commands, so it is refused (the shot-ownership plan's phase 5:
+//                 every write into a swing is its Shot's). Both kinds are in the one date order, so SET-12's "oldest first" is the whole library's
 //   libraryBytes(root)   the library's size for the settings page (DEC-188): every file under it, hidden ones included; -1
 //                 when aborted part-way. librarySize() hands the same door out, to keep and call from any thread
 //

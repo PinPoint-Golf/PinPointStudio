@@ -53,9 +53,9 @@
 // THE ARCHIVE AND THE TRASH (step 2.6). archive / restore check the session (held, not InProgress by a
 // FRESH read of its file — another machine's live session, or one a crash left open, is refused — and not
 // a newer build's) and hand its folder to the archive's file work, SessionArchiving: SessionArchiver
-// (session_archiver.h), set by whoever composes a store that archives (SessionArchiveRun, there). The
-// store does not link the archiver, so the many targets that compile this file need none of the swing
-// writer's sources; a store with none set refuses an archive. trash checks the same way, takes the
+// (session_archiver.h), set by whoever composes a store that archives (SessionArchiveRun, there); a store with none set
+// refuses a synchronous archive. Its worker-safe jobs (archiveJob, restoreJob) run a SessionArchiveRun of their own.
+// Every write into a swing is its Shot's (the shot-ownership plan's phase 5): the commands its Session collects. trash checks the same way, takes the
 // session's lock for a moment (no other PinPoint writer is mid-write), lets it go — a lock file must not
 // travel with the folder, and Windows will not move a folder holding an open file — and moves the folder
 // (SwingPaths::trashPath).
@@ -90,10 +90,12 @@ class SessionArchiving
 public:
     using StillArchivable = std::function<QString()>;
     virtual ~SessionArchiving() = default;
+    // `shots`: the session's Shots' commands, the only way it writes into a swing (ShotArchiveCommands; phase 5).
     virtual SessionArchiveResult archiveFolder(const QString &sessionDir, const SessionArchiveOptions &options,
-                                               const SessionArchiveProgress &progress,
+                                               const ShotArchiveCommandSet &shots, const SessionArchiveProgress &progress,
                                                const StillArchivable &stillArchivable) = 0;
-    virtual SessionArchiveResult restoreFolder(const QString &sessionDir, const SessionArchiveProgress &progress) = 0;
+    virtual SessionArchiveResult restoreFolder(const QString &sessionDir, const ShotArchiveCommandSet &shots,
+                                               const SessionArchiveProgress &progress) = 0;
 };
 
 class SessionStore final : public SessionRepository
@@ -116,9 +118,10 @@ public:
     QList<ShotRef>  shots(const SessionId &id) const override;
     QString         swingFolder(const ShotRef &shot) const override;
     bool            folderPresent(const SessionId &id) const override;
-    SessionArchiveResult archive(const SessionId &id, const SessionArchiveOptions &options,
+    SessionArchiveResult archive(const SessionId &id, const SessionArchiveOptions &options, const ShotArchiveCommandSet &shots,
                                  const SessionArchiveProgress &progress = {}) override;
-    SessionArchiveResult restore(const SessionId &id, const SessionArchiveProgress &progress = {}) override;
+    SessionArchiveResult restore(const SessionId &id, const ShotArchiveCommandSet &shots,
+                                 const SessionArchiveProgress &progress = {}) override;
     WriteResult          trash(const SessionId &id, QString *where = nullptr) override;
     WriteResult moveToAthlete(const SessionId &id, const SessionOwner &to, QString *newFolder = nullptr) override;
     WriteResult          trashShot(const ShotRef &shot, QString *where = nullptr) override;
@@ -164,23 +167,17 @@ public:
 
     // The archive's file work (not owned; outlives the store's use of it). Null: archive and restore refuse.
     void setArchiving(SessionArchiving *archiving) { m_archiving = archiving; }
-    // The worker-safe archive job's file work (refactor step 3.8): today's archive of a session folder in a run of its own
-    // (SessionArchiveRun::archiveInOwnRun), set by the composition root. Null: archiveJob refuses.
-    using ArchiveJobs = std::function<SessionArchiveResult(const QString &sessionDir, const SessionArchiveOptions &options,
-                                                           const SessionArchiveProgress &progress)>;
-    void setArchiveJobs(ArchiveJobs jobs) { m_archiveJobs = std::move(jobs); }
-    // The restore's, the same way (refactor step 5.6b): today's restore of a session folder in a run of its own
-    // (SessionArchiveRun::restoreInOwnRun). Null: restoreJob refuses.
-    using RestoreJobs = std::function<SessionArchiveResult(const QString &sessionDir, const SessionArchiveProgress &progress)>;
-    void setRestoreJobs(RestoreJobs jobs) { m_restoreJobs = std::move(jobs); }
     // The entry's summary's file work (refactor step 5.7a-P1): today's reads of a session folder (SessionIndexSummaries::read,
     // session_index_summary.h), set by the composition root as the archive's are, so the store's other users link no swing
     // reader. Null: deferredSummary returns nothing (summary.read stays false).
     using SummaryReads = std::function<SessionIndexSummary(const QString &sessionDir)>;
     void setSummaryReads(SummaryReads reads) { m_summaryReads = std::move(reads); }
     std::function<SessionIndexSummary()> deferredSummary(const SessionId &id) override;
-    SessionArchiveJob archiveJob(const SessionId &id, const SessionArchiveOptions &options) override;
-    SessionArchiveJob restoreJob(const SessionId &id) override;
+    // The worker-safe jobs' file work is the store's own (the shot-ownership plan's phase 5): an archive or a restore of the
+    // session's folder in a run of its own (SessionArchiveRun, session_archiver.h), carrying its Shots' commands.
+    SessionArchiveJob archiveJob(const SessionId &id, const SessionArchiveOptions &options,
+                                 const ShotArchiveCommandSet &shots) override;
+    SessionArchiveJob restoreJob(const SessionId &id, const ShotArchiveCommandSet &shots) override;
     void              archiveLanded(const SessionId &id) override;
 
     // Today's athlete-folder derivation (until 2.3's Athlete::folder()). The Unassigned owner's is its own fixed name,
@@ -305,8 +302,6 @@ private:
     bool                        m_isTool = false;   // setToolAccess was called: a tool's store
     QString                     m_refusal;
     SessionArchiving           *m_archiving  = nullptr;
-    ArchiveJobs                 m_archiveJobs;
-    RestoreJobs                 m_restoreJobs;
     SummaryReads                m_summaryReads;
     CaptureEndOf                m_captureEndOf;
 };

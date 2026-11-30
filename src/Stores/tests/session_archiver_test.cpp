@@ -21,7 +21,10 @@
 //     restore puts a document back is refused Locked, the archiver's own writes join its hold (J-36, J-47);
 //     the archive re-checks the marker and the session's status before each swing and stops when a restore
 //     elsewhere removed the marker or the session was resumed; the restore keeps the marker while any swing is
-//     still a stub (J-52).
+//     still a stub (J-52);
+//   · (the shot-ownership plan's phase 5) a restore stopped after a document is renamed into place, before the review made
+//     on its stub is merged, loses nothing: the next restore merges it; the review kept aside is written only through the
+//     Shot's command (one that refuses leaves the stub and keeps the session archived).
 
 #include "../session_archiver.h"
 #include "../session_files.h"
@@ -48,6 +51,7 @@
 #include <filesystem>
 #include <system_error>
 #include <thread>
+#include "archive_test_commands.h"   // the Shots' commands, stood in for (phase 5)
 #include "../../Core/tests/isolated_stores.h"   // #187: the suite links pp_stores, whose stores read the settings
 
 using namespace pinpoint;
@@ -138,12 +142,12 @@ static SessionArchiveResult archiveIt(const QString &session, const QString &roo
                                       const SessionArchiveProgress &progress = {})
 {
     SessionArchiveRun run;
-    return run.sessions().archive(run.openSession(session), SessionArchiveOptions{ root, keepRaw }, progress);
+    return run.sessions().archive(run.openSession(session), SessionArchiveOptions{ root, keepRaw }, pinpoint::test::everyShotCommands(session, run.openSession(session)), progress);
 }
 static SessionArchiveResult restoreIt(const QString &session, const SessionArchiveProgress &progress = {})
 {
     SessionArchiveRun run;
-    return run.sessions().restore(run.openSession(session), progress);
+    return run.sessions().restore(run.openSession(session), pinpoint::test::everyShotCommands(session, run.openSession(session)), progress);
 }
 
 // The archiver's own rename over a file (std::filesystem::rename), for a test's replace hook to finish with.
@@ -445,7 +449,7 @@ int main(int argc, char **argv)
         check(other.lock(0) == FolderLock::Result::Acquired, "another writer holds the session's lock");
         SessionArchiveRun run;
         run.setLockWaitForTest(200);
-        const auto a = run.sessions().archive(run.openSession(s6), SessionArchiveOptions{ store, true });
+        const auto a = run.sessions().archive(run.openSession(s6), SessionArchiveOptions{ store, true }, pinpoint::test::everyShotCommands(s6, run.openSession(s6)));
         check(!a.ok && a.status == WriteResult::Status::Locked, "archiving stops: Locked, the holder named");
         bool same = !SessionArchiver::isArchived(s6);
         for (auto it = snap.begin(); it != snap.end(); ++it)
@@ -457,7 +461,7 @@ int main(int argc, char **argv)
         // Archive, holding the lock only for each write: between files (the progress callback) it is free.
         SessionArchiveRun run;
         bool freeBetween = true;
-        const auto a = run.sessions().archive(run.openSession(s6), SessionArchiveOptions{ store, true }, [&](int, int) {
+        const auto a = run.sessions().archive(run.openSession(s6), SessionArchiveOptions{ store, true }, pinpoint::test::everyShotCommands(s6, run.openSession(s6)), [&](int, int) {
             FolderLock probe(s6);
             freeBetween &= probe.lock(0) == FolderLock::Result::Acquired;
             return true;
@@ -471,7 +475,7 @@ int main(int argc, char **argv)
         other.lock(0);
         SessionArchiveRun run;
         run.setLockWaitForTest(200);
-        const auto b = run.sessions().restore(run.openSession(s6));
+        const auto b = run.sessions().restore(run.openSession(s6), pinpoint::test::everyShotCommands(s6, run.openSession(s6)));
         check(!b.ok && b.status == WriteResult::Status::Locked, "restoring stops: Locked");
         bool noPartial = true;
         for (const QString &f : filesUnder(s6)) noPartial &= !f.endsWith(".partial");
@@ -494,7 +498,7 @@ int main(int argc, char **argv)
             ++replaced;
             return renameOver(from, to, why);
         });
-        const auto b = run.sessions().restore(run.openSession(s6), [&](int, int) {
+        const auto b = run.sessions().restore(run.openSession(s6), pinpoint::test::everyShotCommands(s6, run.openSession(s6)), [&](int, int) {
             FolderLock probe(s6);
             freeBetween &= probe.lock(0) == FolderLock::Result::Acquired;
             return true;
@@ -516,7 +520,7 @@ int main(int argc, char **argv)
             if (why) *why = QStringLiteral("simulated");
             return false;
         });
-        const auto b = run.sessions().restore(run.openSession(s6));
+        const auto b = run.sessions().restore(run.openSession(s6), pinpoint::test::everyShotCommands(s6, run.openSession(s6)));
         bool noPartial = true;
         for (const QString &f : filesUnder(s6)) noPartial &= !f.endsWith(".partial");
         check(!b.ok && get(doc) == stub && SessionArchiver::isArchived(s6) && noPartial,
@@ -566,7 +570,7 @@ int main(int argc, char **argv)
                 if (i == 0) markerBeforeThin = SessionArchiver::isArchived(s10);
                 if (i == 1) other.lock(0);
             });
-            const auto a = run.sessions().archive(run.openSession(s10), SessionArchiveOptions{ store, true });
+            const auto a = run.sessions().archive(run.openSession(s10), SessionArchiveOptions{ store, true }, pinpoint::test::everyShotCommands(s10, run.openSession(s10)));
             check(markerBeforeThin, "the marker is there before the first swing is thinned");
             check(!a.ok && a.status == WriteResult::Status::Locked, "a lock held at swing 2 stops the run: Locked");
             check(SessionArchiver::isArchived(s10) && SessionArchiver::readMarker(s10).location == d10,
@@ -625,7 +629,7 @@ int main(int argc, char **argv)
             }
             return renameOver(from, to, why);
         });
-        const auto b = run.sessions().restore(run.openSession(s11));
+        const auto b = run.sessions().restore(run.openSession(s11), pinpoint::test::everyShotCommands(s11, run.openSession(s11)));
         check(tried && other == WriteResult::Status::Locked,
               "an edit from another thread while a document is put back: refused, Locked (H-10 closed for the app's edits)");
         check(b.ok && !SessionArchiver::isArchived(s11), "…and the restore, whose own review merge joins its hold, completes");
@@ -666,7 +670,7 @@ int main(int argc, char **argv)
             put(s12 + "/swing_0001/swing.ppsw", get(d12 + "/swing_0001/swing.ppsw"));   // the other computer's restore
             QFile::remove(SessionArchiver::markerPath(s12));
         });
-        const auto a = run.sessions().archive(run.openSession(s12), SessionArchiveOptions{ store, true });
+        const auto a = run.sessions().archive(run.openSession(s12), SessionArchiveOptions{ store, true }, pinpoint::test::everyShotCommands(s12, run.openSession(s12)));
         check(!a.ok && a.error.contains("restored"), "the marker gone before swing 2: archiving stops, and says why");
         check(!SessionArchiver::isArchived(s12), "…the marker is not written again over the restored session");
         check(get(s12 + "/swing_0001/swing.ppsw") == full1 && get(s12 + "/swing_0002/swing.ppsw") == full2,
@@ -687,7 +691,7 @@ int main(int argc, char **argv)
             o.remove("endedAt");
             put(s13 + "/session.json", QJsonDocument(o).toJson());
         });
-        const auto a = run.sessions().archive(run.openSession(s13), SessionArchiveOptions{ store, true });
+        const auto a = run.sessions().archive(run.openSession(s13), SessionArchiveOptions{ store, true }, pinpoint::test::everyShotCommands(s13, run.openSession(s13)));
         check(!a.ok && a.error.contains("in progress"), "resumed before swing 2: archiving stops (in progress)");
         check(SessionArchiver::isArchived(s13) && get(s13 + "/swing_0002/swing.ppsw") == full2,
               "…swing 2 never thinned, and the marker kept over swing 1's stub");
@@ -706,11 +710,63 @@ int main(int argc, char **argv)
                 put(to, stub2);   // another computer's archive thins it again
             return ok;
         });
-        const auto b = run.sessions().restore(run.openSession(s14));
+        const auto b = run.sessions().restore(run.openSession(s14), pinpoint::test::everyShotCommands(s14, run.openSession(s14)));
         check(!b.ok && b.error.contains("stub") && SessionArchiver::isArchived(s14),
               "a stub again at the end of the restore: the marker is kept, and the restore says so");
         const auto again = restoreIt(s14);
         check(again.ok && !SessionArchiver::isArchived(s14), "…and the next restore completes");
+    }
+
+    std::printf("\n=== a stop after a document lands, before its review is merged: the stub's review is kept ===\n");
+    {
+        // The document renamed into place, then the run stops — a crash, a quit — before the review made on the stub is
+        // merged into it. The next restore must still merge it.
+        const QString s15 = library + "/Test-Athlete/2026-09-15_Test-Athlete_Wrist_01";
+        makeSwing(s15 + "/swing_0001", 1, false);
+        check(archiveIt(s15, store).ok, "archived");
+        check(pinpoint::testdoc::updateReview(s15 + "/swing_0001", 3, QStringLiteral("made on the stub"), QStringLiteral("PW")),
+              "a review made on the stub");
+        SessionArchiveRun run;
+        run.setReplaceForTest([&](const QString &from, const QString &to, QString *why) {
+            const bool moved = renameOver(from, to, why);
+            if (moved && QFileInfo(to).fileName() == QLatin1String("swing.ppsw")) {
+                if (why) *why = QStringLiteral("simulated stop after the document's rename");
+                return false;   // the document is in place; the run stops before its merge
+            }
+            return moved;
+        });
+        const auto stopped = run.sessions().restore(run.openSession(s15), pinpoint::test::everyShotCommands(s15, run.openSession(s15)));
+        check(!stopped.ok && SessionArchiver::isArchived(s15), "stopped after the document landed: still archived");
+        check(QFile::exists(s15 + "/swing_0001/.pinpoint-stub-review.json"), "…the stub's review kept aside, unmerged");
+        const auto again = restoreIt(s15);
+        const QJsonObject review = SwingStore::load(s15 + "/swing_0001").value("review").toObject();
+        check(again.ok && !SessionArchiver::isArchived(s15) && review.value("note").toString() == QStringLiteral("made on the stub")
+                  && review.value("rating").toInt() == 3 && review.value("club").toString() == QStringLiteral("PW"),
+              "…the next restore merges the review made on the stub");
+        check(!QFile::exists(s15 + "/swing_0001/.pinpoint-stub-review.json"), "…and lets go of the review it kept aside");
+    }
+
+    std::printf("\n=== the review kept aside is the Shot's: written only through its command ===\n");
+    {
+        // The stub's review is kept aside through the swing's Shot (its keepReview command), never by the archiver itself: a
+        // command that refuses leaves the stub in place, writes no kept-aside file, and keeps the session archived.
+        const QString s17 = library + "/Test-Athlete/2026-09-17_Test-Athlete_Wrist_01";
+        makeSwing(s17 + "/swing_0001", 1, false);
+        check(archiveIt(s17, store).ok, "archived");
+        const QByteArray stub = get(s17 + "/swing_0001/swing.ppsw");
+        SessionArchiveRun run;
+        ShotArchiveCommandSet cmds = pinpoint::test::everyShotCommands(s17, run.openSession(s17));
+        int kept = 0;
+        for (ShotArchiveCommands &c : cmds)
+            c.keepReview = [&kept](RecordingRepository &, const ShotRef &, const KeptStubReview &) {
+                ++kept;
+                return WriteResult{ WriteResult::Status::Failed, QStringLiteral("refused by the Shot (test)") };
+            };
+        const auto refused = run.sessions().restore(run.openSession(s17), cmds);
+        check(!refused.ok && kept == 1 && get(s17 + "/swing_0001/swing.ppsw") == stub
+                  && !QFile::exists(s17 + "/swing_0001/.pinpoint-stub-review.json") && SessionArchiver::isArchived(s17),
+              "the Shot's keepReview refuses: the stub stays, no kept-aside file, still archived");
+        check(restoreIt(s17).ok && !SessionArchiver::isArchived(s17), "…and through the Shot's own commands it is restored");
     }
 
     std::printf("\n=== the session trash ===\n");

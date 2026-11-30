@@ -365,13 +365,6 @@ int main(int argc, char *argv[])
     // Archiving tab: move sessions out of the library and back, the trash, hours of capture left. Its "Empty now" and
     // the startup pass forward to housekeeping (below, once the athlete callables exist).
     ArchiveController        archiveController(&appSettings);
-    // The session repository's worker-safe archive job (step 3.8): Session::archiveJob hands it out, housekeeping runs it.
-    // ⚠ A LINT DODGE, recorded for Mark with J-9 (3.8-i NOTES, round 3): the job is the archiver's
-    // (SessionArchiveRun::archiveInOwnRun), and the honest wiring is this file naming src/Stores/session_archiver.h —
-    // lint A5's count for main.cpp 8 → 9, an allowlist change only Mark makes. Until he decides, it comes through the
-    // Archiving tab, which already includes the archiver.
-    sessionStore.setArchiveJobs(ArchiveController::archiveJobs());
-    sessionStore.setRestoreJobs(ArchiveController::restoreJobs());   // the restore's, the same way (refactor 5.6b)
     // The index entry's summary (P1: the swing roll-up, the size on disk, the lead work-on), read off the GUI thread through
     // SessionRepository::deferredSummary (refactor 5.7a-P1). Its file work is set here, as the archive's is, so the store's
     // other users link no swing reader.

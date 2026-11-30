@@ -213,8 +213,8 @@ QString jsonText(const QJsonValue &v)
 // Merge one restored swing's review (the file header of session_archiver.h). Called right after its
 // document landed, under the session's lock: the restored document holds the ARCHIVED review, unless the
 // golfer has edited it since — that is `now`, read here, at the moment of the merge.
-bool putBackReview(RecordingRepository &repo, const QString &swingDir, const QString &archivedSwingDir,
-                   const QJsonObject &stubReview, QString *error)
+bool putBackReview(RecordingRepository &repo, const ShotArchiveCommands &cmd, const QString &swingDir,
+                   const QString &archivedSwingDir, const QJsonObject &stubReview, QString *error)
 {
     const QJsonObject archived = reviewOf(archivedSwingDir);
     const QJsonObject now      = reviewOf(swingDir);
@@ -225,7 +225,8 @@ bool putBackReview(RecordingRepository &repo, const QString &swingDir, const QSt
                  << "restore) is kept:" << jsonText(now.value(f)) << "over" << jsonText(stubReview.value(f));
     if (!m.any)
         return true;
-    const WriteResult w = repo.editReview(repo.shotOfFolder(swingDir), m.edit);
+    // Through the swing's Shot (its mergeReview command; the shot-ownership plan's phase 5).
+    const WriteResult w = cmd.mergeReview(repo, repo.shotOfFolder(swingDir), m.edit);
     if (!w.ok()) {
         if (error)
             *error = QStringLiteral("restored, but the review made while archived could not be kept for %1: %2")
@@ -233,6 +234,50 @@ bool putBackReview(RecordingRepository &repo, const QString &swingDir, const QSt
         return false;
     }
     return true;
+}
+
+// A SWING'S DOCUMENT IN THE LIBRARY, as a restore finds it: none (never thinned: nothing to put back), a stub, a whole
+// document (newer than or equal to its archived copy), or one that cannot be read (kept as it is for someone to look at).
+enum class LibraryDocument { None, Stub, Whole, Unreadable };
+LibraryDocument libraryDocument(const QString &swingDir)
+{
+    if (!SwingStore::info(swingDir).exists())
+        return LibraryDocument::None;
+    const QJsonObject root = SwingStore::loadParts(swingDir, QStringList());
+    if (root.isEmpty())
+        return LibraryDocument::Unreadable;
+    return root.contains(QStringLiteral("archive")) ? LibraryDocument::Stub : LibraryDocument::Whole;
+}
+
+// THE STUB'S REVIEW, KEPT ASIDE UNTIL ITS MERGE HAS LANDED (the shot-ownership plan's phase 5): written beside the stub just
+// before the archived document replaces it, let go once the review is merged into that document — both through the swing's
+// Shot (its keepReview / releaseReview commands; RecordingRepository::keepStubReview). A restore stopped between the two (a
+// crash, a quit, a dropped drive) leaves it, and the next restore merges it (its keptReview command). A dot-file: never
+// archived, and removed with the rest if the swing is thinned again. Read here only to know it is there.
+bool hasStubReviewAside(const QString &swingDir)
+{
+    return QFileInfo::exists(swingDir + QLatin1Char('/') + SwingStoreRecordingRepository::stubReviewFileName());
+}
+
+// The first folder of a session-relative path; "" for a file of the session folder itself.
+QString topFolderOf(const QString &rel)
+{
+    const qsizetype slash = rel.indexOf(QLatin1Char('/'));
+    return slash < 0 ? QString() : rel.left(slash);
+}
+
+// THE SWING'S SHOT'S COMMANDS (ShotArchiveCommands; the shot-ownership plan's phase 5), matched by the swing's number in
+// this session's folder; null when its Shot handed none (the archive leaves such a swing whole; a restore refuses it).
+const ShotArchiveCommands *commandsFor(const ShotArchiveCommandSet &shots, const QString &swingDir)
+{
+    const int n = SwingPaths::swingNumberOf(QFileInfo(swingDir).fileName());
+    if (n <= 0)
+        return nullptr;
+    for (const ShotArchiveCommands &c : shots)
+        if (c.shot.swingNumber() == n && c.convertFirst && c.writeStub && c.mergeReview && c.keepReview && c.keptReview
+            && c.releaseReview)
+            return &c;
+    return nullptr;
 }
 
 } // namespace
@@ -341,6 +386,7 @@ bool SessionArchiver::putInPlace(const QString &src, const QString &dst, QString
 }
 
 SessionArchiveResult SessionArchiver::archiveFolder(const QString &sessionDirIn, const SessionArchiveOptions &opt,
+                                                    const ShotArchiveCommandSet &shots,
                                                     const SessionArchiveProgress &progress,
                                                     const StillArchivable &stillArchivable)
 {
@@ -357,14 +403,32 @@ SessionArchiveResult SessionArchiver::archiveFolder(const QString &sessionDirIn,
         || (sessionDir + QLatin1Char('/')).startsWith(destClean + QLatin1Char('/')))
         return failure(r, QStringLiteral("the archive location overlaps the session"));
 
+    // EVERY WRITE INTO A SWING IS ITS SHOT'S (the shot-ownership plan's phase 5): the stub, and the conversion before it,
+    // through the commands its Shot handed its Session (ShotArchiveCommands). A swing folder with no Shot's commands — a
+    // swing_* folder with no number, or one no Shot handed commands for — is LEFT UNTOUCHED in the library: not copied,
+    // not thinned (leftUntouched). A session with no swing to archive is not archived.
+    QStringList swings;
+    QSet<QString> untouched;   // folder names
+    for (const QString &sd : swingDirsOf(sessionDir)) {
+        if (commandsFor(shots, sd)) {
+            swings << sd;
+            continue;
+        }
+        untouched.insert(QFileInfo(sd).fileName());
+        r.leftUntouched << QFileInfo(sd).fileName();
+        ppWarn() << "[SessionArchiver]" << sd << "has no shot's commands: it is left in the library untouched";
+    }
+    if (swings.isEmpty() && !untouched.isEmpty())
+        return failure(r, QStringLiteral("no swing of %1 has a shot to write its stub (its swings are not held by a golfer's "
+                                         "session) — the library is unchanged").arg(sessionDir));
     // A JSON-era swing becomes swing.ppsw first (verified), so its stub can carry the summary the
     // document already holds rather than a second derivation of it. One conversion is one write.
-    const QStringList swings = swingDirsOf(sessionDir);
     for (const QString &sd : swings) {
         if (SwingStore::info(sd).format != SwingStore::Format::Json) continue;
+        const ShotArchiveCommands *cmd = commandsFor(shots, sd);
         FolderLock lock(sessionDir);
         if (!takeLock(lock, lockWait(), r)) return r;
-        const ConversionResult c = m_swings.convert(m_swings.shotOfFolder(sd), /*deleteJson=*/true);
+        const ConversionResult c = cmd->convertFirst(m_swings, m_swings.shotOfFolder(sd));
         if (c.outcome == ConversionResult::Outcome::Failed)
             return failure(r, QStringLiteral("cannot convert %1 before archiving: %2").arg(sd, c.error));
     }
@@ -391,7 +455,10 @@ SessionArchiveResult SessionArchiver::archiveFolder(const QString &sessionDirIn,
 
     // 1–2. Copy and prove every file into the mirror. Nothing in the library changes until this loop
     //      completes, so it reads the library without its lock.
-    const QStringList files = sessionFiles(sessionDir, opt.keepRaw);
+    QStringList files;
+    for (const QString &rel : sessionFiles(sessionDir, opt.keepRaw))
+        if (!untouched.contains(topFolderOf(rel)))   // a swing left untouched is not copied either
+            files << rel;
     int done = 0;
     for (const QString &rel : files) {
         if (progress && !progress(done, int(files.size())))
@@ -464,6 +531,7 @@ SessionArchiveResult SessionArchiver::archiveFolder(const QString &sessionDirIn,
     int index = 0;
     for (const QString &sd : swings) {
         if (m_beforeThin) m_beforeThin(index++, sd);
+        const ShotArchiveCommands *cmd = commandsFor(shots, sd);   // every swing here has its Shot's (above)
         FolderLock lock(sessionDir);
         SessionArchiveResult lr = r;
         if (!takeLock(lock, lockWait(), lr)) return partway(lr);
@@ -493,8 +561,9 @@ SessionArchiveResult SessionArchiver::archiveFolder(const QString &sessionDirIn,
         const QJsonObject block{
             { QStringLiteral("location"),   dest + QLatin1Char('/') + QFileInfo(sd).fileName() },
             { QStringLiteral("archivedAt"), archivedAt } };
-        // Through the door (FILE-SHOT-10): a read-only (newer build's) document is refused, never thinned.
-        const WriteResult w = m_swings.writeArchiveStub(m_swings.shotOfFolder(sd), stubOf(doc, block));
+        // Through the swing's Shot (its writeStub command) and the door (FILE-SHOT-10): a read-only (newer build's)
+        // document is refused, never thinned.
+        const WriteResult w = cmd->writeStub(m_swings, m_swings.shotOfFolder(sd), stubOf(doc, block));
         if (!w.ok()) {
             lock.unlock();   // the marker's write takes the lock itself (lock(), not lockOrJoin: a second writer)
             return partway(failure(r, QStringLiteral("cannot write the stub for %1: %2").arg(sd, w.error)));
@@ -522,7 +591,8 @@ SessionArchiveResult SessionArchiver::archiveFolder(const QString &sessionDirIn,
     return r;
 }
 
-SessionArchiveResult SessionArchiver::restoreFolder(const QString &sessionDirIn, const SessionArchiveProgress &progress)
+SessionArchiveResult SessionArchiver::restoreFolder(const QString &sessionDirIn, const ShotArchiveCommandSet &shots,
+                                                    const SessionArchiveProgress &progress)
 {
     SessionArchiveResult r;
     const QString sessionDir = QDir::cleanPath(sessionDirIn);
@@ -558,7 +628,88 @@ SessionArchiveResult SessionArchiver::restoreFolder(const QString &sessionDirIn,
             continue;
         files << rel;
     }
-    files.sort();
+    // EACH SWING'S DOCUMENT GOES BACK LAST (the shot-ownership plan's phase 5): until it lands the swing is still a stub, so
+    // a restore stopped part-way puts the whole swing back next time; once it lands, every file of the swing is back.
+    std::sort(files.begin(), files.end(), [](const QString &a, const QString &b) {
+        const QString ta = topFolderOf(a), tb = topFolderOf(b);
+        if (ta != tb) return ta < tb;
+        const bool da = !ta.isEmpty() && QFileInfo(a).fileName() == QLatin1String("swing.ppsw");
+        const bool db = !tb.isEmpty() && QFileInfo(b).fileName() == QLatin1String("swing.ppsw");
+        if (da != db) return db;   // the document after every other file of its swing
+        return a < b;
+    });
+
+    // ONLY A SWING THAT IS A STUB IN THE LIBRARY IS PUT BACK (the shot-ownership plan's phase 5), and only through its Shot,
+    // whose commands merge the review made on the stub:
+    //   - a swing the library no longer has (trashed since its copy was made) is not put back: the golfer's delete stands,
+    //     its archive copy is left exactly as it is, and it is named (notPutBack);
+    //   - a swing whose library document reads whole (put back already — every file of it, the document being last — or
+    //     never thinned) is newer than or equal to its copy, and is left exactly as it is; a stub review kept aside by a
+    //     restore that stopped before merging it is merged now;
+    //   - a swing whose library document cannot be read is never overwritten and never counted as restored: it is named
+    //     (unreadable), and the session stays archived;
+    //   - a swing_* folder with no number is not a shot: never put back;
+    //   - a stub (or an unmerged review) whose Shot handed no commands could not have its review kept: the restore is
+    //     refused before anything moves.
+    QStringList toMerge;           // swings whose stub review, kept aside, is still to be merged
+    QSet<QString> stubbed;         // swings put back over their stub (their review merged through the Shot)
+    {
+        QStringList keep;
+        QSet<QString> named, asked;
+        const QStringList mirrorSwingList = SwingPaths::swingFolders(src);   // SwingPaths' one listing of swing folders
+        const QSet<QString> mirrorSwings(mirrorSwingList.cbegin(), mirrorSwingList.cend());
+        for (const QString &rel : std::as_const(files)) {
+            const QString top = topFolderOf(rel);
+            if (!mirrorSwings.contains(top)) {   // the session's own files: as before
+                keep << rel;
+                continue;
+            }
+            const QString swingDir = sessionDir + QLatin1Char('/') + top;
+            if (SwingPaths::swingNumberOf(top) <= 0)
+                continue;
+            if (!QFileInfo(swingDir).isDir()) {
+                if (!named.contains(top)) {
+                    named.insert(top);
+                    r.notPutBack << top;
+                    ppWarn() << "[SessionArchiver] restore:" << top << "is no longer in the library (trashed since it was"
+                             << "archived): not put back; its copy stays in" << src;
+                }
+                continue;
+            }
+            const LibraryDocument doc = libraryDocument(swingDir);
+            if (doc == LibraryDocument::Unreadable) {
+                if (!named.contains(top)) {
+                    named.insert(top);
+                    r.unreadable << top;
+                    ppWarn() << "[SessionArchiver] restore:" << swingDir << "has a document that cannot be read: it is kept"
+                             << "as it is, not overwritten, and the session stays archived; its full copy is in" << src;
+                }
+                continue;
+            }
+            const bool unmerged = doc == LibraryDocument::Whole && hasStubReviewAside(swingDir);
+            if ((doc == LibraryDocument::Stub || unmerged) && !commandsFor(shots, swingDir))
+                return failure(r, QStringLiteral("%1 has no shot of %2 to keep its review — nothing was restored")
+                                      .arg(top, sessionDir));
+            if (unmerged && !asked.contains(top)) {
+                asked.insert(top);
+                toMerge << swingDir;
+            }
+            if (doc == LibraryDocument::Stub) {
+                stubbed.insert(top);
+                keep << rel;
+                continue;
+            }
+            // NO DOCUMENT IN THE LIBRARY, ONE IN THE ARCHIVE: the swing was thinned and its stub lost (deleted by hand —
+            // the obvious response to "cannot be read" — or lost). Nothing in the library to overwrite: every file of it
+            // goes back. (A swing never thinned has no document in its archive copy, so it never comes here.)
+            if (doc == LibraryDocument::None && SwingStore::info(src + QLatin1Char('/') + top).exists()) {
+                keep << rel;
+                continue;
+            }
+            // The library's document is whole (or there is none in either): never overwritten.
+        }
+        files = keep;
+    }
 
     int done = 0;
     for (const QString &rel : files) {
@@ -567,7 +718,10 @@ SessionArchiveResult SessionArchiver::restoreFolder(const QString &sessionDirIn,
         // A swing's document: its review is merged three ways once it lands (the file header). The stub's
         // review is read under the lock, just before the copy — already made and proven — replaces the stub.
         const bool isDocument = QFileInfo(rel).fileName() == QLatin1String("swing.ppsw")
-                                && QFileInfo(rel).path() != QLatin1String(".");
+                                && QFileInfo(rel).path() != QLatin1String(".")
+                                && stubbed.contains(topFolderOf(rel));   // over a stub: its review merged through the Shot
+        const ShotArchiveCommands *cmd = isDocument ? commandsFor(shots, sessionDir + QLatin1Char('/') + QFileInfo(rel).path())
+                                                    : nullptr;   // checked above for every stub
         const QString swingDir = sessionDir + QLatin1Char('/') + QFileInfo(rel).path();
         const QString dst      = sessionDir + QLatin1Char('/') + rel;
         FolderLock  lock(sessionDir);
@@ -576,21 +730,58 @@ SessionArchiveResult SessionArchiver::restoreFolder(const QString &sessionDirIn,
         bool        locked = false;
         const bool  placed = putInPlace(src + QLatin1Char('/') + rel, dst, &error, [&] {
             if (!takeLock(lock, lockWait(), r)) { locked = true; error = r.error; return false; }
-            if (isDocument) stubReview = reviewOf(swingDir);
+            if (isDocument) {
+                // The stub's review kept aside first, through the Shot, so a stop between the replace and the merge loses
+                // nothing.
+                stubReview = reviewOf(swingDir);
+                KeptStubReview kept;
+                kept.review = stubReview;
+                const WriteResult w = cmd->keepReview(m_swings, m_swings.shotOfFolder(swingDir), kept);
+                if (!w.ok()) {
+                    error = QStringLiteral("cannot keep the review of %1 aside before putting its document back: %2")
+                                .arg(swingDir, w.error);
+                    return false;
+                }
+            }
             return true;
         });
         if (!placed)
             return locked ? r : failure(r, error);
         r.bytesFreed += QFileInfo(dst).size();
         ++done;
-        if (isDocument && !putBackReview(m_swings, swingDir, src + QLatin1Char('/') + QFileInfo(rel).path(),
-                                         stubReview, &error))
-            return failure(r, error);
+        if (isDocument) {
+            if (!putBackReview(m_swings, *cmd, swingDir, src + QLatin1Char('/') + QFileInfo(rel).path(), stubReview, &error))
+                return failure(r, error);   // the review stays aside: the next restore merges it
+            if (const WriteResult w = cmd->releaseReview(m_swings, m_swings.shotOfFolder(swingDir)); !w.ok())
+                ppWarn() << "[SessionArchiver] restore: the review kept aside for" << swingDir << "could not be let go:" << w.error;
+        }
         lock.unlock();   // one write: this file
+    }
+    // A review kept aside by a restore that stopped before merging it, merged now (its document is whole in the library),
+    // then let go: all through the Shot.
+    for (const QString &swingDir : std::as_const(toMerge)) {
+        FolderLock lock(sessionDir);
+        if (!takeLock(lock, lockWait(), r)) return r;
+        const ShotArchiveCommands &cmd = *commandsFor(shots, swingDir);   // checked above
+        const ShotRef at = m_swings.shotOfFolder(swingDir);
+        const std::optional<KeptStubReview> kept = cmd.keptReview(m_swings, at);
+        if (!kept)
+            return failure(r, QStringLiteral("the review kept aside for %1 cannot be read: it is kept for someone to look at, "
+                                             "and the session stays archived").arg(swingDir));
+        QString error;
+        if (!putBackReview(m_swings, cmd, swingDir, src + QLatin1Char('/') + QFileInfo(swingDir).fileName(), kept->review,
+                           &error))
+            return failure(r, error);
+        if (const WriteResult w = cmd.releaseReview(m_swings, at); !w.ok())
+            ppWarn() << "[SessionArchiver] restore: the review kept aside for" << swingDir << "could not be let go:" << w.error;
+        ppInfo() << "[SessionArchiver] restore: the review kept aside for" << swingDir << "is merged";
     }
     r.members = int(files.size());
     r.swings  = int(swingDirsOf(sessionDir).size());
     if (progress) progress(done, int(files.size()));
+    if (!r.unreadable.isEmpty())
+        return failure(r, QStringLiteral("%1 cannot be read and was kept as it is — the session stays archived; its full copy "
+                                         "is in %2").arg(r.unreadable.join(QStringLiteral(", ")), src));
 
     FolderLock lock(sessionDir);
     if (!takeLock(lock, lockWait(), r)) return r;
@@ -648,25 +839,44 @@ SessionArchiver::ReviewMerge SessionArchiver::mergeReview(const QJsonObject &arc
 
 // ── The run ──────────────────────────────────────────────────────────────────────────────────────
 
-SessionArchiveResult SessionArchiveRun::archiveInOwnRun(const QString &sessionDir, const SessionArchiveOptions &options,
-                                                        const SessionArchiveProgress &progress)
+// ONE ARCHIVE OR RESTORE IN A RUN OF ITS OWN, the folder named as the Session names it: checked against the Session's own id
+// (`as`, when given), a folder this run names otherwise is refused before anything moves (the Shots' commands, keyed by the
+// Session's ShotRefs, would refuse its swings). `act` is the repository's archive or restore by that id.
+static SessionArchiveResult inOwnRun(const QString &sessionDir, const SessionId &as, const AthleteId &owner,
+                                     const std::function<SessionArchiveResult(SessionRepository &, const SessionId &)> &act)
 {
     SessionArchiveRun run;
-    const SessionId id = run.openSession(sessionDir);
+    const SessionId   id = run.openSession(sessionDir, owner);
     if (id.isNull())
         ppWarn() << "[Archive] the session of" << sessionDir << "cannot be named (no session file, and no"
                  << "athlete recorded for it)";
-    return run.sessions().archive(id, options, progress);
+    if (!as.isNull() && id != as) {
+        SessionArchiveResult refused;
+        refused.error = QStringLiteral("the session in %1 is not the one asked for (%2, read as %3) — nothing changed")
+                            .arg(sessionDir, as.toString(), id.toString());
+        ppWarn() << "[Archive]" << refused.error;
+        return refused;
+    }
+    return act(run.sessions(), id);
 }
 
-SessionArchiveResult SessionArchiveRun::restoreInOwnRun(const QString &sessionDir, const SessionArchiveProgress &progress)
+SessionArchiveResult SessionArchiveRun::archiveInOwnRun(const QString &sessionDir, const SessionArchiveOptions &options,
+                                                        const ShotArchiveCommandSet &shots,
+                                                        const SessionArchiveProgress &progress, const SessionId &as,
+                                                        const AthleteId &owner)
 {
-    SessionArchiveRun run;
-    const SessionId id = run.openSession(sessionDir);
-    if (id.isNull())
-        ppWarn() << "[Archive] the session of" << sessionDir << "cannot be named (no session file, and no"
-                 << "athlete recorded for it)";
-    return run.sessions().restore(id, progress);
+    return inOwnRun(sessionDir, as, owner, [&](SessionRepository &repo, const SessionId &id) {
+        return repo.archive(id, options, shots, progress);
+    });
+}
+
+SessionArchiveResult SessionArchiveRun::restoreInOwnRun(const QString &sessionDir, const ShotArchiveCommandSet &shots,
+                                                        const SessionArchiveProgress &progress, const SessionId &as,
+                                                        const AthleteId &owner)
+{
+    return inOwnRun(sessionDir, as, owner, [&](SessionRepository &repo, const SessionId &id) {
+        return repo.restore(id, shots, progress);
+    });
 }
 
 SessionArchiveResult SessionArchiveRun::keepReportCurrent(const QString &sessionDir, const ReportFingerprintFn &fingerprint,
@@ -719,12 +929,13 @@ QList<SessionArchiveRun::LibrarySession> SessionArchiveRun::scanLibrary(const QS
     return out;
 }
 
-SessionId SessionArchiveRun::openSession(const QString &sessionDirIn)
+SessionId SessionArchiveRun::openSession(const QString &sessionDirIn, const AthleteId &owner)
 {
     if (sessionDirIn.isEmpty())
         return {};
     const QString sessionDir = QDir::cleanPath(sessionDirIn);
-    SessionId id = m_sessions.openFolder(sessionDir, AthleteFiles::read(QFileInfo(sessionDir).path()).id);
+    SessionId id = m_sessions.openFolder(sessionDir, !owner.isNull() ? owner
+                                                                      : AthleteFiles::read(QFileInfo(sessionDir).path()).id);
     if (!id.isNull())
         return id;
     // No session file and no athlete.json: the athlete its swings record, as the swing door names them —

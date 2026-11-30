@@ -1038,7 +1038,6 @@ static void testArchive()
 {
     std::printf("\nARCHIVE — a session held only to archive it: its owner asks and writes nothing\n");
     Rig rig;
-    rig.store.setArchiveJobs(&SessionArchiveRun::archiveInOwnRun);   // main.cpp's wiring (ArchiveController::archiveJobs)
     check(QStringLiteral("ARCHIVEa an ended session reduced by the old model (its stamps are stale for the owner)"), earlierSession(rig));
     const QString folder = rig.athleteFolder() + QStringLiteral("/2026-09-01_%1_Swing_01").arg(kToken);
     const QString file   = folder + QStringLiteral("/diagnostics.json");
@@ -1090,7 +1089,6 @@ static void testArchive()
     // RESTORE (refactor step 5.6b): the Archiving tab's restore of a session no screen holds — loaded (its owner attaches to
     // the stubs) and its restore job asked in one turn, as housekeeping's restoreSession does. While the job is out the
     // owner keeps and writes nothing; it lands, and the session is back.
-    rig.store.setRestoreJobs(&SessionArchiveRun::restoreInOwnRun);
     Session *rs = rig.athlete->sessionAt(folder);
     SessionDiagnostics *rd = rs ? rs->diagnostics() : nullptr;
     const SessionArchiveJob rjob = rs ? rs->restoreJob() : SessionArchiveJob{};
@@ -1136,7 +1134,6 @@ static void testArchiveEvents()
     const auto bytes = [](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
     {
         Rig rig(300);   // a debounce, as the app's (one write per settled change)
-        rig.store.setArchiveJobs(&SessionArchiveRun::archiveInOwnRun);
         check(QStringLiteral("ARCHIVEh setup: an ended session reduced by the old model"), earlierSession(rig));
         const QString folder = rig.athleteFolder() + QStringLiteral("/2026-09-01_%1_Swing_01").arg(kToken);
         const QString file   = folder + QStringLiteral("/diagnostics.json");
@@ -1179,7 +1176,6 @@ static void testArchiveEvents()
     }
     {
         Rig rig(300);
-        rig.store.setArchiveJobs(&SessionArchiveRun::archiveInOwnRun);
         check(QStringLiteral("ARCHIVEi setup: an ended session reduced by the old model"), earlierSession(rig));
         const QString folder = rig.athleteFolder() + QStringLiteral("/2026-09-01_%1_Swing_01").arg(kToken);
         const QString file   = folder + QStringLiteral("/diagnostics.json");
@@ -1220,7 +1216,6 @@ static void testArchiveStub()
 {
     std::printf("\nARCHIVEj — the edited shot judged from its stub fires the rows it fired from its full document\n");
     Rig rig(300);
-    rig.store.setArchiveJobs(&SessionArchiveRun::archiveInOwnRun);
     Session *s = endedSession(rig);
     SessionDiagnostics *d = s ? s->diagnostics() : nullptr;
     const QString folder = s && s->entry() ? s->entry()->folder : QString();

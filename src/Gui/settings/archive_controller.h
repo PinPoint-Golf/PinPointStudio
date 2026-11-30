@@ -35,7 +35,8 @@
 //     entries older than N days; archive sessions older than N days; archive the oldest sessions while free space is
 //     below a floor — a session an Athlete holds through its Session (the app's instance, Session::archiveJob on this
 //     thread, the job on the worker, the result posted back: EVT-18), a folder no Athlete holds through today's archive
-//     in a run of its own (Mark's N1). The trash is emptied by ONE purge
+//     in a run of its own (Mark's N1), which now refuses it: with no Session, no Shot can write its stubs or keep its
+//     review (the shot-ownership plan's phase 5). The trash is emptied by ONE purge
 //     (Housekeeping::purge), for "Empty now" and the retention pass alike. This controller reads the settings, runs
 //     the pass on its worker and words the outcome; it decides nothing.
 //
@@ -93,18 +94,6 @@ public:
     // At quit, before the composition root's other locals go (refactor step 3.8): a running job is asked to stop and
     // waited for, so the housekeeping pass never reaches an Athlete after the athlete repository is gone.
     void stopJobs();
-    // THE APP'S SESSION REPOSITORY'S ARCHIVE JOB (refactor step 3.8; SessionStore::setArchiveJobs): today's archive of a
-    // session folder in a run of its own (SessionArchiveRun::archiveInOwnRun), the code this tab's own archive runs.
-    // ⚠ A LINT DODGE, recorded for Mark with J-9 (3.8-i NOTES, round 3): it is handed out here only so main.cpp need not
-    // name session_archiver.h (its A5 count 8 → 9, Mark's call). A Gui controller is not where the store's wiring belongs.
-    using ArchiveJobs = std::function<pinpoint::SessionArchiveResult(const QString &sessionDir,
-                                                                     const pinpoint::SessionArchiveOptions &options,
-                                                                     const pinpoint::SessionArchiveProgress &progress)>;
-    static ArchiveJobs archiveJobs();
-    // Its restore job (refactor step 5.6b; SessionStore::setRestoreJobs): SessionArchiveRun::restoreInOwnRun, the same way.
-    using RestoreJobs = std::function<pinpoint::SessionArchiveResult(const QString &sessionDir,
-                                                                     const pinpoint::SessionArchiveProgress &progress)>;
-    static RestoreJobs restoreJobs();
     // The startup pass: trash retention, then archive-by-age, then archive-below-floor. Each is a
     // no-op while its setting is 0 / no archive location is set.
     Q_INVOKABLE void runHousekeeping();

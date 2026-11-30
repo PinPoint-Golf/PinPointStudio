@@ -150,6 +150,11 @@ public:
     WriteResult writeShotCaches(const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait) override;
 
     WriteResult writeArchiveStub(const ShotRef &shot, const QJsonObject &stub) override;
+    WriteResult                   keepStubReview(const ShotRef &shot, const KeptStubReview &kept) override;
+    std::optional<KeptStubReview> keptStubReview(const ShotRef &shot) override;
+    WriteResult                   releaseStubReview(const ShotRef &shot) override;
+    // <swing>/.pinpoint-stub-review.json (FILE-SHOT; the shot-ownership plan's phase 5).
+    static QString stubReviewFileName();
 
     WriteResult writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json, const TruthReplaceRule &rule = {},
                            bool *keptExisting = nullptr) override;

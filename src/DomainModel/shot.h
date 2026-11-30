@@ -270,6 +270,24 @@ public:
     // the summary's day readings, the review load's index, phaseGridReader) is handed cacheKeeper(), values only (its
     // repository and its ShotRef; no Shot is held), whose keep may wait briefly there. Empty with no repository.
     ShotCacheKeeper cacheKeeper() const;
+
+    // ITS WRITES IN ITS SESSION'S ARCHIVE AND RESTORE (FILE-SHOT-10, FILE-SHOT-02; the shot-ownership plan's phase 5): the
+    // stub, the conversion before it and the review a restore merges, as commands its Session collects on this thread
+    // (Session::archiveJob, restoreJob) for the archiver to run on its worker, inside its own hold of the session's lock.
+    // Values only (this ShotRef; no Shot is held), so the job is safe whatever becomes of this Shot meanwhile.
+    ShotArchiveCommands archiveCommands() const;
+    // The archive landed (Session::archiveLanded): the document is a stub now (or kept whole), so its summary and
+    // measurements are read again when next asked. No event: an archive changes no fact of the shot.
+    void archiveLanded();
+    // THE RESTORE ANNOUNCES WHAT IT CHANGED (the owner, phase 5): the review facts that raise an event when changed — as
+    // the document was archived (archiveLanded), or, for a session archived before this run, as its stub reads when the
+    // restore is asked (beginRestore) — kept up to date by this Shot's own edits until the landing (they raise their own
+    // events, before, during or after the copy-back), and compared with its document as the restore left it
+    // (restoreLanded): a club merged from an edit made by anything else — on the stub by another computer, say — raises
+    // EVT-21, as setDeclaredClub would; the board's correction EVT-04 and its exclusion EVT-05 likewise. Each change is
+    // announced exactly once. `ok`: the restore completed (else the facts as the document now reads are kept for the next).
+    void beginRestore();
+    void restoreLanded(bool ok);
     // EVT-02 (refactor step 3.4b-ii; DEC-103): re-analysis's write-back through RecordingRepository::writeAnalysis —
     // the pass's analysis and verdicts (a verdict it could not reach withdrawn), or with no analysis a
     // launch-monitor-only shot's rows derived again; the repository's empty-document guard and `options` (Save pose
@@ -303,6 +321,11 @@ private:
 
     // Keeps the caches a read on this thread rebuilt: one try at the session's lock, never a wait (cacheKeeper's header).
     void keepNow(const ShotCaches &caches) const;
+    // The restore's facts (archiveLanded, beginRestore, restoreLanded; phase 5): those of the document as archived, and this
+    // Shot's own review edits since (announced by their own events), so a restore announces only what it merged.
+    static ShotRestoreMark          factsOf(const ShotSummary &summary);
+    void                            noteOwnReviewEdit(const ReviewEdit &edit);
+    std::optional<ShotRestoreMark>  m_archivedFacts;
 
     enum class Event { None, DeclaredClub, ClubCorrected, ReadingExcluded, LabelCorrected, ShotIntent,
                        CaptureCompleted, Reanalysed };

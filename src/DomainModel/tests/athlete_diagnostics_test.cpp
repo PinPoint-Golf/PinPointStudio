@@ -184,9 +184,11 @@ public:
     QList<ShotRef> shots(const SessionId &id) const override { return m.shots(id); }
     QString swingFolder(const ShotRef &s) const override { return m.swingFolder(s); }
     bool folderPresent(const SessionId &id) const override { return m.folderPresent(id); }
-    SessionArchiveResult archive(const SessionId &id, const SessionArchiveOptions &o, const SessionArchiveProgress &p) override
-    { return m.archive(id, o, p); }
-    SessionArchiveResult restore(const SessionId &id, const SessionArchiveProgress &p) override { return m.restore(id, p); }
+    SessionArchiveResult archive(const SessionId &id, const SessionArchiveOptions &o, const ShotArchiveCommandSet &c,
+                                 const SessionArchiveProgress &p) override
+    { return m.archive(id, o, c, p); }
+    SessionArchiveResult restore(const SessionId &id, const ShotArchiveCommandSet &c, const SessionArchiveProgress &p) override
+    { return m.restore(id, c, p); }
     WriteResult trash(const SessionId &id, QString *w) override { return m.trash(id, w); }
     WriteResult trashShot(const ShotRef &s, QString *w) override { return m.trashShot(s, w); }
     WriteResult withdrawSwing(const ShotRef &s) override { return m.withdrawSwing(s); }

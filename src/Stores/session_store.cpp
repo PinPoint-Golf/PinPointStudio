@@ -24,6 +24,7 @@
 #include "session_files.h"
 #include "athlete_files.h"   // athlete.json's name: whether `unknown/` is a golfer's (R-UNASSIGNED-2)
 #include "swing_paths.h"
+#include "session_archiver.h"   // SessionArchiveRun: the worker-safe archive and restore jobs (phase 5)
 
 #include "../Core/atomic_write.h"
 #include "../Core/folder_lock.h"
@@ -795,7 +796,7 @@ WriteResult SessionStore::checkNotLive(const Held &h, bool refuseReadOnly) const
 }
 
 SessionArchiveResult SessionStore::archive(const SessionId &id, const SessionArchiveOptions &options,
-                                           const SessionArchiveProgress &progress)
+                                           const ShotArchiveCommandSet &shots, const SessionArchiveProgress &progress)
 {
     const auto it = m_held.constFind(id);
     if (it == m_held.constEnd())
@@ -816,13 +817,14 @@ SessionArchiveResult SessionStore::archive(const SessionId &id, const SessionArc
         const WriteResult c = checkNotLive(*h, /*refuseReadOnly=*/true);
         return c.ok() ? QString() : c.error;
     };
-    SessionArchiveResult r = m_archiving->archiveFolder(folder, options, progress, stillArchivable);
+    SessionArchiveResult r = m_archiving->archiveFolder(folder, options, shots, progress, stillArchivable);
     if (const auto h = m_held.find(id); h != m_held.end())   // found again: the run may have grown the map
         h->entry.archived = QFileInfo::exists(SessionFiles::archiveMarker(folder));
     return r;
 }
 
-SessionArchiveJob SessionStore::archiveJob(const SessionId &id, const SessionArchiveOptions &options)
+SessionArchiveJob SessionStore::archiveJob(const SessionId &id, const SessionArchiveOptions &options,
+                                          const ShotArchiveCommandSet &shots)
 {
     SessionArchiveJob job;
     const auto it = m_held.constFind(id);
@@ -835,19 +837,19 @@ SessionArchiveJob SessionStore::archiveJob(const SessionId &id, const SessionArc
         job.refused = archiveRefused(c);
         return job;
     }
-    if (!m_archiveJobs) {
-        job.refused = archiveRefused(failed(QStringLiteral("Archiving is not available here.")));
-        return job;
-    }
-    // Values only: the folder, the options and the file work, which opens its own repositories (it re-checks the
-    // session's status from its file before each swing is thinned, J-52).
-    const QString folder = it->entry.folder;
-    const ArchiveJobs work = m_archiveJobs;
-    job.run = [work, folder, options](const SessionArchiveProgress &progress) { return work(folder, options, progress); };
+    // Values only: the folder, the options and the Shots' commands; the file work opens its own repositories (it re-checks
+    // the session's status from its file before each swing is thinned, J-52).
+    // Named as this store names it (its id, its athlete for a session older than step 2): the Shots' commands carry its
+    // ShotRefs (phase 5).
+    const QString   folder = it->entry.folder;
+    const AthleteId owner  = it->entry.athlete;
+    job.run = [folder, options, shots, id, owner](const SessionArchiveProgress &progress) {
+        return SessionArchiveRun::archiveInOwnRun(folder, options, shots, progress, id, owner);
+    };
     return job;
 }
 
-SessionArchiveJob SessionStore::restoreJob(const SessionId &id)
+SessionArchiveJob SessionStore::restoreJob(const SessionId &id, const ShotArchiveCommandSet &shots)
 {
     SessionArchiveJob job;
     const auto it = m_held.constFind(id);
@@ -860,13 +862,11 @@ SessionArchiveJob SessionStore::restoreJob(const SessionId &id)
         job.refused = archiveRefused(c);
         return job;
     }
-    if (!m_restoreJobs) {
-        job.refused = archiveRefused(failed(QStringLiteral("Restoring is not available here.")));
-        return job;
-    }
-    const QString folder = it->entry.folder;
-    const RestoreJobs work = m_restoreJobs;
-    job.run = [work, folder](const SessionArchiveProgress &progress) { return work(folder, progress); };
+    const QString   folder = it->entry.folder;
+    const AthleteId owner  = it->entry.athlete;
+    job.run = [folder, shots, id, owner](const SessionArchiveProgress &progress) {
+        return SessionArchiveRun::restoreInOwnRun(folder, shots, progress, id, owner);
+    };
     return job;
 }
 
@@ -876,7 +876,8 @@ void SessionStore::archiveLanded(const SessionId &id)
         h->entry.archived = QFileInfo::exists(SessionFiles::archiveMarker(h->entry.folder));
 }
 
-SessionArchiveResult SessionStore::restore(const SessionId &id, const SessionArchiveProgress &progress)
+SessionArchiveResult SessionStore::restore(const SessionId &id, const ShotArchiveCommandSet &shots,
+                                           const SessionArchiveProgress &progress)
 {
     const auto it = m_held.constFind(id);
     if (it == m_held.constEnd())
@@ -889,7 +890,7 @@ SessionArchiveResult SessionStore::restore(const SessionId &id, const SessionArc
     if (!m_archiving)
         return archiveRefused(failed(QStringLiteral("Restoring is not available here.")));
     const QString folder = it->entry.folder;
-    SessionArchiveResult r = m_archiving->restoreFolder(folder, progress);
+    SessionArchiveResult r = m_archiving->restoreFolder(folder, shots, progress);
     if (const auto h = m_held.find(id); h != m_held.end())
         h->entry.archived = QFileInfo::exists(SessionFiles::archiveMarker(folder));
     return r;

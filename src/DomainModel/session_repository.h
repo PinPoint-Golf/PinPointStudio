@@ -188,6 +188,17 @@ struct SessionArchiveResult {
     int     members     = 0;          // files copied
     qint64  bytesPacked = 0;          // written into the archive
     qint64  bytesFreed  = 0;          // removed from the library (archive) / put back (restore)
+    // An archive's swing folders LEFT UNTOUCHED in the library, for want of their Shot's commands (ShotArchiveCommands: the
+    // archiver writes into a swing only through its Shot; the shot-ownership plan's phase 5) — a swing_* folder with no
+    // number among them. Not copied, not thinned. Their folder names.
+    QStringList leftUntouched;
+    // A restore's swings NOT PUT BACK because the library no longer has them (trashed since they were archived): the
+    // golfer's delete stands; their copies stay in the archive exactly as they are. Their folder names.
+    QStringList notPutBack;
+    // A restore's swings whose library document cannot be read (a torn file, a damaged share): never overwritten — kept as
+    // it is for someone to look at — and never counted as restored; the session stays archived (the marker kept), so
+    // nothing is lost. Their folder names; `error` says why.
+    QStringList unreadable;
 };
 
 // done / total in files, between files (never during one); return false to stop. An archive stopped before
@@ -326,16 +337,22 @@ public:
     // The archive (step 2.6). The session must be held (enumerate, open, openFolder). Refused while its
     // session file says InProgress, and for a newer build's session file (ReadOnly). Owner thread, like
     // every method but swingFolder: a worker that archives makes a repository of its own.
+    // `shots`: its Shots' commands (ShotArchiveCommands, recording_repository.h; the shot-ownership plan's phase 5), the
+    // only way the archive writes into a swing: the stub, the conversion before it, the review merged by a restore. Its
+    // Session collects them (Session::archiveJob, restoreJob). With none at all the archive and the restore are refused.
     virtual SessionArchiveResult archive(const SessionId &id, const SessionArchiveOptions &options,
+                                         const ShotArchiveCommandSet &shots, const SessionArchiveProgress &progress = {}) = 0;
+    virtual SessionArchiveResult restore(const SessionId &id, const ShotArchiveCommandSet &shots,
                                          const SessionArchiveProgress &progress = {}) = 0;
-    virtual SessionArchiveResult restore(const SessionId &id, const SessionArchiveProgress &progress = {}) = 0;
     // The archive's two halves for an owner that must not block (refactor step 3.8; above): the check, on the owner
     // thread, refusing what `archive` refuses, and the job; then, back on the owner thread, the landing — the held
     // record reads the marker again. A repository that cannot archive off its thread refuses (the default).
-    virtual SessionArchiveJob archiveJob(const SessionId &id, const SessionArchiveOptions &options)
+    virtual SessionArchiveJob archiveJob(const SessionId &id, const SessionArchiveOptions &options,
+                                         const ShotArchiveCommandSet &shots)
     {
         Q_UNUSED(id);
         Q_UNUSED(options);
+        Q_UNUSED(shots);
         SessionArchiveJob j;
         j.refused.error = QStringLiteral("Archiving is not available here.");
         return j;
@@ -344,9 +361,10 @@ public:
     // The restore's job, the same way (refactor step 5.6b: the Archiving tab's restore of a held session through its
     // Session, LC-SESSION's `restore`): the check on the owner thread, refusing what `restore` refuses, and a worker-safe
     // job; its landing is archiveLanded's (the held record reads the marker again). The default refuses.
-    virtual SessionArchiveJob restoreJob(const SessionId &id)
+    virtual SessionArchiveJob restoreJob(const SessionId &id, const ShotArchiveCommandSet &shots)
     {
         Q_UNUSED(id);
+        Q_UNUSED(shots);
         SessionArchiveJob j;
         j.refused.error = QStringLiteral("Restoring is not available here.");
         return j;

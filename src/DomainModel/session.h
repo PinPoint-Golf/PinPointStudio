@@ -107,6 +107,7 @@
 #include "shot_command_values.h"   // SessionIntentEdit
 #include "../Vocabulary/Identity/identity.h"
 
+#include <QHash>
 #include <QList>
 #include <QMap>
 #include <QObject>
@@ -304,6 +305,7 @@ private:
     // The report's lazy migration (above), asked by its Athlete when it first holds this Session.
     WriteResult migrateReport();
     void  loadShots();
+    void  takeUpNewShots();
     Shot *hold(const ShotRef &ref, const std::optional<recording::ShotKind> &kind);
     // P10: hears each of the Shot's events (step 3.4b-i); its SessionDiagnostics re-asks on them (step 3.5-i).
     void  hear(Shot *shot);
