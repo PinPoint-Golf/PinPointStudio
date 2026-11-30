@@ -61,12 +61,17 @@ Column {
     readonly property var todayRows: ((rep.today || {}).rows || [])
     readonly property real nameW: {
         let w = 0
-        for (const gr of groups) for (const r of gr.rows) w = Math.max(w, nameFm.advanceWidth(r.name || ""))
-        for (const r of todayRows) w = Math.max(w, nameFm.advanceWidth(r.name || ""))
-        if (g.carryLabel) w = Math.max(w, nameFm.advanceWidth(g.carryLabel))
+        // reads nameFm.height so it measures again when the face arrives (PpFitColumns.widest says why; #420)
+        if (nameFm.height > 0) {
+            for (const gr of groups) for (const r of gr.rows) w = Math.max(w, nameFm.advanceWidth(r.name || ""))
+            for (const r of todayRows) w = Math.max(w, nameFm.advanceWidth(r.name || ""))
+            if (g.carryLabel) w = Math.max(w, nameFm.advanceWidth(g.carryLabel))
+        }
         return Math.max(10 * ro.em, Math.min(18 * ro.em, w + ro.em))
     }
     readonly property real countW: {
+        // reads both faces' heights so it measures again when they arrive (PpFitColumns.widest says why; #420)
+        if (!(nameFm.height > 0 && countFm.height > 0)) return 3.5 * ro.em
         let w = nameFm.advanceWidth("swings")
         for (const gr of groups) for (const r of gr.rows) w = Math.max(w, countFm.advanceWidth(r.count || ""))
         return Math.max(3.5 * ro.em, w + 0.5 * ro.em)

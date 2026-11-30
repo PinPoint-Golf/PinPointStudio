@@ -90,21 +90,24 @@ Item {
         name: "SessionReport"
         when: windowShown
 
-        // pages per fixture (no appendix), recorded on 11 Nov 2026 when the fixtures moved onto the model's own maps
+        // pages per fixture (no appendix), recorded on 11 Nov 2026 when the fixtures moved onto the model's own maps; four
+        // re-recorded on 30 Nov 2026 (#420) when the label columns of About this report and the work-on pages stopped being
+        // measured in the host's UI font: sixty-swings-three-clubs, longest-names-and-note, long-session and
+        // consistency-mixed-clubs each lost the page their About tail ran onto
         // (tools/session-report-mock/build_fixtures.py: nick = Nick Henn 20 Oct session 3, jess = Jess Ratcliffe 20 Oct
         // session 3, no-launch-monitor = Mark Liversedge 9 Sep; the transforms are of nick; a page case is one session's own map)
         readonly property var expectedPages: ({
             "nick": 13, "jess": 13, "clean": 4, "one-work-on": 6, "five-work-ons-longest-text": 16,
-            "causes-at-caps": 15, "sixty-swings-three-clubs": 16, "junior-no-photos": 12,
-            "longest-names-and-note": 14, "note": 1, "note-one-swing": 1, "no-launch-monitor": 11,
+            "causes-at-caps": 15, "sixty-swings-three-clubs": 15, "junior-no-photos": 12,
+            "longest-names-and-note": 13, "note": 1, "note-one-swing": 1, "no-launch-monitor": 11,
             "launch-monitor-appendix": 17,      // nick + the launch monitor appendix (Nick's readings)
             "posture": 17,                      // nick + the Posture page (Nick's posture readings, with its picture strip)
             "wrist": 15,                        // Mark Liversedge's 18 Aug Wrist_02: its own map + its Posture and Wrist pages (fixtures.sh rich)
             "delivery": 18,                     // Jess Ratcliffe's 20 Oct Wrist_01: its own map + its Posture, Wrist and Club delivery pages
                                                 // (the fit over her day: fixtures.sh jess — Club delivery ONE page, the trust note in two columns)
             "consistency": 15,                  // nick + the Consistency page (Nick's: two flagged swings)
-            "consistency-mixed-clubs": 10,      // Mark Liversedge's 20 Oct Wrist_01: its own map + its mixed-club Consistency page
-            "long-session": 13,                 // Mark Liversedge's 7 Oct: 50 swings, five work-ons, no launch monitor
+            "consistency-mixed-clubs": 9,       // Mark Liversedge's 20 Oct Wrist_01: its own map + its mixed-club Consistency page
+            "long-session": 12,                 // Mark Liversedge's 7 Oct: 50 swings, five work-ons, no launch monitor
             "tendencies": 14                    // nick + the Your tendencies page (Nick's)
         })
 
@@ -113,7 +116,7 @@ Item {
         // here draws the report's own fixed aesthetic and needs no app theme.
         property int themeWas: 0
         function initTestCase() { themeWas = Theme.themeIndex }
-        function cleanup() { Theme.themeIndex = themeWas }
+        function cleanup() { Theme.themeIndex = themeWas; if (hostFont !== undefined) applicationFont.setFont(hostFont) }
 
         function signature() { return JSON.stringify(reg.pageInfo().map(p => [Math.round(p.from), Math.round(p.to)])) }
         // lay a fixture out and wait for the pager (and any one-shot tightening) to settle
@@ -184,8 +187,39 @@ Item {
                 const x = t.mapToItem(gal, 0, 0).x
                 verify(x >= -1.5 && x + Math.max(t.width, t.contentWidth) <= textW + 1.5, what + " leaves the text width")
             }
-            if (tc.expectedPages[name] !== undefined)
-                compare(reg.clientPageCount, tc.expectedPages[name], name + ": page count")
+            if (tc.expectedPages[name] !== undefined && reg.clientPageCount !== tc.expectedPages[name])
+                fail(name + ": page count " + reg.clientPageCount + ", recorded " + tc.expectedPages[name] + "\n" + layoutReport())
+        }
+
+        // WHAT A PAGE COUNT WAS MADE OF, for a count that differs from the one recorded (#420): the studio PC's count
+        // came out one short on four fixtures while every other part of the contract held, and a bare "15 vs 16" said
+        // nothing about where. This says it: the platform, the faces the report's roles resolve to (the serif is the
+        // system's Georgia where the font database lists it, else the bundled Gelasio) and their line boxes, every
+        // page's fill, and the atoms from "About this report" on, whose tail is where a page goes. Diff it against a
+        // Mac run of the same fixture.
+        function layoutReport() {
+            const out = ["platform " + Qt.platform.os + "/" + Qt.platform.pluginName + ", serif \"" + Theme.serifFamily + "\""]
+            const roles = [["serif 31", Theme.serifFamily, 31, Font.Normal], ["serif 17", Theme.serifFamily, 17, Font.Normal],
+                           ["Inter 13", "Inter", 13, Font.Normal], ["Inter 12", "Inter", 12, Font.Normal],
+                           ["Inter 11 DemiBold", "Inter", 11, Font.DemiBold], ["Inter Tabular 11", "Inter Tabular", 11, Font.Normal]]
+            for (const r of roles) {
+                const fm = Qt.createQmlObject("import QtQuick; FontMetrics {}", tc)
+                fm.font = Qt.font({ family: r[1], pixelSize: r[2], weight: r[3], hintingPreference: Font.PreferNoHinting })
+                out.push(r[0] + ": height " + fm.height.toFixed(3) + " ascent " + fm.ascent.toFixed(3) + " descent " + fm.descent.toFixed(3)
+                         + " leading " + fm.leading.toFixed(3) + " \"How we measured\" " + fm.advanceWidth("How we measured").toFixed(3))
+                fm.destroy()
+            }
+            const info = reg.pageInfo()
+            for (let p = 0; p < info.length; ++p)
+                out.push("p" + (p + 1) + " " + Math.round(info[p].used) + "/" + Math.round(info[p].room) + " " + info[p].section + (info[p].cont !== "" ? " (continued)" : ""))
+            const atoms = []
+            reg.galleyPager._collect(galley(), atoms, [], "")
+            atoms.sort((a, b) => a.top - b.top || a.bottom - b.bottom)
+            const about = atoms.findIndex(a => a.section === "About this report")
+            for (let i = Math.max(0, about); about >= 0 && i < atoms.length; ++i)
+                out.push("atom " + (atoms[i].item.objectName || String(atoms[i].item).split("(")[0]) + " " + atoms[i].top.toFixed(2) + "-" + atoms[i].bottom.toFixed(2)
+                         + " (" + (atoms[i].bottom - atoms[i].top).toFixed(2) + ")")
+            return out.join("\n")
         }
 
         function test_01_everyFixtureHoldsTheLayoutContract_data() { return Fx.names.map(n => ({ tag: n, name: n })) }
@@ -365,6 +399,49 @@ Item {
             walk(reg)
             return out
         }
+        // THE REPORT DOES NOT DEPEND ON THE HOST'S UI FONT (#420). Every width a page measures (a label column, a table's
+        // columns) is measured in the report's own faces. A measure taken in the application font instead — a FontMetrics
+        // read before its font arrived — made the printed report wrap, and so paginate, differently on Windows (Segoe UI)
+        // and macOS (the system face): the studio PC's report came out a page shorter on four fixtures. So each fixture is
+        // laid out on a FRESH report under the host's font and again under a deliberately unlike one (a monospace at 20 px),
+        // and every page's cut and every Text's box must be the same.
+        Component { id: freshReportC; PpSessionReport { width: 794; height: 1123 } }
+        function freshLayout(name) {
+            const r = freshReportC.createObject(probe)
+            r.report = withStills(Fx.maps[name])
+            let last = "", same = 0
+            const sig = () => JSON.stringify(r.pageInfo().map(p => [Math.round(p.from), Math.round(p.to), p.section]))
+            for (let i = 0; i < 80 && same < 3; ++i) {
+                wait(100)
+                const s = sig()
+                same = (s === last && !r.galleyPager.paginating) ? same + 1 : 0
+                last = s
+            }
+            verify(same >= 3, name + ": the pagination never settled")
+            const win = (r.galleyPager.children || []).find(k => k.clip === true)
+            const gal = (win.children || []).find(k => k.spacing !== undefined)
+            const boxes = texts(gal, [], false).filter(t => t.text !== "").map(t => {
+                const p = t.mapToItem(gal, 0, 0)
+                return String(t.text).slice(0, 32) + " @" + p.x.toFixed(2) + "," + p.y.toFixed(2) + " " + t.width.toFixed(2) + "x" + t.height.toFixed(2)
+            })
+            r.destroy()
+            return { pages: last, boxes: boxes }
+        }
+        property var hostFont
+        function test_24_theReportIgnoresTheApplicationFont_data() {
+            return ["launch-monitor-appendix", "delivery", "consistency-mixed-clubs", "tendencies"].map(n => ({ tag: n, name: n }))
+        }
+        function test_24_theReportIgnoresTheApplicationFont(row) {
+            hostFont = applicationFont.font()
+            const a = freshLayout(row.name)
+            applicationFont.setFont(Qt.font({ family: "DM Mono", pixelSize: 20 }))
+            const b = freshLayout(row.name)
+            applicationFont.setFont(hostFont)
+            compare(b.pages, a.pages, row.name + ": the pages are cut the same under another application font")
+            compare(b.boxes.length, a.boxes.length, row.name + ": the same Texts")
+            for (let i = 0; i < a.boxes.length; ++i) compare(b.boxes[i], a.boxes[i], row.name + ": a Text moved or resized with the application font")
+        }
+
         function test_04_theReportIgnoresTheAppTheme() {
             Theme.themeIndex = 12                       // Folio light
             load("nick")

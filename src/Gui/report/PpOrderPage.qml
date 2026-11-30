@@ -91,7 +91,9 @@ Column {
     FontMetrics { id: goalFm; font: op.ro.fItemM }
     readonly property real goalW: {
         let w = 0
-        for (const it of items) w = Math.max(w, goalFm.advanceWidth(it.goal || ""))
+        // reads goalFm.height so it measures again when the face arrives (PpFitColumns.widest says why; #420)
+        if (goalFm.height > 0)
+            for (const it of items) w = Math.max(w, goalFm.advanceWidth(it.goal || ""))
         return Math.max(18 * ro.em, Math.min(width * 0.55, w + 2 * ro.em))
     }
     Repeater {

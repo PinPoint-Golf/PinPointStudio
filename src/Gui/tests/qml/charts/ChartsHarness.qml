@@ -109,7 +109,12 @@ Item {
         function clearSelection() { _select("", ""); fakeReplay.stop() }
     }
     QtObject {
-        id: fakeApp; readonly property var state: fakeState; readonly property var session: null; function sessionAt(folder) { return null }
+        id: fakeApp; readonly property var state: fakeState
+        // the session on screen, as the app's: an object whose "sessionSeries" child is the session's series, which the
+        // panel reaches through ChartsSeries.of(app.session) and stamps the reader's place with (#231). Another folder
+        // on screen is another session.
+        readonly property var session: chartsFixture.sessionAt(fakeState.sessionOnScreenFolder)
+        function sessionAt(folder) { return null }
         // the app-wide objects the Charts QML reads through `app` (refactor 5.8b; R-QML-1): the fakes below
         readonly property var navController: fakeNav
         readonly property var sessionReviewController: fakeReview

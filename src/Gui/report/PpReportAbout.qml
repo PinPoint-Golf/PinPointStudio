@@ -36,7 +36,10 @@ Column {
     FontMetrics { id: labFm; font: ab.ro.fLabel }
     readonly property real labelW: {
         let w = 0
-        for (const s of ["Dates", "How we measured", "Target ranges", "What we could not check", "Left off the list today"]) w = Math.max(w, labFm.advanceWidth(s))
+        // reads labFm.height so it measures again when the label face arrives (PpFitColumns.widest says why): measured
+        // before it, the column took the HOST's UI font, so About wrapped, and paginated, differently by platform (#420)
+        if (labFm.height > 0)
+            for (const s of ["Dates", "How we measured", "Target ranges", "What we could not check", "Left off the list today"]) w = Math.max(w, labFm.advanceWidth(s))
         return Math.min(14 * ro.em, w + 2.5 * ro.em)
     }
 

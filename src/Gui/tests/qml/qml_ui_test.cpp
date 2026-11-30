@@ -45,6 +45,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QGuiApplication>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlContext>
@@ -59,6 +61,7 @@
 #include "../../../Stores/rule_data_install.h"
 
 // The Charts panel's fixture feeder (below): the presenters' setSnapshot is C++-only.
+#include "charts/charts_work.h"   // SeriesSource: the session's series stand-in (FixtureSeries)
 #include "charts/charts_relations_presenter.h"
 #include "charts/charts_traces_presenter.h"
 #include "charts/charts_wrist_presenter.h"
@@ -108,6 +111,32 @@ static void loadBundledFonts()
             qFatal("qml_ui_test: failed to load bundled font %s", qPrintable(face));
     }
 }
+
+// A SESSION'S SERIES FOR THE CHARTS HARNESS (#231). The panel reaches its session's series the app's way,
+// ChartsSeries.of(app.session): the Session's direct child named "sessionSeries", a SeriesSource. The harness has no
+// real Session, so app.session was null, the panel had no series and the reader's place was stamped with no folder.
+// This is the smallest honest stand-in for that child: it reports the session's folder, as SessionSeries does (the
+// Session's folder, cleaned), and an empty snapshot stamped with it. The presenters' shots still come from feed(),
+// whose direct snapshot wins over a model's (chosenSnapshot), so no chart reads anything new.
+class FixtureSeries : public pinpoint::charts::SeriesSource
+{
+    Q_OBJECT
+public:
+    FixtureSeries(const QString &folder, QObject *session) : SeriesSource(session), m_dir(QDir::cleanPath(folder))
+    {
+        setObjectName(QStringLiteral("sessionSeries"));
+        auto s = std::make_shared<pinpoint::charts::SessionSnapshot>();
+        s->sessionDir = m_dir;
+        m_snap = s;
+    }
+    std::shared_ptr<const pinpoint::charts::SessionSnapshot> snapshot() const override { return m_snap; }
+    QString sessionDir() const override { return m_dir; }
+    bool busy() const override { return false; }
+
+private:
+    QString m_dir;
+    std::shared_ptr<const pinpoint::charts::SessionSnapshot> m_snap;
+};
 
 // ── chartsFixture: the REAL 4 July session fed to the Charts panel's REAL presenters ─────────────
 //
@@ -369,6 +398,22 @@ public:
         }
     }
 
+    // The session on screen for the harness's fake app (app.session): a stand-in object carrying the session's series
+    // (FixtureSeries) as its "sessionSeries" child, one per folder and kept, so a binding that asks again gets the
+    // same session and a different folder a different one, as the app's Athletes hand out one Session per folder.
+    // Null for no folder (no session on screen).
+    Q_INVOKABLE QObject *sessionAt(const QString &folder)
+    {
+        if (folder.isEmpty()) return nullptr;
+        QObject *&session = m_sessions[QDir::cleanPath(folder)];
+        if (!session) {
+            session = new QObject(this);
+            new FixtureSeries(folder, session);
+            QQmlEngine::setObjectOwnership(session, QQmlEngine::CppOwnership);
+        }
+        return session;
+    }
+
     // Put a test's fake controller on this file's engine root context, under the app's name.
     Q_INVOKABLE void provide(const QString &name, QObject *object)
     {
@@ -391,6 +436,20 @@ private:
     bool m_tried = false;
     quint64 m_revision = 100;
     bool m_deliveryFed = false;          // the last feed gave the shots the Club delivery readings (detailOf follows)
+    QHash<QString, QObject *> m_sessions;   // sessionAt's stand-ins, by folder; children of this object
+};
+
+// THE HOST'S UI FONT, for a test that proves a layout does not depend on it (#420). The application font is whatever the
+// platform hands out — the system face on macOS, Segoe UI on Windows, a fallback under the offscreen plugin — so
+// anything a printed page measures in it differs by machine. QML cannot set it (Qt.application.font is read-only);
+// a test sets it here and puts it back.
+class TestApplicationFont : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    Q_INVOKABLE QFont font() const { return QGuiApplication::font(); }
+    Q_INVOKABLE void setFont(const QFont &f) { QGuiApplication::setFont(f); }
 };
 
 class QmlUiTestSetup : public QObject
@@ -425,6 +484,14 @@ public:
             { "PINPOINT_CORE_GATE_WORDS", "gate_words.json" },
             { "PINPOINT_CORE_REFERENCES", "references.json" },
         };
+        // THE APP'S CONTROLS STYLE. main.cpp forces Qt Quick Controls' Basic style on every platform before any QML
+        // loads; this binary did not, so each host measured its own native style — "Windows" on the studio PC (its
+        // ScrollBar is a StyleItem with a size of its own), "macOS" on a Mac — a style the app never draws with. Set
+        // here, before the engine exists, as the style's own environment variable, so a run asking for another
+        // style on purpose still can.
+        if (!qEnvironmentVariableIsSet("QT_QUICK_CONTROLS_STYLE"))
+            qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+
         const QDir dir(QStringLiteral(PP_DIAG_RESOURCES_DIR));
         for (const auto &s : kShipped) {
             if (!qEnvironmentVariableIsSet(s.var))
@@ -483,6 +550,8 @@ public slots:
 
         // The Charts fixture feeder — a new name, so no other suite's lookups change.
         engine->rootContext()->setContextProperty(QStringLiteral("chartsFixture"), new ChartsFixture(engine, engine));
+        // The host's UI font, for the report's does-not-depend-on-it test.
+        engine->rootContext()->setContextProperty(QStringLiteral("applicationFont"), new TestApplicationFont(engine));
 
         // NO addImportPath, AND NO qmlRegisterType. Both were needed while this binary borrowed a
         // staged copy of the app's module: the copy carried .qml and a qmldir but none of the C++,

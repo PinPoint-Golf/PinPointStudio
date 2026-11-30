@@ -327,8 +327,9 @@ Item {
         function onDemoReset() { root._restorePrefs(true); root._restoreFolds() }   // a render keeps the view it is on
         function onViewChanged() { if (root.remembersNav) place.watch() }   // the register swap it watches itself
     }
-    // a different session (another session's series): the place does not carry over
-    onSeriesModelChanged: if (place.ready && root._nav() && !place.matches(root._nav())) body.openId = ""
+    // a different session (another session's series): the place does not carry over. Matched against the INCOMING
+    // series: the place's own `model` binding may not have run yet, and the outgoing series' folder would match.
+    onSeriesModelChanged: if (place.ready && root._nav() && !place.matches(root._nav(), root.seriesModel)) body.openId = ""
 
     Component.onCompleted: {
         _restorePrefs(); _restoreFolds()

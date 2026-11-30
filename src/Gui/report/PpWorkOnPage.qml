@@ -63,7 +63,9 @@ Column {
     FontMetrics { id: labFm; font: wp.ro.fLabel }
     readonly property real labelW: {
         let w = 0
-        for (const s of ["What came with it", "Check it yourself", "The feel", "Next time"]) w = Math.max(w, labFm.advanceWidth(s))
+        // reads labFm.height so it measures again when the label face arrives (PpFitColumns.widest says why; #420)
+        if (labFm.height > 0)
+            for (const s of ["What came with it", "Check it yourself", "The feel", "Next time"]) w = Math.max(w, labFm.advanceWidth(s))
         return Math.min(12 * ro.em, w + 2.5 * ro.em)
     }
 

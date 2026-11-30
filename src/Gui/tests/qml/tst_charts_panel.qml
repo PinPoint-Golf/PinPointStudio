@@ -485,15 +485,23 @@ Item {
         function shotFlick() { return oneShown("chShotFlick") }
         function mostOf(f) { return Math.max(0, f.contentHeight - f.height) }
         function placeOf() { const n = SessionMode.chartsNav; return n && n.scroll ? n.scroll["Analyse/chShotFlick"] : undefined }
+        // Returns what the wheeling saw, for a failure message (#420: on the studio PC the list stopped short and the
+        // message could not say whether the list was still shot 15's length or the wheel had run out of turns).
         function wheelUntil(f, down, done) {
-            for (let i = 0; i < 80 && !done(); ++i) {
+            const seen = { startY: f.contentY, startEnd: mostOf(f), turns: 0 }
+            // up to 240 turns: a turn moves the list less on Windows (80 turns took shot 8's list only to 612 there, #420);
+            // the cap only bounds the loop, the checks after it are the test
+            for (; seen.turns < 240 && !done(); ++seen.turns) {
                 mouseWheel(f, f.width / 2, f.height / 2, 0, down ? -120 : 120)
                 wait(20)
             }
             tryVerify(function () { return !f.moving }, 5000, "the list has settled")
             wait(400)                                          // past the 300 ms save
             settle()
+            seen.endEnd = mostOf(f)
+            return seen
         }
+        function wheelSaw(w) { return "; the wheel turned " + w.turns + " times from " + w.startY + ", the list ending at " + w.startEnd + " then " + w.endEnd }
         function test_15b_a_shorter_shot_shows_its_end_and_the_place_comes_back() {
             compare(hn.body.tab, "shot")
             const most8 = mostOf(shotFlick())
@@ -501,11 +509,14 @@ Item {
             const most15 = mostOf(shotFlick())
             verify(most8 - most15 > 150 && most15 > 300, "shot 15's list is shorter: " + most15 + " < " + most8)
             hn.pick(8); settle()
-            // the reader scrolls shot 8's list deeper than shot 15's can hold
+            // the reader scrolls shot 8's list deeper than shot 15's can hold — once it is shot 8's list again, at its
+            // full length (a list still shot 15's length would stop the wheel at 15's end; if it never grows back, that
+            // is the failure, and this says so)
             let f = shotFlick()
-            wheelUntil(f, true, function () { return f.contentY > most15 + 100 })
+            tryVerify(function () { return mostOf(f) >= most8 - 1 }, 5000, "shot 8's list grows back to its length (" + most8 + "; it was " + mostOf(f) + " after the pick)")
+            const w8 = wheelUntil(f, true, function () { return f.contentY > most15 + 100 })
             const deep = f.contentY
-            verify(deep > most15 + 100 && deep <= most8, "scrolled to " + deep)
+            verify(deep > most15 + 100 && deep <= most8, "scrolled to " + deep + " (shot 15's list ends at " + most15 + ", shot 8's at " + most8 + ")" + wheelSaw(w8))
             fuzzyCompare(placeOf(), deep, 1, "the reader's scroll is the place")
             // the shorter shot: the list shows its end, and the place is NOT cut to it
             hn.pick(15); settle()

@@ -102,7 +102,9 @@ Column {
         FontMetrics { id: clubFm; font: bt.ro.fBodyM }
         readonly property real clubW: {
             let w = 0
-            for (const g of bt.groups) w = Math.max(w, clubFm.advanceWidth(g.club || ""))
+            // reads clubFm.height so it measures again when the face arrives (PpFitColumns.widest says why; #420)
+            if (clubFm.height > 0)
+                for (const g of bt.groups) w = Math.max(w, clubFm.advanceWidth(g.club || ""))
             return Math.min(bt.width * 0.3, w + 2 * bt.ro.em)
         }
         readonly property real cellW: (bt.width - clubW) / Math.max(1, bt.heads.length)

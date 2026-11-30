@@ -117,9 +117,12 @@ QtObject {
     // A watched list's scroll settled (300 ms after its last move): the panel saves its place.
     signal saveRequested()
 
-    // Whether a saved place was read in this session's folder.
-    function matches(nav) { return !!nav && nav.sessionDir === place._folder() }
-    function _folder() { return SessionMode.folderKey(place.model ? place.model.sessionDir : "") }
+    // Whether a saved place was read in this session's folder: the folder of `model` when one is given, else of the
+    // place's own. A panel that hears its series change names the incoming one: its handler can run before the
+    // binding that hands the place that series, and the place's own model is then still the outgoing session's.
+    function matches(nav, model) { return !!nav && nav.sessionDir === place._folderOf(model === undefined ? place.model : model) }
+    function _folder() { return place._folderOf(place.model) }
+    function _folderOf(m) { return SessionMode.folderKey(m ? m.sessionDir : "") }
 
     // The place to save: `fields` (the panel's) stamped with the folder, plus each list's scroll under its
     // register ("<register>/<objectName>"); null until `ready`. A list still waiting for its restore keeps the
