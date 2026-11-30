@@ -261,7 +261,7 @@ void AppState::endSession(bool reloadCarousel)
     m_ending = true;
     // ⚠ A SHOT STILL BEING SAVED IS SETTLED FIRST ("End anyway", "Close anyway": a view that waits calls End only once
     // none is). Its analysis done, its save is finished now and it lands in this session (#396 step 91). Before that it
-    // is dropped: its trigger allocated it in this session (#396 step 90), so dropped after the session's End it would
+    // is dropped: once allocated it is in this session (#396 step 90; at its pause since #425), so dropped after the session's End it would
     // leave the session holding a folder for a shot that was never saved; dropped first, its allocation is given back
     // and the End sees what was recorded (DEC-93: a dropped shot counts as nothing).
     if (shotSaving())

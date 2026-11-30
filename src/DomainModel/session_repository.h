@@ -452,7 +452,7 @@ public:
     virtual WriteResult trashShot(SessionWriteKey, const ShotRef &shot, QString *where = nullptr) = 0;
 
     // AN ALLOCATION WITHDRAWN (#396 step 90; LC-SHOT "allocation withdrawn"; behind Session::withdrawShot): a shot allocated
-    // at its trigger and dropped before anything of it was written gives its swing folder back. The folder is removed
+    // (at its pause, #425) and dropped before anything of it was written gives its swing folder back. The folder is removed
     // ONLY WHILE IT IS EMPTY (nothing in it, hidden files included): one that holds anything is kept and Failed names
     // it, so this can never take a saved file. Its number is recorded as the high-water first (best effort, as the
     // allocation's), so it is never issued again (DEC-91: gaps stay). Under the session's lock (Locked when another

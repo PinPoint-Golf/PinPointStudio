@@ -271,7 +271,7 @@ private:
     WriteResult checkNotLive(const Held &h, bool refuseReadOnly) const;
     // End every other InProgress session in `athleteDir`: its end inferred from its swings (J-18).
     void endOthersInProgress(const QString &athleteDir, const SessionId &except);
-    // A crash's residue (#396 step 91): a swing folder allocated at its trigger (step 90) that nothing was ever written
+    // A crash's residue (#396 step 91): a swing folder allocated for a shot (step 90; at its pause since #425) that nothing was ever written
     // into. Withdrawn as SHOT-T19 withdraws a dropped shot's (the folder only while empty, hidden files counted; its
     // number kept issued: DEC-91), when a session an EARLIER run left in progress is ended or continued, and only once
     // it has been empty for 10 minutes (another computer recording on the same library may have a shot in flight).

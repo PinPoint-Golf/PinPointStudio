@@ -39,13 +39,17 @@
 //   T3  reserve at detection, collect at the gather; T4 the gather's own deadline, past the library's, Imu and Manual;
 //   T5  a GUI stall in the post-roll longer than the post-roll: the window stays anchored to the planned pause;
 //   T6  a teardown with the shot's session gone (its Shot with it) while its media are written: the teardown waits;
+//   T7  a slow allocation (the session's lock held by another writer): the pause is on time, the shot still allocated
+//       in its session with its trigger's facts (#425: allocated after the pause);
 //   X1  a video writer that throws: a failed media write, the app goes on, the shot still saved with its sensors;
-//   W1  the first write (R-REC-1), W2 the staged writes (allocated at the trigger); W3 the Recording read once at the
+//   W1  the first write (R-REC-1), W2 the staged writes (allocated after the pause); W3 the Recording read once at the
 //       freeze; W4 a session folder that cannot be written (blocked, a card with no document);
 //   READY1 the trigger arms only once every device's buffer is active again; ONE1 one shot at a time (#281, by design);
 //   DROP1 a device lost mid-session (a camera unplugged) does not hold "not ready";
-//   E1  End with a shot in flight, E2 End in its post-roll: it lands in the session it was hit in (#188; #396 step 90);
-//   E3  a shot dropped before its document gives its allocation back, its number not issued again; E4 End anyway on a
+//   E1  End with a shot in flight: it lands in the session it was hit in (#188; #396 step 90); E2 End in its post-roll,
+//       in the app's order (dropped, then End): nothing left, the session's use let go, the empty session discarded;
+//   E3  a shot dropped before its document leaves nothing: none allocated in its post-roll, its allocation given back
+//       in its analysis, its number not issued again; E4 End anyway on a
 //       session's only shot: nothing left, the session discarded; E5 the library re-pointed with a shot in flight (D7);
 //   LM1 a launch-monitor reading before the join, LM2 after it: the live row names its device at once, before End (#192);
 //   LM3 a camera-less shot that saves nothing, rescued by its reading (the device-only document, with the golfer's
@@ -64,6 +68,7 @@
 //         ctest --test-dir <tree> -R capture_rig -V   (PINPOINT_LOG_STDERR=1 adds the app's log)
 
 #include "../../../Core/tests/isolated_stores.h"
+#include "../../../Core/folder_lock.h"   // T7: another writer holds the session's lock
 
 #include "app_settings.h"
 #include "athlete_controller.h"
@@ -818,10 +823,10 @@ void caseTimingGather(const pinpoint::test::IsolatedStores &iso)
     r.processor->endSessionFolder();
 }
 
-// T5 (#396 step 90): a GUI-thread stall in the post-roll longer than the post-roll (the allocation at the trigger is a
-// write on that thread; a held session lock can wait up to 5 s). The pause runs late, but the window still runs from
-// the trigger + post-roll less 4 s to the trigger + post-roll: it is anchored to the planned pause, from timestamps,
-// so the swing keeps its start. A skip-analysis capture with the stand-in camera, Imu's 1250 ms post-roll, a 2 s stall.
+// T5 (#396 step 90): a GUI-thread stall in the post-roll longer than the post-roll (anything holding that thread; the
+// shot's own allocation, a write that can wait up to the session lock's 5 s, is made after the pause since #425: T7).
+// The pause runs late, but the window still runs from the trigger + post-roll less 4 s to the trigger + post-roll: it
+// is anchored to the planned pause, from timestamps, so the swing keeps its start. A skip-analysis capture with the stand-in camera, Imu's 1250 ms post-roll, a 2 s stall.
 void caseTimingStalledPostRoll(const pinpoint::test::IsolatedStores &iso)
 {
     std::printf("T5 a GUI stall in the post-roll longer than the post-roll\n");
@@ -925,8 +930,8 @@ std::unique_ptr<Rig> cameraRig(const pinpoint::test::IsolatedStores &iso, const 
 }
 
 // W1 the first write (R-REC-1) and W2 the staged writes, on the ordinary path (the analysis runs, and fails on the
-// stand-in's frames). The swing is allocated at its trigger (#396 step 90): its folder is there, empty, in its
-// post-roll and through its analysis; the export comes after the analysis; its media are written before its document;
+// stand-in's frames). The swing is allocated after its pause (#425): no folder in its post-roll; its folder is there,
+// empty, at the freeze and through its analysis; the export comes after the analysis; its media are written before its document;
 // the document is written once, at the join, and announced (EVT-01) before the terminal statement; and End does not
 // rewrite it.
 void caseWrites(const pinpoint::test::IsolatedStores &iso)
@@ -936,12 +941,13 @@ void caseWrites(const pinpoint::test::IsolatedStores &iso)
     if (!r) return;
     const QString session = r->processor->activeSessionDir();
     const pinpoint::SessionId running = r->processor->openSession() ? r->processor->openSession()->id() : pinpoint::SessionId();
-    bool allocatedInPostRoll = false, emptyAtFreeze = false, exportedAtFreeze = true, documentAtMedia = true,
+    bool folderInPostRoll = true, inPostRoll = false, emptyAtFreeze = false, exportedAtFreeze = true, documentAtMedia = true,
          mediaAtMedia = false;
     const QString swingDir = session + QStringLiteral("/swing_0001");
     // 100 ms into the manual swing's 500 ms post-roll.
     QTimer::singleShot(100, r->processor.get(), [&] {
-        allocatedInPostRoll = r->processor->stateName() == QStringLiteral("postroll") && QFileInfo(swingDir).isDir();
+        inPostRoll       = r->processor->stateName() == QStringLiteral("postroll");
+        folderInPostRoll = QFileInfo(swingDir).isDir();
     });
     QObject::connect(r->processor.get(), &ShotProcessor::stateChanged, r->processor.get(), [&] {
         if (r->processor->stateName() == QStringLiteral("processing")) {
@@ -957,7 +963,7 @@ void caseWrites(const pinpoint::test::IsolatedStores &iso)
     });
     const bool idle = r->swing();
     check(idle, "the shot runs to its end");
-    check(allocatedInPostRoll, "W2 the shot is allocated at its trigger: its swing folder is there in its post-roll");
+    check(inPostRoll && !folderInPostRoll, "W2 the shot is allocated after its pause (#425): no swing folder in its post-roll");
     check(emptyAtFreeze && !exportedAtFreeze, "W2 at the freeze its folder is still empty, and the export not started");
     check(r->events.indexOf(QStringLiteral("analysisFailed")) >= 0
               && r->events.indexOf(QStringLiteral("analysisFailed")) < r->events.indexOf(QStringLiteral("mediaSaved")),
@@ -1162,7 +1168,7 @@ bool libraryTrashEmpty(const Rig &r)
                                                  QDirIterator::Subdirectories).hasNext() == false;
 }
 
-// ── The shot exists from its trigger (#396 step 90; #188) ─────────────────────────────────────────────────────
+// ── The shot's session is bound at its trigger (#396 step 90; #188), its allocation made after its pause (#425) ──
 
 // The swing folders of the session at `folder` (not the trash's), sorted.
 QStringList swingFoldersIn(const QString &folder)
@@ -1202,31 +1208,53 @@ void caseEndInFlight(const pinpoint::test::IsolatedStores &iso)
     check(libraryTrashEmpty(*r) && documentsIn(session).size() == 1, "E1 that session is kept, holding it: nothing discarded");
 }
 
-// E2 (#188, just before End; was expected to fail): End pressed in the swing's post-roll. As E1, it lands in its own
-// session.
+// E2 (#188; #425): End pressed in the swing's post-roll, in the app's order (AppState::endSession): a shot still saving
+// is settled first (dropSavingShot: before its analysis is done, dropped), then the session's End. The shot is not yet
+// allocated in its post-roll (#425: allocated after the pause), so the drop leaves no swing folder and lets go of the
+// session's use, and the session, empty, is discarded as before (DEC-93), as E4's is.
 void caseEndInPostRoll(const pinpoint::test::IsolatedStores &iso)
 {
-    std::printf("E2 End in the swing's post-roll (#188)\n");
+    std::printf("E2 End in the swing's post-roll, in the app's order: the shot dropped, then End (#188; #425)\n");
     auto r = cameraRig(iso, QStringLiteral("x188b"));
     if (!r) return;
     const QString session = r->processor->activeSessionDir();
-    const pinpoint::SessionId running = r->processor->openSession() ? r->processor->openSession()->id() : pinpoint::SessionId();
-    QTimer::singleShot(100, r->processor.get(), [&] { r->processor->endSessionFolder(); });   // 100 ms after the trigger
+    const QPointer<pinpoint::Session> running = r->processor->openSession();
+    const int usesBefore = running ? running->uses() : -1;
+    int usesInPostRoll = -1, usesAfterDrop = -1, dropped = 0;
+    bool folderInPostRoll = true, inPostRoll = false;
+    QObject::connect(r->processor.get(), &ShotProcessor::shotDropped, r->processor.get(), [&] { ++dropped; });
+    QTimer::singleShot(100, r->processor.get(), [&] {   // 100 ms after the trigger
+        inPostRoll       = r->processor->stateName() == QStringLiteral("postroll");
+        folderInPostRoll = !swingFoldersIn(session).isEmpty();
+        usesInPostRoll   = running ? running->uses() : -1;
+        r->processor->settleSavingShot();   // AppState::endSession's dropSavingShot, first
+        usesAfterDrop    = running ? running->uses() : -1;
+        r->processor->endSessionFolder();   // then the session's End
+    });
     const bool idle = r->swing();
-    const QStringList all = swingDocuments(r->library);
-    const pinpoint::SessionId landed = r->announcedShots.isEmpty() ? pinpoint::SessionId() : r->announcedShots.front().session();
-    check(idle && !running.isNull() && all.size() == 1 && r->announcedShots.size() == 1,
-          "E2 the shot ran to its end, and one document was written and announced");
-    check(landed == running && libraryTrashEmpty(*r) && documentsIn(session).size() == 1,
-          "E2 it lands in the session that was running, which is kept");
+    r->cameraManager->applyCaptureIntent();   // the caller owns the buffer after a drop (as End's stops do)
+    bool anySwingFolder = false;
+    for (QDirIterator it(r->library, { QStringLiteral("swing_*") }, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden,
+                         QDirIterator::Subdirectories); it.hasNext(); it.next())
+        anySwingFolder = true;
+    check(idle && inPostRoll && usesBefore >= 0, "E2 the shot was taken, and End came in its post-roll");
+    check(!folderInPostRoll, "E2 no swing folder is made in the post-roll: the shot is allocated after its pause");
+    check(usesInPostRoll == usesBefore + 1 && usesAfterDrop == usesBefore,
+          QStringLiteral("E2 the shot held a use on its session in the post-roll (%1 → %2), and the drop let it go (%3)")
+              .arg(usesBefore).arg(usesInPostRoll).arg(usesAfterDrop));
+    check(dropped == 1 && swingDocuments(r->library).isEmpty() && r->announced == 0 && !anySwingFolder,
+          "E2 the shot is dropped (told once), and nothing of it is left: no document, no swing folder");
+    check(!QFileInfo::exists(session) && !libraryTrashEmpty(*r),
+          "E2 the session, empty, is discarded to the library's trash, as before (DEC-93)");
 }
 
-// E3: a shot dropped before its document (a quit, or End anyway before its analysis is done: finishNowBlocking) gives its allocation
-// back, in its post-roll and in its analysis: no folder is left for it, and its number is never issued again (DEC-91).
-// The shots either side are saved as swing 1 and swing 4.
+// E3: a shot dropped before its document (a quit, or End anyway before its analysis is done: finishNowBlocking) leaves
+// nothing. In its post-roll it is not yet allocated (#425: allocated after the pause): no folder is made, it takes no
+// number, and it lets go of its session's use. In its analysis it gives its allocation back: its folder is gone, and its
+// number is never issued again (DEC-91). The shots either side are saved as swing 1 and swing 3.
 void caseDroppedShotWithdrawn(const pinpoint::test::IsolatedStores &iso)
 {
-    std::printf("E3 a shot dropped before its document gives its allocation back\n");
+    std::printf("E3 a shot dropped before its document leaves nothing\n");
     auto r = cameraRig(iso, QStringLiteral("e3"));
     if (!r) return;
     const QString session = r->processor->activeSessionDir();
@@ -1234,13 +1262,23 @@ void caseDroppedShotWithdrawn(const pinpoint::test::IsolatedStores &iso)
     check(r->swing() && documentsIn(session).size() == 1, "E3 the first shot is saved");
 
     check(armed(), "E3 armed before the second shot");
+    const QPointer<pinpoint::Session> running = r->processor->openSession();
+    const int usesBefore = running ? running->uses() : -1;
+    int usesInPostRoll = -1;
+    bool sawFolder2 = true, inPostRoll = false;
+    QTimer::singleShot(50, r->processor.get(), [&] {
+        inPostRoll     = r->processor->stateName() == QStringLiteral("postroll");
+        sawFolder2     = QFileInfo(session + QStringLiteral("/swing_0002")).isDir();
+        usesInPostRoll = running ? running->uses() : -1;
+    });
     QTimer::singleShot(100, r->processor.get(), [&] { r->processor->finishNowBlocking(); });   // in its post-roll
-    bool sawFolder2 = false;
-    QTimer::singleShot(50, r->processor.get(), [&] { sawFolder2 = QFileInfo(session + QStringLiteral("/swing_0002")).isDir(); });
     r->swing();
     r->cameraManager->applyCaptureIntent();   // the caller owns the buffer after a drop (as setSelected does)
-    check(sawFolder2 && !QFileInfo::exists(session + QStringLiteral("/swing_0002")),
-          "E3 dropped in its post-roll: its folder was made at the trigger, and is gone");
+    check(inPostRoll && !sawFolder2 && swingFoldersIn(session) == QStringList({ "swing_0001" }),
+          "E3 dropped in its post-roll: no folder was made for it (allocated after the pause), and none is left");
+    check(usesBefore >= 0 && usesInPostRoll == usesBefore + 1 && running && running->uses() == usesBefore,
+          QStringLiteral("E3 …and it held a use on its session in the post-roll (%1 → %2), let go by the drop (%3)")
+              .arg(usesBefore).arg(usesInPostRoll).arg(running ? running->uses() : -1));
 
     check(armed(), "E3 armed before the third shot");
     bool dropped = false;
@@ -1253,14 +1291,15 @@ void caseDroppedShotWithdrawn(const pinpoint::test::IsolatedStores &iso)
     r->swing();
     QObject::disconnect(c);
     r->cameraManager->applyCaptureIntent();
-    check(dropped && !QFileInfo::exists(session + QStringLiteral("/swing_0003")),
-          "E3 dropped in its analysis: its folder is gone");
+    check(dropped && !QFileInfo::exists(session + QStringLiteral("/swing_0002")),
+          "E3 dropped in its analysis: its folder (swing 2) is gone");
 
     check(armed(), "E3 armed before the fourth shot");
     check(r->swing(), "E3 the fourth shot runs to its end");
     const QStringList folders = swingFoldersIn(session);
-    check(folders == QStringList({ "swing_0001", "swing_0004" }) && documentsIn(session).size() == 2,
-          "E3 two shots saved, as swing 1 and swing 4: the dropped ones' numbers are not issued again: "
+    check(folders == QStringList({ "swing_0001", "swing_0003" }) && documentsIn(session).size() == 2,
+          "E3 two shots saved, as swing 1 and swing 3: the post-roll drop took no number, the analysis drop's is not "
+          "issued again: "
               + folders.join(QStringLiteral(", ")));
     check(r->announcedShots.size() == 2, "E3 only the saved shots are announced (EVT-01)");
     r->processor->endSessionFolder();
@@ -1612,7 +1651,7 @@ DeviceOnlyDoc deviceOnlyDocAt(const QString &dir)
 }
 
 // LM3 and LM4 (#396 step 92; hand-off (1) of step 91): a camera-less shot that saves nothing, rescued by its reading.
-// Its Shot, allocated at the trigger, gets its first document from the reading: the device-only Recording, in the folder
+// Its Shot, allocated after its pause, gets its first document from the reading: the device-only Recording, in the folder
 // it was allocated, naming the golfer and the golfer's handedness; announced once (EVT-01), the card becoming its
 // Shot's row. LM3: the reading before the join (the shot is saved after all: shotOutcome says so). LM4: after it (the
 // shot was said not saved; the reading saves it), and once more after End.
@@ -1734,6 +1773,80 @@ void caseClubIsTheShots(const pinpoint::test::IsolatedStores &iso)
     check(type == grf, QStringLiteral("LM7 …and the session type it was hit in: %1 (GRF is %2)").arg(type).arg(grf));
 }
 
+// T7 (#425): a slow allocation does not make the pause late. The session's lock is held by another writer (another
+// thread's FolderLock: a second writer, as the other machine or a tool is) for 2 s from just before the trigger, so the
+// shot's allocation waits for it. The allocation is made after the pause, so the pause runs at the trigger + the manual
+// post-roll (500 ms) however long the allocation takes; the shot is still allocated in the session it was hit in, when
+// the lock is let go. And it carries its trigger's facts, not the app's at the allocation: the club, changed in the
+// post-roll (before the allocation), does not reach it. A camera-less shot that saves nothing, rescued by its reading,
+// so its device-only document records the club and the session type the Shot carries from its trigger (as LM7).
+void caseSlowAllocation(const pinpoint::test::IsolatedStores &iso)
+{
+    std::printf("T7 a slow allocation (the session's lock held by another writer) does not make the pause late\n");
+    Rig r(iso, QStringLiteral("t7"));
+    r.appSettings.setAutoReplayAfterCapture(false);
+    r.start();
+    r.nothingCaptured();
+    const QString session = r.processor->activeSessionDir();
+    const pinpoint::SessionId running = r.processor->openSession() ? r.processor->openSession()->id() : pinpoint::SessionId();
+    r.sessionController->setActiveClub(QStringLiteral("7 IRON"));
+    const int grf = static_cast<int>(SessionController::Type::Grf);
+
+    // When the buffer is paused (CameraManager::pauseBuffer emits bufferStateChanged at once), on the wall clock.
+    qint64 pauseWallMs = -1;
+    QObject::connect(r.cameraManager.get(), &CameraManager::bufferStateChanged, r.processor.get(), [&] {
+        if (pauseWallMs < 0 && r.eventBuffer.state() == pinpoint::BufferState::Paused)
+            pauseWallMs = QDateTime::currentMSecsSinceEpoch();
+    });
+    // The club changed 100 ms into the post-roll: after the trigger, before the pause and the allocation.
+    bool clubChangedInPostRoll = false;
+    QTimer::singleShot(100, r.processor.get(), [&] {
+        clubChangedInPostRoll = r.processor->stateName() == QStringLiteral("postroll");
+        r.sessionController->setActiveClub(QStringLiteral("DRIVER"));
+    });
+
+    // The other writer: takes the session's lock, says so, holds it 2 s, lets go.
+    QSemaphore taken;
+    bool heldByOther = false;
+    qint64 releasedWallMs = -1;
+    std::thread other([&] {
+        pinpoint::FolderLock lock(session);
+        heldByOther = lock.lock(1000) == pinpoint::FolderLock::Result::Acquired;
+        taken.release();
+        if (!heldByOther) return;
+        QThread::msleep(2000);
+        releasedWallMs = QDateTime::currentMSecsSinceEpoch();
+        lock.unlock();
+    });
+    taken.acquire();
+    const bool took = r.trigger(300, grf);   // Manual: 500 ms post-roll
+    const bool idle = r.idle();
+    other.join();
+
+    const qint64 pauseAfterMs  = pauseWallMs - r.lastTriggerWallMs;
+    const qint64 lateMs        = pauseAfterMs - 500;
+    const pinpoint::ShotRef shot = r.processor->lastShot();
+    std::printf("    the lock let go %lld ms after the trigger; the pause ran %lld ms after it (%lld ms past the planned "
+                "pause); the shot: %s\n",
+                static_cast<long long>(releasedWallMs - r.lastTriggerWallMs), static_cast<long long>(pauseAfterMs),
+                static_cast<long long>(lateMs), qPrintable(shot.toString()));
+    check(heldByOther && took && idle && pauseWallMs > 0, "T7 the other writer held the session's lock; the shot ran to its end");
+    check(lateMs < 150, QStringLiteral("T7 the pause ran on time, %1 ms past the planned pause (the trigger + 500 ms), "
+                                       "with the allocation waiting on the lock").arg(lateMs));
+    check(!shot.isNull() && shot.session() == running && shot.swingNumber() == 1
+              && QFileInfo(session + QStringLiteral("/swing_0001")).isDir(),
+          "T7 the shot is still allocated, once the lock is let go: swing 1 of the session it was hit in");
+    check(clubChangedInPostRoll, "T7 the club was changed to the driver in the post-roll");
+    Rig::deliver(rigReading(QStringLiteral("t7")));
+    const QJsonObject root = pinpoint::SwingStore::load(session + QStringLiteral("/swing_0001"));
+    const QString club = root[QStringLiteral("review")].toObject()[QStringLiteral("club")].toString();
+    const int type = root[QStringLiteral("capture")].toObject()[QStringLiteral("sessionType")].toInt(-99);
+    check(!root.isEmpty() && club == QStringLiteral("7 IRON") && type == grf,
+          QStringLiteral("T7 the shot carries its trigger's facts: the club \"%1\" (the 7 iron), the session type %2 (GRF is %3)")
+              .arg(club).arg(type).arg(grf));
+    r.processor->endSessionFolder();
+}
+
 // LM5 (#396 step 92; hand-off (2) of step 91): a dropped shot's reading. "End anyway" in the post-roll drops the shot,
 // as the golfer chose, so nothing of it is saved: a reading parked for it is let go, one that comes after the drop is
 // absorbed, neither is written, and no missed-swing notice is raised for it. The next shot pairs with its own reading.
@@ -1753,7 +1866,7 @@ void caseDroppedShotsReading(const pinpoint::test::IsolatedStores &iso)
     r.processor->finishNowBlocking();   // End anyway in its post-roll (settleSavingShot before the analysis)
     r.cameraManager->applyCaptureIntent();
     check(!QFileInfo::exists(session + QStringLiteral("/swing_0001")) && r.readingsApplied == 0 && r.deviceOnlySaved == 0,
-          "LM5 dropped with its reading parked: its folder is gone, nothing written");
+          "LM5 dropped with its reading parked: no folder for it, nothing written");
 
     // The drop first, the reading after it: its contact time inside the dropped shot's busy span.
     check(armed() && r.trigger(), "LM5 the second shot is taken");
@@ -1766,11 +1879,12 @@ void caseDroppedShotsReading(const pinpoint::test::IsolatedStores &iso)
     check(r.notices.countOf(QString::fromLatin1(MissedSwingNotice::kId)) == 0,
           "LM5 …and no missed-swing notice for the shot the golfer dropped");
 
-    // The next shot pairs with its own reading: rescued into its own folder.
+    // The next shot pairs with its own reading: rescued into its own folder. Swing 1: the two shots dropped in their
+    // post-roll were never allocated, so they took no number (#425: allocated after the pause).
     check(armed() && r.trigger(), "LM5 the third shot is taken");
     Rig::deliver(rigReading(QStringLiteral("x3")));
     check(r.idle(), "LM5 the third shot runs to its end");
-    const QString dir3 = session + QStringLiteral("/swing_0003");
+    const QString dir3 = session + QStringLiteral("/swing_0001");
     const QJsonObject root = pinpoint::SwingStore::load(dir3);
     check(root[QStringLiteral("launchMonitor")].toObject()[QStringLiteral("deviceShotId")].toString() == QStringLiteral("x3"),
           "LM5 the next shot gets its own reading, not the dropped ones'");
@@ -2192,6 +2306,16 @@ int main(int argc, char **argv)
         return g_fail ? 1 : 0;
     }
 
+    if (args.contains(QStringLiteral("--issue425"))) {   // #425's cases alone: the allocation after the pause
+        registerStandInCamera();
+        caseSlowAllocation(iso);
+        caseWrites(iso);
+        caseEndInPostRoll(iso);
+        caseDroppedShotWithdrawn(iso);
+        std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "PASSED", g_fail);
+        return g_fail ? 1 : 0;
+    }
+
     if (args.contains(QStringLiteral("--step91"))) {   // a quick run of #396 step 91's cases alone
         registerStandInCamera();
         caseDeviceChangeMidShot(iso);
@@ -2212,6 +2336,7 @@ int main(int argc, char **argv)
     caseTimingPostRoll(iso);
     caseTimingGather(iso);
     caseTimingStalledPostRoll(iso);
+    caseSlowAllocation(iso);
     caseTimingDeadline(iso);
     caseWrites(iso);
     caseFrozenRecording(iso);

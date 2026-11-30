@@ -152,7 +152,7 @@ public:
     // document records them (ShotTriggerFacts; #396 step 92).
     Shot       *addShot(recording::ShotKind kind, SwingAllocation *allocation, const ShotTriggerFacts &trigger = {});
     WriteResult trashShot(const ShotRef &ref, QString *where = nullptr);
-    // AN ALLOCATION WITHDRAWN (#396 step 90; LC-SHOT): a shot allocated at its trigger and dropped before anything of it
+    // AN ALLOCATION WITHDRAWN (#396 step 90; LC-SHOT): a shot allocated (at its pause, #425) and dropped before anything of it
     // was written. Refused for a shot whose document was announced (EVT-01: trash it instead). Its folder goes only
     // while it is empty (SessionRepository::withdrawSwing; one that holds anything is kept, and the result says so);
     // its number stays issued (DEC-91). No event: the shot was never announced. The Shot leaves the collection and is

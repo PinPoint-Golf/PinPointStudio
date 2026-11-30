@@ -81,7 +81,7 @@ struct WriteResult {
 
 
 // WHAT A SHOT CARRIED AT ITS TRIGGER (#396 step 92): the club the golfer had declared and the session's type, as the
-// capture service read them when the shot was allocated (Session::addShot). Kept by the Shot, in memory, until its
+// capture service read them at the trigger and handed them to the allocation after the pause (Session::addShot; #425). Kept by the Shot, in memory, until its
 // document records them: the device-only document a late reading writes takes them from here, never from the app's
 // state when the reading lands (the shot owns its facts). sessionType is SessionController's type (-1: unknown).
 // And THE RIG AS IT WAS AT THE TRIGGER (#379 step 15; rig_design.md §4.5): the whole rig state and its RigRef, read once

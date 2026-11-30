@@ -540,8 +540,9 @@ private:
     // writer then asks the service for them alone.
     std::optional<pinpoint::analysis::IntegrityVerdicts> m_integrity;
     QString m_swingDir;          // cached from the export job for the join
-    // THE SHOT'S ALLOCATION, MADE AT ITS TRIGGER (#396 step 90): its number, folder and names in the session it was hit
-    // in (m_shotSession). The export writes into it; a drop before the document gives it back (withdrawDroppedShot).
+    // THE SHOT'S ALLOCATION, MADE AFTER THE PAUSE (#425; allocateShot, from beginGather): its number, folder and names in
+    // the session it was hit in (m_shotSession, bound at its trigger: #396 step 90). Empty in the post-roll. The export
+    // writes into it; a drop before the document gives it back (withdrawDroppedShot).
     // m_shot and m_allocResult (below) are its ShotRef and result; the folder and the two names are kept beside them.
     QString m_allocFolder;          // absolute; empty when the allocation failed or was given back
     QString m_allocName;            // "swing_0007"
@@ -551,7 +552,8 @@ private:
     bool    allocated() const { return !m_shot.isNull() && !m_allocFolder.isEmpty() && m_allocResult.ok(); }
     void    clearAllocation() { m_allocFolder.clear(); m_allocName.clear(); m_allocSessionFolder.clear(); }
     bool    m_shotSessionHeld = false;   // a use held on m_shotSession while the shot is in flight (Session::addUse)
-    void    allocateAtTrigger();
+    void    bindShotSession();   // at the trigger: the session, its use, the trigger's facts
+    void    allocateShot();      // after the pause: Session::addShot in that session, with those facts (#425)
     void    withdrawDroppedShot();
     // A first document its Session announced (EVT-01): the join's, or the launch monitor's device-only one written
     // through the Shot (#396 step 92). This shot's then counts as landed (its terminal statement says saved, and a
@@ -590,7 +592,9 @@ private:
     // The shot's first-write half last started (#379 step 15): a teardown waits on it even with the Shot gone, since its
     // worker borrows the window (CaptureWait).
     pinpoint::CaptureWait        m_captureWait;
-    QPointer<pinpoint::Session>  m_shotSession;         // the Session the shot was hit in: bound and added to at its trigger
+    QPointer<pinpoint::Session>  m_shotSession;         // the Session the shot was hit in: bound at its trigger, added to after the pause
+    pinpoint::SessionId          m_shotSessionId;       // its id as captureSession() gave it at the trigger (null: none could be started)
+    pinpoint::ShotTriggerFacts   m_triggerFacts;        // what the shot carries from its trigger, handed to its allocation
     pinpoint::SessionId m_openSession;     // null: none
     QString m_openSessionDir;              // its folder, as the repository spells it
     QString m_openLibraryKey;              // the library (cleaned) it was started in, for D7
