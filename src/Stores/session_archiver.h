@@ -218,14 +218,15 @@ public:
     // `as` and `owner` (the store's jobs: SessionStore::archiveJob, restoreJob): the Session's own id and its athlete. The run
     // names the folder as that Session does (openSession's `owner`), and refuses, before anything moves, a folder it names
     // otherwise — every Shot's command refuses a swing that is not its own (the whole identity: phase 5).
-    static SessionArchiveResult archiveInOwnRun(const QString &sessionDir, const SessionArchiveOptions &options,
+    // `key`: the Session's, forwarded by the job its Session asked for (write_keys.h; a store never makes one).
+    static SessionArchiveResult archiveInOwnRun(SessionWriteKey key, const QString &sessionDir, const SessionArchiveOptions &options,
                                                 const ShotArchiveCommandSet &shots,
                                                 const SessionArchiveProgress &progress = {}, const SessionId &as = {},
                                                 const AthleteId &owner = {});
     // The same for a restore (refactor step 5.6b, moved unchanged from the Archiving tab's restore): SessionRepository::
     // restore in a run of its own. The app's SessionStore::restoreJob runs this; so does the tab, for a folder no Athlete
     // holds.
-    static SessionArchiveResult restoreInOwnRun(const QString &sessionDir, const ShotArchiveCommandSet &shots,
+    static SessionArchiveResult restoreInOwnRun(SessionWriteKey key, const QString &sessionDir, const ShotArchiveCommandSet &shots,
                                                 const SessionArchiveProgress &progress = {}, const SessionId &as = {},
                                                 const AthleteId &owner = {});
 

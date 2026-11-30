@@ -54,6 +54,7 @@
 
 #include <cstdio>
 #include "../../Core/tests/isolated_stores.h"   // #187: the suite links pp_stores, whose stores read the settings
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 using namespace pinpoint::analysis;
@@ -406,7 +407,7 @@ void testFollowClub()
     };
     SwingStoreRecordingRepository repo(testdoc::shots());   // a test folder is a shot
     bool replaced = false;
-    check(repo.completeCapture(testdoc::ref(dir.path()), reading, followed, &replaced).ok() && replaced,
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(dir.path()), reading, followed, &replaced).ok() && replaced,
           "the launch monitor names a 9 iron: follow-club changes the one club");
 
     const LoadedRecording lr = loadRecording(dir.path());

@@ -125,7 +125,7 @@ class MemoryRepository final : public RigRepository
 {
 public:
     RigLoad load() override { return loaded; }
-    bool    save(const RigId &id, const RigParts &parts) override
+    bool    save(RigWriteKey, const RigId &id, const RigParts &parts) override
     {
         ++saves;
         if (fail) return false;

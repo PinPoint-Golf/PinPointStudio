@@ -191,6 +191,25 @@
 //     string literals only: a name built by concatenation or one in a triple-quoted string is not seen. Its media names
 //     are the store's (<camera>.raw, and the two cameras' <Face-On|DTL>.mp4): a video named for another camera alias is
 //     not seen, nor a stream's file key read another way (a variable key, getattr).
+//   A14 THE WRITE KEYS (the shot-ownership plan's phase 3b; src/DomainModel/write_keys.h). The compiler locks every write
+//       of the four repositories to its owner's key (write_key_lock_test proves it); this pins what the compiler cannot,
+//       over every C++ file under src/ and tools/, tests/ folders included. No allow-list line: the list refuses one.
+//         friends       write_keys.h's friend declarations are exactly `friend Owner;`, `friend struct WriteKeysForTests;`
+//                       and `friend struct WriteKeysForMigrations;`: one more would make keys unseen
+//         tests' key    no product file (outside every tests/ folder) #defines PP_WRITE_KEYS_FOR_TESTS or includes
+//                       write_keys_for_tests.h (its #error is no guard against a file defining the macro first)
+//         migrations    no product file but the four migration files (Stores/library_conversion_store.cpp,
+//                       tools/migrate/backfill_analysis_context.cpp, tools/migrate/migrate_step2.cpp,
+//                       tools/storage/pps_convert_library.cpp) includes migration_write_keys.h, and no file at all
+//                       #defines PP_MIGRATION_WRITE_KEYS (it comes only from their CMake lines). Step 3.0 deletes them.
+//         CMake         both macros are defined only where they are today, each named by its file, its command and
+//                       that command's first argument (the target, or the source file): PP_WRITE_KEYS_FOR_TESTS by
+//                       pp_add_test, swing_window_parity_test and the lock test's two cases; PP_MIGRATION_WRITE_KEYS on
+//                       the four migration files' targets (and migrate_step2_test, which compiles one) and the lock
+//                       test's control. One more (a product target, add_compile_definitions, -D in a flags string) fails.
+//     It reads #include and #define lines, comments stripped: a key header reached through another header is the
+//     compiler's to refuse (its #error), not this check's. The CMake check reads every CMakeLists.txt and .cmake file
+//     at the root and under cmake/, src/, tests/ and tools/, # comments stripped.
 //
 //   cmake --build build/tests --target architecture_lint_test -j 6
 //   ctest --test-dir build/tests -R '^architecture_lint_test$' --output-on-failure
@@ -1383,6 +1402,108 @@ QVector<Finding> mediaPathFindings(const Source &s)
     return out;
 }
 
+// ── A14: the write keys (the shot-ownership plan's phase 3b; src/DomainModel/write_keys.h) ──────────────────────
+// write_keys.h's friend declarations, whitespace folded (comments are not code).
+QStringList writeKeyFriends(const Source &s)
+{
+    QStringList out;
+    static const QRegularExpression re(QStringLiteral(R"(\bfriend\b[^;{}]*;)"));
+    for (auto it = re.globalMatch(s.code); it.hasNext();) out << it.next().captured(0).simplified();
+    return out;
+}
+bool writeKeyFriendsExact(QStringList friends)
+{
+    QStringList want{ QStringLiteral("friend Owner;"), QStringLiteral("friend struct WriteKeysForTests;"),
+                      QStringLiteral("friend struct WriteKeysForMigrations;") };
+    friends.sort();
+    want.sort();
+    return friends == want;
+}
+// The four migration files (R-REC-1; step 3.0 deletes them), spelt as the lint names files: under src/ without "src/",
+// under tools/ with "tools/".
+bool isMigrationKeyFile(const QString &rel)
+{
+    static const QStringList f{ QStringLiteral("Stores/library_conversion_store.cpp"),
+                                QStringLiteral("tools/migrate/backfill_analysis_context.cpp"),
+                                QStringLiteral("tools/migrate/migrate_step2.cpp"),
+                                QStringLiteral("tools/storage/pps_convert_library.cpp") };
+    return f.contains(rel);
+}
+// One file's key findings. `product`: a file outside every tests/ folder.
+QVector<Finding> writeKeyFindings(const Source &s, bool product)
+{
+    QVector<Finding> out;
+    static const QRegularExpression testDefine(QStringLiteral(R"(^\s*#\s*define\s+PP_WRITE_KEYS_FOR_TESTS\b)"));
+    static const QRegularExpression testInclude(QStringLiteral(R"(^\s*#\s*include\s*[<"][^">]*\bwrite_keys_for_tests\.h[">])"));
+    static const QRegularExpression migDefine(QStringLiteral(R"(^\s*#\s*define\s+PP_MIGRATION_WRITE_KEYS\b)"));
+    static const QRegularExpression migInclude(QStringLiteral(R"(^\s*#\s*include\s*[<"][^">]*\bmigration_write_keys\.h[">])"));
+    for (int i = 0; i < s.litLines.size(); ++i) {
+        const QString &l = s.litLines.at(i);
+        if (product && testDefine.match(l).hasMatch())
+            out.append({ QStringLiteral("A14"), i + 1, QStringLiteral("defines PP_WRITE_KEYS_FOR_TESTS: only a test target may") });
+        if (product && testInclude.match(l).hasMatch())
+            out.append({ QStringLiteral("A14"), i + 1, QStringLiteral("includes write_keys_for_tests.h: the tests' keys are for tests only") });
+        if (migDefine.match(l).hasMatch())
+            out.append({ QStringLiteral("A14"), i + 1,
+                         QStringLiteral("defines PP_MIGRATION_WRITE_KEYS: it comes only from the migration files' CMake lines") });
+        if (product && !isMigrationKeyFile(s.rel) && migInclude.match(l).hasMatch())
+            out.append({ QStringLiteral("A14"), i + 1,
+                         QStringLiteral("includes migration_write_keys.h: only the four migration files may") });
+    }
+    return out;
+}
+// Where a CMake file defines a key's macro: one "file|command|first argument" per mention, # comments stripped (the
+// command lower-cased; "?" for a first argument that is the macro itself, as add_compile_definitions(MACRO) has).
+QStringList keyMacroDefinitions(const QString &rel, const QString &text, const QString &macro)
+{
+    QString code;
+    for (const QString &line : text.split(QLatin1Char('\n'))) {
+        const int hash = line.indexOf(QLatin1Char('#'));
+        code += (hash < 0 ? line : line.left(hash)) + QLatin1Char('\n');
+    }
+    // The macro alone, or after -D or /D in a flags string; not a longer name.
+    const QRegularExpression re(QStringLiteral("(?:(?<=[-/]D)|(?<![A-Za-z0-9_]))%1(?![A-Za-z0-9_])").arg(macro));
+    QStringList out;
+    for (auto it = re.globalMatch(code); it.hasNext();) {
+        const int at    = it.next().capturedStart();
+        int       depth = 0, open = -1;
+        for (int i = at - 1; i >= 0 && open < 0; --i) {
+            if (code.at(i) == QLatin1Char(')')) ++depth;
+            else if (code.at(i) == QLatin1Char('(')) {
+                if (depth == 0) open = i;
+                else --depth;
+            }
+        }
+        QString command = QStringLiteral("?"), first = QStringLiteral("?");
+        if (open >= 0) {
+            int j = open - 1;
+            while (j >= 0 && code.at(j).isSpace()) --j;
+            const int end = j + 1;
+            while (j >= 0 && (code.at(j).isLetterOrNumber() || code.at(j) == QLatin1Char('_'))) --j;
+            if (end > j + 1) command = code.mid(j + 1, end - j - 1).toLower();
+            const QStringList args = code.mid(open + 1, at - open - 1).simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            if (!args.isEmpty()) first = args.first();
+        }
+        out << QStringLiteral("%1|%2|%3").arg(rel, command, first);
+    }
+    return out;
+}
+// The CMake lines each key's macro may come from, and no others (step 3.0 deletes the migrations' with them).
+QStringList wantedKeyMacroDefinitions(const QString &macro)
+{
+    if (macro == QLatin1String("PP_WRITE_KEYS_FOR_TESTS"))
+        return { QStringLiteral("tests/cmake/PinPointTests.cmake|target_compile_definitions|${name}"),   // pp_add_test
+                 QStringLiteral("CMakeLists.txt|target_compile_definitions|swing_window_parity_test"),
+                 QStringLiteral("src/Analysis/tests/CMakeLists.txt|target_compile_definitions|wk_case_0"),
+                 QStringLiteral("src/Analysis/tests/CMakeLists.txt|target_compile_definitions|wk_case_5") };
+    return { QStringLiteral("CMakeLists.txt|target_compile_definitions|pps_convert_library"),
+             QStringLiteral("CMakeLists.txt|target_compile_definitions|backfill_analysis_context"),
+             QStringLiteral("CMakeLists.txt|target_compile_definitions|pps_migrate_step2"),
+             QStringLiteral("cmake/rings/stores/CMakeLists.txt|set_source_files_properties|${_st}/library_conversion_store.cpp"),
+             QStringLiteral("src/Analysis/tests/CMakeLists.txt|pp_add_test|migrate_step2_test"),
+             QStringLiteral("src/Analysis/tests/CMakeLists.txt|target_compile_definitions|wk_case_0") };
+}
+
 // ── Fixtures: every rule must still bite ───────────────────────────────────────────────────────
 void selfTest()
 {
@@ -1714,6 +1835,55 @@ void selfTest()
               && !mayCallMediaPath(QStringLiteral("Gui/shot/disk_replay_source.cpp")),
           QStringLiteral("A13 media lock: catches a call of mediaPath (Python tools only: pps_swingdoc alone may); passes a "
                          "comment, a string and a longer name"));
+
+    // A14: the write keys' pins bite, and pass what they are not for.
+    {
+        const QString keys = QStringLiteral("template <class Owner>\nclass WriteKey\n{\n    WriteKey() {}\n    friend Owner;\n"
+                                            "    friend  struct WriteKeysForTests;\n    friend struct WriteKeysForMigrations;\n};\n"
+                                            "// friend class SessionStore; in a comment is no friend\n");
+        const QString more  = keys + QStringLiteral("class Other { friend class SessionStore; };\n");
+        QString       fewer = keys;
+        fewer.replace(QStringLiteral("    friend struct WriteKeysForMigrations;\n"), QString());
+        const auto friendsOf = [](const QString &text) {
+            return writeKeyFriends(makeSource(QStringLiteral("DomainModel/write_keys.h"), text));
+        };
+        check(writeKeyFriendsExact(friendsOf(keys)) && !writeKeyFriendsExact(friendsOf(more)) && !writeKeyFriendsExact(friendsOf(fewer)),
+              QStringLiteral("A14 friends: exactly Owner, WriteKeysForTests and WriteKeysForMigrations (a comment is none); one "
+                             "more, or one fewer, fails"));
+        const QString testKeys = QStringLiteral("#define PP_WRITE_KEYS_FOR_TESTS\n#include \"../DomainModel/tests/write_keys_for_tests.h\"\n"
+                                                "#  include <write_keys_for_tests.h>\n// #include \"write_keys_for_tests.h\" in a comment\n"
+                                                "auto s = \"write_keys_for_tests.h\";\n#define PP_WRITE_KEYS_FOR_TESTS_TOO 1\n");
+        check(writeKeyFindings(makeSource(QStringLiteral("Gui/shot/x.cpp"), testKeys), true).size() == 3
+              && writeKeyFindings(makeSource(QStringLiteral("Gui/tests/x_test.cpp"), testKeys), false).isEmpty(),
+              QStringLiteral("A14 the tests' key: catches a product file defining PP_WRITE_KEYS_FOR_TESTS or including "
+                             "write_keys_for_tests.h; passes a comment, a string, a longer macro and a test file"));
+        const QString migInclude = QStringLiteral("#include \"../DomainModel/migration_write_keys.h\"\n");
+        const QString migDefine  = QStringLiteral("#define PP_MIGRATION_WRITE_KEYS\n");
+        check(writeKeyFindings(makeSource(QStringLiteral("Gui/settings/x.cpp"), migInclude), true).size() == 1
+              && writeKeyFindings(makeSource(QStringLiteral("Stores/library_conversion_store.cpp"), migInclude), true).isEmpty()
+              && writeKeyFindings(makeSource(QStringLiteral("tools/migrate/migrate_step2.cpp"), migInclude), true).isEmpty()
+              && writeKeyFindings(makeSource(QStringLiteral("tools/storage/pps_convert_library.cpp"), migDefine), true).size() == 1
+              && writeKeyFindings(makeSource(QStringLiteral("Gui/tests/x_test.cpp"), migDefine), false).size() == 1,
+              QStringLiteral("A14 the migration key: catches its header in a product file that is not one of the four, and "
+                             "PP_MIGRATION_WRITE_KEYS defined in any source, a migration file's and a test's too"));
+        const QString macro    = QStringLiteral("PP_WRITE_KEYS_FOR_TESTS");
+        const QString legal    = QStringLiteral("function(pp_add_test name)\n    target_compile_definitions(${name} PRIVATE\n"
+                                                "        PP_WRITE_KEYS_FOR_TESTS)\nendfunction()\n"
+                                                "# target_compile_definitions(PinPointStudio PRIVATE PP_WRITE_KEYS_FOR_TESTS) in a comment\n"
+                                                "set(OTHER PP_WRITE_KEYS_FOR_TESTS_TOO)\n");
+        const QString bypasses = QStringLiteral("target_compile_definitions(PinPointStudio PRIVATE PP_WRITE_KEYS_FOR_TESTS)\n"
+                                                "add_compile_definitions(PP_WRITE_KEYS_FOR_TESTS)\n"
+                                                "set(CMAKE_CXX_FLAGS \"${CMAKE_CXX_FLAGS} -DPP_WRITE_KEYS_FOR_TESTS\")\n");
+        const QStringList found = keyMacroDefinitions(QStringLiteral("CMakeLists.txt"), bypasses, macro);
+        check(keyMacroDefinitions(QStringLiteral("tests/cmake/PinPointTests.cmake"), legal, macro)
+                      == QStringList{ QStringLiteral("tests/cmake/PinPointTests.cmake|target_compile_definitions|${name}") }
+                  && found == QStringList{ QStringLiteral("CMakeLists.txt|target_compile_definitions|PinPointStudio"),
+                                           QStringLiteral("CMakeLists.txt|add_compile_definitions|?"),
+                                           QStringLiteral("CMakeLists.txt|set|CMAKE_CXX_FLAGS") }
+                  && !wantedKeyMacroDefinitions(macro).contains(found.first()),
+              QStringLiteral("A14 CMake: names pp_add_test's definition (across lines); catches a product target, "
+                             "add_compile_definitions and -D in a flags string; passes a comment and a longer macro"));
+    }
 }
 
 // ── The allow-list ─────────────────────────────────────────────────────────────────────────────
@@ -2108,6 +2278,84 @@ int main()
             if (!pending.isEmpty())
                 std::printf("      pending: %s\n", qPrintable(pending.join(QStringLiteral(", "))));
         }
+    }
+
+    // A14 (the shot-ownership plan's phase 3b): the write keys. No allow-list line: the list refuses one. Every C++ file
+    // under src/ and tools/, tests/ folders included (a test may use the tests' keys, never define the migrations').
+    {
+        std::printf("\n=== A14 the write keys: the friend list pinned, the tests' and the migrations' keys kept to their files ===\n");
+        static const QStringList keySkip{ QStringLiteral("Testing"), QStringLiteral("third_party"), QStringLiteral("build") };
+        int         read = 0;
+        bool        haveKeys = false;
+        QStringList friends, where;
+        for (int r = 0; r < 2; ++r) {
+            const QString base   = r == 0 ? QStringLiteral(PP_SRC_ROOT) : QStringLiteral(PP_TOOLS_ROOT);
+            const QString prefix = r == 0 ? QString() : QStringLiteral("tools/");
+            QDirIterator  kit(base, QDir::Files, QDirIterator::Subdirectories);
+            while (kit.hasNext()) {
+                const QString     path  = kit.next();
+                const QString     rel   = prefix + QDir(base).relativeFilePath(path);
+                const QStringList parts = rel.split(QLatin1Char('/'));
+                bool              skip  = false;
+                for (const QString &p : parts) skip = skip || keySkip.contains(p);
+                if (skip || !cppExt.contains(QFileInfo(rel).suffix())) continue;
+                QFile f(path);
+                if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+                const Source s = makeSource(rel, QString::fromUtf8(f.readAll()));
+                ++read;
+                if (rel == QLatin1String("DomainModel/write_keys.h")) {
+                    friends  = writeKeyFriends(s);
+                    haveKeys = true;
+                }
+                for (const Finding &fd : writeKeyFindings(s, !parts.contains(QStringLiteral("tests"))))
+                    where << QStringLiteral("%1:%2 %3").arg(rel).arg(fd.line).arg(fd.text);
+            }
+        }
+        check(read > 1000, QStringLiteral("A14 the C++ sources under src/ and tools/, tests/ folders included, were read (%1 files)").arg(read));
+        check(haveKeys && writeKeyFriendsExact(friends),
+              QStringLiteral("A14 write_keys.h's friends are exactly Owner, WriteKeysForTests and WriteKeysForMigrations (found: %1)")
+                  .arg(friends.join(QLatin1Char(' '))));
+        for (const QString &w : where) std::printf("      %s\n", qPrintable(w));
+        check(where.isEmpty(),
+              QStringLiteral("A14 no product file defines PP_WRITE_KEYS_FOR_TESTS or includes write_keys_for_tests.h; only the "
+                             "four migration files include migration_write_keys.h; no file defines PP_MIGRATION_WRITE_KEYS"));
+
+        // The CMake side: each macro defined only where it is today (keyMacroDefinitions, wantedKeyMacroDefinitions).
+        const QString     repo = QDir::cleanPath(QStringLiteral(PP_SRC_ROOT) + QStringLiteral("/.."));
+        QStringList       cmakeFiles{ QStringLiteral("CMakeLists.txt") };
+        for (const char *dir : { "cmake", "src", "tests", "tools" }) {
+            QDirIterator cit(repo + QLatin1Char('/') + QLatin1String(dir), QDir::Files, QDirIterator::Subdirectories);
+            while (cit.hasNext()) {
+                const QString rel   = QDir(repo).relativeFilePath(cit.next());
+                bool          skip  = false;
+                for (const QString &p : rel.split(QLatin1Char('/'))) skip = skip || keySkip.contains(p);
+                const QString name  = QFileInfo(rel).fileName();
+                if (!skip && (name == QLatin1String("CMakeLists.txt") || name.endsWith(QLatin1String(".cmake")))) cmakeFiles << rel;
+            }
+        }
+        QStringList forTests, forMigrations;
+        for (const QString &rel : std::as_const(cmakeFiles)) {
+            QFile f(repo + QLatin1Char('/') + rel);
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+            const QString text = QString::fromUtf8(f.readAll());
+            forTests << keyMacroDefinitions(rel, text, QStringLiteral("PP_WRITE_KEYS_FOR_TESTS"));
+            forMigrations << keyMacroDefinitions(rel, text, QStringLiteral("PP_MIGRATION_WRITE_KEYS"));
+        }
+        const auto pinned = [](QStringList found, const QString &macro) {
+            QStringList want = wantedKeyMacroDefinitions(macro);
+            found.sort();
+            want.sort();
+            if (found != want) std::printf("      %s found: %s\n", qPrintable(macro), qPrintable(found.join(QStringLiteral(", "))));
+            return found == want;
+        };
+        check(cmakeFiles.size() > 30,
+              QStringLiteral("A14 the CMake files at the root and under cmake/, src/, tests/ and tools/ were read (%1 files)").arg(cmakeFiles.size()));
+        check(pinned(forTests, QStringLiteral("PP_WRITE_KEYS_FOR_TESTS")),
+              QStringLiteral("A14 CMake defines PP_WRITE_KEYS_FOR_TESTS only in pp_add_test, swing_window_parity_test and the "
+                             "lock test's cases 0 and 5"));
+        check(pinned(forMigrations, QStringLiteral("PP_MIGRATION_WRITE_KEYS")),
+              QStringLiteral("A14 CMake defines PP_MIGRATION_WRITE_KEYS only on the four migration files (their three tools, "
+                             "migrate_step2_test, library_conversion_store.cpp) and the lock test's control"));
     }
 
     std::printf("\n  A9 read %d includes that cross a context (tools/refactor/context_check.py counts the same on the ruled tags).\n",

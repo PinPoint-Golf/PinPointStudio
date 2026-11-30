@@ -70,6 +70,7 @@
 #include "../../src/Stores/swing_store_repository.h"   // the one door to the swing files
 #include "../../src/Stores/session_store.h"            // what names each swing's ShotRef (step 2.4)
 #include "../../src/Stores/recording_header.h"         // legacyAnalysisContext, backfilledAnalysisContext
+#include "../../src/DomainModel/migration_write_keys.h"   // the migration key (R-REC-1; goes with step 3.0)
 #include "real_path.h"                // realPath: links resolved, junctions too on Windows (#243)
 
 #include <QCoreApplication>
@@ -284,7 +285,7 @@ void visitSwing(RecordingRepository &repo, const QVector<AthleteRecord> &recs, c
         // Ask first (a dry run of the same door), so only a swing that WILL be written is backed up.
         PersistOptions ask;
         ask.dryRun = true;
-        const WriteResult w = repo.backfillAnalysisContext(shot, facts, ask);
+        const WriteResult w = repo.backfillAnalysisContext(pinpoint::WriteKeysForMigrations::shot(), shot, facts, ask);
         if (w.status == WriteResult::Status::Written) {
             QString berr;
             if (!backUp(swingDir, backupRoot, athleteFolder + QLatin1Char('/') + sessionName + QLatin1Char('/') + swing, &berr)) {
@@ -295,7 +296,7 @@ void visitSwing(RecordingRepository &repo, const QVector<AthleteRecord> &recs, c
         }
     }
     const bool jsonEraDoc = SwingStore::info(swingDir).format == SwingStore::Format::Json;
-    const WriteResult w = repo.backfillAnalysisContext(shot, facts, opts);
+    const WriteResult w = repo.backfillAnalysisContext(pinpoint::WriteKeysForMigrations::shot(), shot, facts, opts);
     switch (w.status) {
     case WriteResult::Status::Written:
         ++t.change;

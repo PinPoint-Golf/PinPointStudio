@@ -67,6 +67,7 @@
 #include <map>
 #include <memory>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint::analysis;
 
@@ -1589,7 +1590,7 @@ bool writeWords(const QString &dir, const std::vector<ShotWord> &words)
             e.labelCorrections = QVector<pinpoint::LabelCorrection>{
                 pinpoint::LabelCorrection{ QLatin1String(w.family), QLatin1String(w.from), QLatin1String(w.to) } };
         if (*w.intent) e.shotIntent = QString::fromLatin1(w.intent);
-        if (!recordings.editReview(ref, e).ok()) return false;
+        if (!recordings.editReview(pinpoint::WriteKeysForTests::shot(), ref, e).ok()) return false;
     }
     return true;
 }

@@ -1687,6 +1687,27 @@ set_tests_properties(shot_commands_test PROPERTIES
     ENVIRONMENT "PINPOINT_CORE_PACK=${DIAGRES}/core.json;PINPOINT_CORE_NORMS=${DIAGRES}/norms.json;PINPOINT_CORE_FLIGHT_NORMS=${DIAGRES}/flight_norms.json;PINPOINT_CORE_CONTEXTS=${DIAGRES}/contexts.json;PINPOINT_CORE_SCREENS=${DIAGRES}/screens.json;PINPOINT_CORE_DRILLS=${DIAGRES}/drills.json;PINPOINT_CORE_GATE_WORDS=${DIAGRES}/gate_words.json;PINPOINT_CORE_REFERENCES=${DIAGRES}/references.json")
 
 
+# THE WRITE KEYS' LOCK (the shot-ownership plan's phase 3b; src/DomainModel/write_keys.h): a write round its owner does
+# not compile. Eight cases of src/DomainModel/tests/write_key_lock/cases.cpp, each an object library left out of the
+# default build (EXCLUDE_FROM_ALL), compiled one after another by the test itself: the control (case 0) must compile,
+# each other case must fail to compile for its own reason. Each case compiles a generated one-line wrapper (WK_CASE, then
+# cases.cpp), so no source under src/ is in two libraries; the cases link nothing in-tree, only Qt's headers.
+set(_wk_cases ${SRC}/DomainModel/tests/write_key_lock/cases.cpp)
+foreach(_wk RANGE 0 7)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/wk_case_${_wk}.cpp.in"
+         "#define WK_CASE ${_wk}\n#include \"${_wk_cases}\"\n")
+    configure_file("${CMAKE_CURRENT_BINARY_DIR}/wk_case_${_wk}.cpp.in" "${CMAKE_CURRENT_BINARY_DIR}/wk_case_${_wk}.cpp" COPYONLY)
+    add_library(wk_case_${_wk} OBJECT EXCLUDE_FROM_ALL "${CMAKE_CURRENT_BINARY_DIR}/wk_case_${_wk}.cpp")
+    target_link_libraries(wk_case_${_wk} PRIVATE Qt6::Core Qt6::Gui)
+    target_include_directories(wk_case_${_wk} PRIVATE ${SRC} ${PP_BUFFER})
+endforeach()
+target_compile_definitions(wk_case_0 PRIVATE PP_WRITE_KEYS_FOR_TESTS PP_MIGRATION_WRITE_KEYS)   # the control: legal keys
+target_compile_definitions(wk_case_5 PRIVATE PP_WRITE_KEYS_FOR_TESTS)   # a test's key, of the wrong owner
+add_test(NAME write_key_lock_test
+         COMMAND ${CMAKE_COMMAND} -DTREE=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
+                 -P ${SRC}/DomainModel/tests/write_key_lock/write_key_lock_check.cmake)
+set_tests_properties(write_key_lock_test PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
+
 # THE STEP-2 MIGRATIONS (refactor step 2.8a): pps_migrate_step2's engine (tools/migrate/migrate_step2.*) on a
 # fixture library in a temporary folder — legacy sessions, a renamed athlete, two uuids in one folder, golfer input
 # only a backup holds, an app-backfilled session.json (J-19), two machines' records. The dry-run report as expected;
@@ -1696,6 +1717,7 @@ pp_add_test(migrate_step2_test
     SOURCES ${PP_REPO_ROOT}/tools/migrate/tests/migrate_step2_test.cpp
             ${PP_REPO_ROOT}/tools/migrate/migrate_step2.cpp ${PP_REPO_ROOT}/tools/migrate/migrate_step2.h
     INCLUDE ${SRC} ${SRC}/LaunchMonitor ${SRC}/Buffer ${SRC}/Analysis ${SRC}/Core
+    DEFINES PP_MIGRATION_WRITE_KEYS   # migrate_step2.cpp is a migration file: the migration write key (phase 3b)
     AUTOMOC LINK pp_stores pp_domain pp_rules pp_vocabulary pp_platform)
 # Its C5-C7 cases prove that a write run cannot undo the club lengths a bay's Rig has learned.
 pp_requirement(migrate_step2_test REQ-INST-17)

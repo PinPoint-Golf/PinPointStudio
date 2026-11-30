@@ -89,7 +89,7 @@ class MemoryRepository final : public RigRepository
 {
 public:
     RigLoad load() override { return {}; }
-    bool    save(const RigId &, const RigParts &) override { ++saves; return true; }
+    bool    save(RigWriteKey, const RigId &, const RigParts &) override { ++saves; return true; }
     int     saves = 0;
 };
 
@@ -118,7 +118,7 @@ public:
         }
     }
     RigLoad load() override { RigLoad l; l.parts = m_parts; return l; }
-    bool    save(const RigId &, const RigParts &) override { ++saves; return true; }
+    bool    save(RigWriteKey, const RigId &, const RigParts &) override { ++saves; return true; }
     int     saves = 0;
 
 private:

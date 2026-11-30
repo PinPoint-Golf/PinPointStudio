@@ -66,7 +66,7 @@ WriteResult Session::moveTo(const SessionOwner &to, QString *newFolder, bool *re
     if (released)
         *released = true;
     emit releasing();   // its views and diagnostics let go first: nothing is written into the old folder after the move
-    return m_sessions->moveToAthlete(m_id, to, newFolder);
+    return m_sessions->moveToAthlete(SessionWriteKey(), m_id, to, newFolder);
 }
 
 Shot *Session::hold(const ShotRef &ref, const std::optional<recording::ShotKind> &kind)
@@ -189,7 +189,7 @@ Shot *Session::addShot(recording::ShotKind kind, SwingAllocation *allocation, co
     // allocator, so the folders and numbers are today's). 2. CREATE the Shot, in the collection from now
     // (LC-SHOT: capturing). 3. RETURN it; capture writes the document into it next. No event yet: EVT-01
     // is the document write's (D19), shotDocumentWritten.
-    out = m_sessions->allocateSwing(m_id);
+    out = m_sessions->allocateSwing(SessionWriteKey(), m_id);
     const SwingAllocation &a = out;
     if (!a.ok())
         return nullptr;
@@ -220,7 +220,7 @@ WriteResult Session::trashShot(const ShotRef &ref, QString *where)
     // Shot is not taken away under it. Wait for the save, then trash it.
     if (s->captureInFlight())
         return failedWith(QStringLiteral("That shot is still being saved."));
-    const WriteResult r = m_sessions->trashShot(ref, where);
+    const WriteResult r = m_sessions->trashShot(SessionWriteKey(), ref, where);
     if (!r.ok())
         return r;   // nothing changed: no event
     m_shots.remove(ref.swingNumber());
@@ -240,7 +240,7 @@ WriteResult Session::withdrawShot(const ShotRef &ref)
         return failedWith(QStringLiteral("That shot was saved; it can be trashed, not withdrawn."));
     if (s->captureInFlight())   // #379 step 15: never under a first write still running
         return failedWith(QStringLiteral("That shot is still being saved; it is not withdrawn under its save."));
-    const WriteResult r = m_sessions->withdrawSwing(ref);
+    const WriteResult r = m_sessions->withdrawSwing(SessionWriteKey(), ref);
     if (!r.ok())
         return r;   // kept (it holds files, or the lock is held): still in the collection, as on disk
     m_shots.remove(ref.swingNumber());
@@ -283,13 +283,13 @@ WriteResult Session::copyTo(const QString &destAthleteFolder, const SessionCopyO
                             QVector<FileStamp> *sources) const
 {
     if (!m_sessions) return { WriteResult::Status::Failed, QStringLiteral("no session repository") };
-    return m_sessions->copySessionTo(m_id, destAthleteFolder, options, copied, sources);
+    return m_sessions->copySessionTo(SessionWriteKey(), m_id, destAthleteFolder, options, copied, sources);
 }
 
 WriteResult Session::backupDiagnostics(const QString &tag, QString *backupPath)
 {
     if (!m_sessions) return { WriteResult::Status::Failed, QStringLiteral("no session repository") };
-    return m_sessions->backupDiagnostics(m_id, tag, backupPath);
+    return m_sessions->backupDiagnostics(SessionWriteKey(), m_id, tag, backupPath);
 }
 
 WriteResult Session::end()
@@ -315,7 +315,7 @@ WriteResult Session::endSession(bool discardIfEmpty)
 
     // Ended first, with its end time (FILE-SESS-01): Athlete::trashSession refuses a session in progress
     // (J-46), so the empty session is ended, then trashed.
-    const WriteResult r = m_sessions->end(m_id);   // the repository ends it; it never discards
+    const WriteResult r = m_sessions->end(SessionWriteKey(), m_id);   // the repository ends it; it never discards
     if (!r.ok())
         return r;   // still in progress, as its file says (DEC-73): no event
     m_startedHere = false;
@@ -374,7 +374,7 @@ WriteResult Session::setSessionIntent(const SessionIntentEdit &edit, const Sessi
             out.screenAnswers = QMap<QString, bool>();
         out.screenAnswers->insert(edit.screenId, edit.screenPresent);
     }
-    const WriteResult w = m_sessions->writeSessionInput(m_id, out);
+    const WriteResult w = m_sessions->writeSessionInput(SessionWriteKey(), m_id, out);
     if (!w.ok()) {
         ppWarn() << "[Session] the session's intent was not saved for" << m_id.toString() << "-" << w.error;
         return w;   // nothing changed: no event
@@ -392,7 +392,7 @@ WriteResult Session::setIntentRun(const QVector<IntentRun> &runs, const SessionI
         return failedWith(QStringLiteral("No session store."));
     SessionInput out = inputWith(held);
     out.intentRuns = runs;
-    const WriteResult w = m_sessions->writeSessionInput(m_id, out);
+    const WriteResult w = m_sessions->writeSessionInput(SessionWriteKey(), m_id, out);
     if (!w.ok()) {
         ppWarn() << "[Session] the intent run was not saved for" << m_id.toString() << "-" << w.error;
         return w;   // nothing changed: no event
@@ -408,7 +408,7 @@ WriteResult Session::setIntentRun(const QVector<IntentRun> &runs, const SessionI
 
 WriteResult Session::freezeClubBaseline(const QJsonObject &root, bool rewrite)
 {
-    const WriteResult w = m_sessions ? m_sessions->writeClubBaseline(m_id, root)
+    const WriteResult w = m_sessions ? m_sessions->writeClubBaseline(SessionWriteKey(), m_id, root)
                                      : WriteResult{ WriteResult::Status::Failed, QStringLiteral("no session repository") };
     if (!w.ok()) {
         ppWarn() << "[Session] the club baseline was not frozen for" << m_id.toString() << "-" << w.error;
@@ -422,7 +422,7 @@ WriteResult Session::freezeClubBaseline(const QJsonObject &root, bool rewrite)
 
 TrunkCeremonyWrite Session::saveTrunkCeremony(const QByteArray &bytes)
 {
-    const TrunkCeremonyWrite w = m_sessions ? m_sessions->writeTrunkCeremony(m_id, bytes)
+    const TrunkCeremonyWrite w = m_sessions ? m_sessions->writeTrunkCeremony(SessionWriteKey(), m_id, bytes)
                                             : TrunkCeremonyWrite{ { WriteResult::Status::Failed, QStringLiteral("no session repository") }, {}, {} };
     if (!w.ok())
         ppWarn() << "[Session] the trunk calibration's recording was not saved for" << m_id.toString() << "-" << w.result.error;
@@ -452,7 +452,7 @@ WriteResult Session::recordReportMake(const QString &note, const QVariantMap &op
     in.note    = note;
     in.options = options;
     in.preparedHistory.append(preparedMs);
-    const WriteResult w = m_sessions->writeReportInput(m_id, in);
+    const WriteResult w = m_sessions->writeReportInput(SessionWriteKey(), m_id, in);
     if (!w.ok()) ppWarn() << "[Session] the report's note and options were not saved for" << m_id.toString() << "-" << w.error;
     return w;
 }
@@ -469,7 +469,7 @@ WriteResult Session::recordReportSend(const QString &method, qint64 ms)
     }
     ReportInput in = r.input;
     in.sends.append({ ms, method, r.record.sha256 });
-    const WriteResult w = m_sessions->writeReportInput(m_id, in);
+    const WriteResult w = m_sessions->writeReportInput(SessionWriteKey(), m_id, in);
     if (!w.ok()) ppWarn() << "[Session] the send was not logged for" << m_id.toString() << "-" << w.error;
     return w;
 }
@@ -477,7 +477,7 @@ WriteResult Session::recordReportSend(const QString &method, qint64 ms)
 WriteResult Session::saveReport(const ReportRecord &record)
 {
     if (!m_sessions) return noStore();
-    const WriteResult w = m_sessions->writeReportRecord(m_id, record, /*removeReplacedPdf=*/true);
+    const WriteResult w = m_sessions->writeReportRecord(SessionWriteKey(), m_id, record, /*removeReplacedPdf=*/true);
     if (!w.ok()) ppWarn() << "[Session] the report's record was not saved for" << m_id.toString() << "-" << w.error;
     return w;
 }
@@ -489,12 +489,12 @@ QString Session::reportStillsFolder(const QString &fingerprint) const
 
 ReportStillWriter Session::reportStillsWriter(const QString &fingerprint) const
 {
-    return m_sessions ? m_sessions->reportStillsWriter(m_id, fingerprint) : ReportStillWriter();
+    return m_sessions ? m_sessions->reportStillsWriter(SessionWriteKey(), m_id, fingerprint) : ReportStillWriter();
 }
 
 QString Session::reportPrintTarget(const QString &pdfName)
 {
-    return m_sessions ? m_sessions->reportPrintTarget(m_id, pdfName) : QString();
+    return m_sessions ? m_sessions->reportPrintTarget(SessionWriteKey(), m_id, pdfName) : QString();
 }
 
 // THE REPORT COMMAND (OBJ-REPORT: "the report is a Session command"; refactor step 5.6b): FILE-SESS-08, 13 and 07 of one
@@ -504,7 +504,7 @@ QString Session::reportPrintTarget(const QString &pdfName)
 WriteResult Session::makeReport(const ReportMake &make)
 {
     if (!m_sessions) return { WriteResult::Status::Failed, QStringLiteral("No session store.") };
-    const WriteResult pdf = m_sessions->placeReportPdf(m_id, make.printedPdf, make.record.pdfName);
+    const WriteResult pdf = m_sessions->placeReportPdf(SessionWriteKey(), m_id, make.printedPdf, make.record.pdfName);
     if (!pdf.ok()) {
         ppWarn() << "[Session] the report's PDF was not saved for" << m_id.toString() << "-" << pdf.error;
         return pdf;
@@ -520,7 +520,7 @@ WriteResult Session::migrateReport()
     if (const auto e = entry(); e && e->readOnly)
         return { WriteResult::Status::Unchanged, {} };   // a newer build's session: never written here
     bool migrated = false;
-    const WriteResult w = m_sessions->migrateReport(m_id, &migrated);
+    const WriteResult w = m_sessions->migrateReport(SessionWriteKey(), m_id, &migrated);
     if (!w.ok())
         ppWarn() << "[Session] the report's older record was not split for" << m_id.toString() << "-" << w.error
                  << "(it is still read as it was)";
@@ -551,7 +551,7 @@ SessionArchiveJob Session::archiveJob(const SessionArchiveOptions &options, cons
     ShotArchiveCommandSet commands;
     for (Shot *shot : shots())
         if (shot) commands << shot->archiveCommands();
-    job = m_sessions->archiveJob(m_id, options, commands);
+    job = m_sessions->archiveJob(SessionWriteKey(), m_id, options, commands);
     if (!job) {
         ppWarn() << "[Session] archive refused:" << m_id.toString() << "-" << job.refused.error;
         return job;
@@ -600,7 +600,7 @@ SessionArchiveJob Session::restoreJob(const ReportFingerprintFn &keepReport)
     ShotArchiveCommandSet commands;
     for (Shot *shot : shots())
         if (shot) commands << shot->archiveCommands();
-    job = m_sessions->restoreJob(m_id, commands);
+    job = m_sessions->restoreJob(SessionWriteKey(), m_id, commands);
     if (!job) {
         ppWarn() << "[Session] restore refused:" << m_id.toString() << "-" << job.refused.error;
         return job;
@@ -664,7 +664,7 @@ void Session::restampReport(bool rewriteOk)
     const std::optional<ReportRecord> rec = restampedRecord(m_sessions->readReport(m_id), keep(e->folder));
     if (!rec)
         return;
-    const WriteResult w = m_sessions->writeReportRecord(m_id, *rec);
+    const WriteResult w = m_sessions->writeReportRecord(SessionWriteKey(), m_id, *rec);
     if (!w.ok()) ppWarn() << "[Session] the report could not be kept current for" << m_id.toString() << "-" << w.error;
     else         ppInfo() << "[Session] the report kept current:" << m_id.toString();
 }

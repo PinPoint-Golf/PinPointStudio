@@ -575,7 +575,7 @@ QString SessionStore::inProgressRefusal(const QString &sessionFolder)
                           "--allow-in-progress (D11).").arg(QDir::cleanPath(sessionFolder));
 }
 
-WriteResult SessionStore::copySessionTo(const SessionId &id, const QString &destAthleteFolder, const SessionCopyOptions &options,
+WriteResult SessionStore::copySessionTo(SessionWriteKey, const SessionId &id, const QString &destAthleteFolder, const SessionCopyOptions &options,
                                         QString *copied, QVector<FileStamp> *sources)
 {
     if (copied) copied->clear();
@@ -640,7 +640,7 @@ void SessionStore::endOthersInProgress(const QString &athleteDir, const SessionI
     }
 }
 
-SessionStartResult SessionStore::start(const SessionOwner &owner, const QString &type, const QString &namingPattern)
+SessionStartResult SessionStore::start(AthleteWriteKey, const SessionOwner &owner, const QString &type, const QString &namingPattern)
 {
     const QString athleteDir = athleteFolder(owner);
     endOthersInProgress(athleteDir, {});
@@ -679,7 +679,7 @@ SessionStartResult SessionStore::start(const SessionOwner &owner, const QString 
     return { id, folder, r };
 }
 
-WriteResult SessionStore::resume(const SessionId &id, const QString &type)
+WriteResult SessionStore::resume(AthleteWriteKey, const SessionId &id, const QString &type)
 {
     {
         const auto it = m_held.constFind(id);
@@ -729,7 +729,7 @@ WriteResult SessionStore::resume(const SessionId &id, const QString &type)
     return r;
 }
 
-WriteResult SessionStore::end(const SessionId &id)
+WriteResult SessionStore::end(SessionWriteKey, const SessionId &id)
 {
     const auto it = m_held.find(id);
     if (it == m_held.end())
@@ -755,7 +755,7 @@ WriteResult SessionStore::end(const SessionId &id)
     return r;
 }
 
-SwingAllocation SessionStore::allocateSwing(const SessionId &id)
+SwingAllocation SessionStore::allocateSwing(SessionWriteKey, const SessionId &id)
 {
     SwingAllocation out;
     const auto it = m_held.constFind(id);
@@ -835,7 +835,7 @@ WriteResult SessionStore::checkNotLive(const Held &h, bool refuseReadOnly) const
     return unchanged();
 }
 
-SessionArchiveResult SessionStore::archive(const SessionId &id, const SessionArchiveOptions &options,
+SessionArchiveResult SessionStore::archive(SessionWriteKey, const SessionId &id, const SessionArchiveOptions &options,
                                            const ShotArchiveCommandSet &shots, const SessionArchiveProgress &progress)
 {
     const auto it = m_held.constFind(id);
@@ -863,7 +863,7 @@ SessionArchiveResult SessionStore::archive(const SessionId &id, const SessionArc
     return r;
 }
 
-SessionArchiveJob SessionStore::archiveJob(const SessionId &id, const SessionArchiveOptions &options,
+SessionArchiveJob SessionStore::archiveJob(SessionWriteKey key, const SessionId &id, const SessionArchiveOptions &options,
                                           const ShotArchiveCommandSet &shots)
 {
     SessionArchiveJob job;
@@ -883,13 +883,14 @@ SessionArchiveJob SessionStore::archiveJob(const SessionId &id, const SessionArc
     // ShotRefs (phase 5).
     const QString   folder = it->entry.folder;
     const AthleteId owner  = it->entry.athlete;
-    job.run = [folder, options, shots, id, owner](const SessionArchiveProgress &progress) {
-        return SessionArchiveRun::archiveInOwnRun(folder, options, shots, progress, id, owner);
+    // The Session's key, forwarded to the run (never made here).
+    job.run = [key, folder, options, shots, id, owner](const SessionArchiveProgress &progress) {
+        return SessionArchiveRun::archiveInOwnRun(key, folder, options, shots, progress, id, owner);
     };
     return job;
 }
 
-SessionArchiveJob SessionStore::restoreJob(const SessionId &id, const ShotArchiveCommandSet &shots)
+SessionArchiveJob SessionStore::restoreJob(SessionWriteKey key, const SessionId &id, const ShotArchiveCommandSet &shots)
 {
     SessionArchiveJob job;
     const auto it = m_held.constFind(id);
@@ -904,8 +905,8 @@ SessionArchiveJob SessionStore::restoreJob(const SessionId &id, const ShotArchiv
     }
     const QString   folder = it->entry.folder;
     const AthleteId owner  = it->entry.athlete;
-    job.run = [folder, shots, id, owner](const SessionArchiveProgress &progress) {
-        return SessionArchiveRun::restoreInOwnRun(folder, shots, progress, id, owner);
+    job.run = [key, folder, shots, id, owner](const SessionArchiveProgress &progress) {   // the Session's key, forwarded
+        return SessionArchiveRun::restoreInOwnRun(key, folder, shots, progress, id, owner);
     };
     return job;
 }
@@ -916,7 +917,7 @@ void SessionStore::archiveLanded(const SessionId &id)
         h->entry.archived = QFileInfo::exists(SessionFiles::archiveMarker(h->entry.folder));
 }
 
-SessionArchiveResult SessionStore::restore(const SessionId &id, const ShotArchiveCommandSet &shots,
+SessionArchiveResult SessionStore::restore(SessionWriteKey, const SessionId &id, const ShotArchiveCommandSet &shots,
                                            const SessionArchiveProgress &progress)
 {
     const auto it = m_held.constFind(id);
@@ -936,7 +937,7 @@ SessionArchiveResult SessionStore::restore(const SessionId &id, const ShotArchiv
     return r;
 }
 
-WriteResult SessionStore::trash(const SessionId &id, QString *where)
+WriteResult SessionStore::trash(AthleteWriteKey, const SessionId &id, QString *where)
 {
     const auto it = m_held.constFind(id);
     if (it == m_held.constEnd())
@@ -977,7 +978,7 @@ WriteResult SessionStore::trash(const SessionId &id, QString *where)
 
 // ── A session to another athlete (step 5.1; §5.11 R-UNASSIGNED-4; J-67) ─────────────────────────────
 
-WriteResult SessionStore::moveToAthlete(const SessionId &id, const SessionOwner &to, QString *newFolder)
+WriteResult SessionStore::moveToAthlete(SessionWriteKey, const SessionId &id, const SessionOwner &to, QString *newFolder)
 {
     if (newFolder)
         newFolder->clear();
@@ -1053,7 +1054,7 @@ WriteResult SessionStore::moveToAthlete(const SessionId &id, const SessionOwner 
 
 // ── One shot to the trash (step 3.4a; J-24) ──────────────────────────────────────────────────────────
 
-WriteResult SessionStore::trashShot(const ShotRef &shot, QString *where)
+WriteResult SessionStore::trashShot(SessionWriteKey, const ShotRef &shot, QString *where)
 {
     const QString folder = heldFolder(shot.session());
     if (shot.isNull() || folder.isEmpty())
@@ -1134,7 +1135,7 @@ void SessionStore::withdrawEmptySwings(const QString &folder)
     }
 }
 
-WriteResult SessionStore::withdrawSwing(const ShotRef &shot)
+WriteResult SessionStore::withdrawSwing(SessionWriteKey, const ShotRef &shot)
 {
     const QString folder = heldFolder(shot.session());
     if (shot.isNull() || folder.isEmpty())
@@ -1185,7 +1186,7 @@ DiagnosticsRead SessionStore::readDiagnostics(const SessionId &id)
     return session_diagnostics_io::readDiagnostics(folder);
 }
 
-WriteResult SessionStore::writeDiagnostics(const SessionId &id, const QJsonObject &session, const QJsonObject &ledger,
+WriteResult SessionStore::writeDiagnostics(SessionDiagnosticsWriteKey, const SessionId &id, const QJsonObject &session, const QJsonObject &ledger,
                                            const QJsonObject &legacyFallback, DiagnosticsRead::State *state)
 {
     const QString folder = heldFolder(id);
@@ -1194,7 +1195,7 @@ WriteResult SessionStore::writeDiagnostics(const SessionId &id, const QJsonObjec
     return session_diagnostics_io::writeDiagnostics(folder, session, ledger, legacyFallback, state);
 }
 
-WriteResult SessionStore::backupDiagnostics(const SessionId &id, const QString &tag, QString *backupPath)
+WriteResult SessionStore::backupDiagnostics(SessionWriteKey, const SessionId &id, const QString &tag, QString *backupPath)
 {
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
@@ -1202,7 +1203,7 @@ WriteResult SessionStore::backupDiagnostics(const SessionId &id, const QString &
     return session_diagnostics_io::backupDiagnostics(folder, tag, backupPath);
 }
 
-WriteResult SessionStore::setAsideDiagnostics(const SessionId &id, QString *asidePath)
+WriteResult SessionStore::setAsideDiagnostics(SessionDiagnosticsWriteKey, const SessionId &id, QString *asidePath)
 {
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
@@ -1221,7 +1222,7 @@ SessionInputRead SessionStore::readSessionInput(const SessionId &id)
     return session_diagnostics_io::readSessionInput(folder);
 }
 
-WriteResult SessionStore::writeSessionInput(const SessionId &id, const SessionInput &input)
+WriteResult SessionStore::writeSessionInput(SessionWriteKey, const SessionId &id, const SessionInput &input)
 {
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
@@ -1257,7 +1258,7 @@ JsonFileRead SessionStore::readClubBaseline(const SessionId &id)
     return r;
 }
 
-WriteResult SessionStore::writeClubBaseline(const SessionId &id, const QJsonObject &root)
+WriteResult SessionStore::writeClubBaseline(SessionWriteKey, const SessionId &id, const QJsonObject &root)
 {
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
@@ -1297,7 +1298,7 @@ std::function<SessionIndexSummary()> SessionStore::deferredSummary(const Session
     return [folder, reads] { return reads(folder); };   // any thread: file reads, no member
 }
 
-WriteResult SessionStore::writeWorkOns(const SessionId &id, const QJsonObject &root)
+WriteResult SessionStore::writeWorkOns(SessionDiagnosticsWriteKey, const SessionId &id, const QJsonObject &root)
 {
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
@@ -1318,7 +1319,7 @@ ReportRead SessionStore::readReport(const SessionId &id)
     return session_report_io::read(folder);
 }
 
-WriteResult SessionStore::writeReportInput(const SessionId &id, const ReportInput &input)
+WriteResult SessionStore::writeReportInput(SessionWriteKey, const SessionId &id, const ReportInput &input)
 {
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
@@ -1326,7 +1327,7 @@ WriteResult SessionStore::writeReportInput(const SessionId &id, const ReportInpu
     return session_report_io::writeInput(folder, input);
 }
 
-WriteResult SessionStore::writeReportRecord(const SessionId &id, const ReportRecord &record, bool removeReplacedPdf)
+WriteResult SessionStore::writeReportRecord(SessionWriteKey, const SessionId &id, const ReportRecord &record, bool removeReplacedPdf)
 {
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
@@ -1334,7 +1335,7 @@ WriteResult SessionStore::writeReportRecord(const SessionId &id, const ReportRec
     return session_report_io::writeRecord(folder, record, removeReplacedPdf);
 }
 
-WriteResult SessionStore::migrateReport(const SessionId &id, bool *migrated)
+WriteResult SessionStore::migrateReport(SessionWriteKey, const SessionId &id, bool *migrated)
 {
     if (migrated) *migrated = false;
     const QString folder = heldFolder(id);
@@ -1354,19 +1355,19 @@ QString SessionStore::reportStillsFolder(const SessionId &id, const QString &key
     return folder.isEmpty() ? QString() : session_report_io::stillsFolder(folder, key);
 }
 
-ReportStillWriter SessionStore::reportStillsWriter(const SessionId &id, const QString &key)
+ReportStillWriter SessionStore::reportStillsWriter(SessionWriteKey, const SessionId &id, const QString &key)
 {
     const QString stills = reportStillsFolder(id, key);   // this (the owner's) thread: the identity map
     return stills.isEmpty() ? ReportStillWriter() : session_report_io::stillsWriter(stills);
 }
 
-QString SessionStore::reportPrintTarget(const SessionId &id, const QString &pdfName)
+QString SessionStore::reportPrintTarget(SessionWriteKey, const SessionId &id, const QString &pdfName)
 {
     const QString folder = heldFolder(id);
     return folder.isEmpty() ? QString() : session_report_io::printTarget(folder, pdfName);
 }
 
-WriteResult SessionStore::placeReportPdf(const SessionId &id, const QString &printedPdf, const QString &pdfName)
+WriteResult SessionStore::placeReportPdf(SessionWriteKey, const SessionId &id, const QString &printedPdf, const QString &pdfName)
 {
     const QString folder = heldFolder(id);
     if (folder.isEmpty())
@@ -1402,7 +1403,7 @@ QByteArray SessionStore::readTrunkCeremony(const SessionId &id, const QString &f
     return f.readAll();
 }
 
-TrunkCeremonyWrite SessionStore::writeTrunkCeremony(const SessionId &id, const QByteArray &bytes)
+TrunkCeremonyWrite SessionStore::writeTrunkCeremony(SessionWriteKey, const SessionId &id, const QByteArray &bytes)
 {
     TrunkCeremonyWrite out;
     const QString folder = heldFolder(id);

@@ -56,6 +56,7 @@
 #include <cstdio>
 #include <utility>
 #include "../../Core/tests/isolated_stores.h"   // #187: the suite links pp_stores, whose stores read the settings
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 using namespace pinpoint::test;
@@ -229,7 +230,7 @@ static void testOrdinalAgreement()
     // an ordinary state, reachable by trashing one shot.
     SessionStore sessions;
     const SessionOwner who{ AthleteId::fromString(kUuid), kName, lib.root() };
-    const SessionStartResult started = sessions.start(who, kType, kPat);
+    const SessionStartResult started = sessions.start(pinpoint::WriteKeysForTests::athlete(), who, kType, kPat);
     const QString session = started.folder;
     check(QStringLiteral("X0 fixture session created"), !session.isEmpty());
 
@@ -246,7 +247,7 @@ static void testOrdinalAgreement()
 
     // ... and the golfer hits another. The document gets its number from
     // the session repository; the row gets its number from the model.
-    const SwingAllocation alloc = sessions.allocateSwing(started.id);
+    const SwingAllocation alloc = sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), started.id);
     check(QStringLiteral("X2 the new swing got a folder"), alloc.ok());
     writeSwingDoc(alloc.swingFolder, alloc.shot.swingNumber(), QStringLiteral("7-iron"), true,
                   QDateTime::currentDateTime());

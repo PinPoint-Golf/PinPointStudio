@@ -96,6 +96,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "../../Core/tests/isolated_stores.h"   // #187: the suite links pp_stores, whose stores read the settings
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 // THE ANALYZER, STUBBED: reanalyseAndPersist's analysis half is reanalyzeShot, which needs the
 // whole pipeline. This test is about the write half, so the analysis it gets is the one set here.
@@ -130,7 +131,7 @@ pinpoint::analysis::PersistedReanalysis reanalyseThrough(pinpoint::RecordingRepo
 {
     const pinpoint::analysis::AnalysisWrite write = [&repo, ref](const pinpoint::AnalysisOutcome &o,
                                                                 const pinpoint::PersistOptions &opt) {
-        return repo.writeAnalysis(ref, o, opt);
+        return repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), ref, o, opt);
     };
     const pinpoint::RecordingSource source(
         ref, std::shared_ptr<pinpoint::RecordingReader>(&g_reader, [](pinpoint::RecordingReader *) {}));
@@ -139,7 +140,7 @@ pinpoint::analysis::PersistedReanalysis reanalyseThrough(pinpoint::RecordingRepo
 pinpoint::analysis::AnalysisWrite writeTo(pinpoint::RecordingRepository &repo, const pinpoint::ShotRef &ref)
 {
     return [&repo, ref](const pinpoint::AnalysisOutcome &o, const pinpoint::PersistOptions &opt) {
-        return repo.writeAnalysis(ref, o, opt);
+        return repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), ref, o, opt);
     };
 }
 }
@@ -229,7 +230,7 @@ void testCreate(RecordingRepository &repo)
     rec.header     = cameraHeader();
     rec.analysis   = &a;
     rec.reviewClub = QStringLiteral("7 IRON");
-    const WriteResult w = repo.create(testdoc::ref(t.path()), rec);
+    const WriteResult w = repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec);
     check(w.status == WriteResult::Status::Written && w.ok() && w.changed(), "the first write is Written");
     const QJsonObject root = doc(t.path());
     check(root.value(QStringLiteral("schema")).toString() == QLatin1String("pinpoint.swing/2"), "the schema stamped");
@@ -244,7 +245,7 @@ void testCreate(RecordingRepository &repo)
     QTemporaryDir t2;
     NewRecording bare;
     bare.header = cameraHeader();
-    check(repo.create(testdoc::ref(t2.path()), bare).ok(), "a header-only create");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t2.path()), bare).ok(), "a header-only create");
     check(!doc(t2.path()).contains(QStringLiteral("review")), "no club: no review block");
     check(!doc(t2.path()).contains(QStringLiteral("analysis")), "no analysis: no analysis block");
 }
@@ -267,12 +268,12 @@ void testSavePose(RecordingRepository &repo)
     NewRecording rec;
     rec.header   = cameraHeader();
     rec.analysis = &a;
-    check(repo.create(testdoc::ref(t.path()), rec).ok(), "create");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec).ok(), "create");
     check(hasPose(t.path()) && hasPoseStamp(t.path()), "...the pose track and its stamp written");
 
     AnalysisOutcome outcome;
     outcome.analysis = &a;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, PersistOptions{}).ok(), "the write-back");
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome, PersistOptions{}).ok(), "the write-back");
     check(hasPose(t.path()) && hasPoseStamp(t.path()), "...the pose track and its stamp written back");
 }
 
@@ -287,12 +288,12 @@ void testWriteAnalysis(RecordingRepository &repo)
     rec.header[QStringLiteral("captureIntegrity")] = QJsonObject{ { QStringLiteral("holes"), 3 } };
     rec.analysis   = &first;
     rec.reviewClub = QStringLiteral("DRIVER");
-    check(repo.create(testdoc::ref(t.path()), rec).ok(), "a captured shot");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec).ok(), "a captured shot");
     ReviewEdit e;
     e.rating = 4;
     e.note   = QStringLiteral("good tempo");
-    check(repo.editReview(testdoc::ref(t.path()), e).ok(), "rated and noted");
-    check(repo.completeCapture(testdoc::ref(t.path()), reading(92.0)).ok(), "a launch monitor reading folded in");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), e).ok(), "rated and noted");
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(92.0)).ok(), "a launch monitor reading folded in");
     check(hasMetric(doc(t.path()), QStringLiteral("lm.clubheadSpeed")), "...its lm. row is in the analysis");
 
     const analysis::SwingAnalysis second = poseAnalysis(88);
@@ -303,7 +304,7 @@ void testWriteAnalysis(RecordingRepository &repo)
     AnalysisOutcome outcome;
     outcome.analysis     = &second;
     outcome.imuIntegrity = &imu;   // captureIntegrity nullptr: this pass reached no verdict
-    const WriteResult w = repo.writeAnalysis(testdoc::ref(t.path()), outcome);
+    const WriteResult w = repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome);
     check(w.status == WriteResult::Status::Written, "the write-back is Written");
     const QJsonObject root = doc(t.path());
     check(overallScoreFromAnalysis(root.value(QStringLiteral("analysis")).toObject()) == 88, "the analysis replaced");
@@ -322,7 +323,7 @@ void testWriteAnalysis(RecordingRepository &repo)
           "the capture-time capture verdict withdrawn (this pass reached none)");
     // The whole-shot gate records are appended once, in the writer: written twice, still one set.
     const QJsonArray gates1 = root.value(QStringLiteral("analysis")).toObject().value(QStringLiteral("gates")).toArray();
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome).ok(), "the same write-back again");
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome).ok(), "the same write-back again");
     const QJsonArray gates2 = doc(t.path()).value(QStringLiteral("analysis")).toObject()
                                   .value(QStringLiteral("gates")).toArray();
     check(gates1 == gates2, "the gate records do not accumulate");
@@ -336,13 +337,13 @@ void testEmptyDocumentGuard(RecordingRepository &repo)
     const analysis::SwingAnalysis a = poseAnalysis(50);
     AnalysisOutcome outcome;
     outcome.analysis = &a;
-    const WriteResult w = repo.writeAnalysis(testdoc::ref(t.path()), outcome);
+    const WriteResult w = repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome);
     check(w.status == WriteResult::Status::NoDocument && !w.ok() && !w.error.isEmpty(),
           "no document to read: NoDocument, with the reason");
     check(!SwingStore::hasDocument(t.path()), "...and no partial document was written");
     ReviewEdit e;
     e.rating = 3;
-    check(repo.editReview(testdoc::ref(t.path()), e).status == WriteResult::Status::NoDocument
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), e).status == WriteResult::Status::NoDocument
               && !SwingStore::hasDocument(t.path()),
           "a review edit on a folder with no document writes nothing");
 }
@@ -354,12 +355,12 @@ void testEditReview(RecordingRepository &repo)
     QTemporaryDir t;
     NewRecording rec;
     rec.header = cameraHeader();
-    check(repo.create(testdoc::ref(t.path()), rec).ok(), "a shot nobody reviewed");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec).ok(), "a shot nobody reviewed");
 
     ReviewEdit board;
     board.excluded     = true;
     board.clubOverride = QStringLiteral(" 7 IRON ");
-    check(repo.editReview(testdoc::ref(t.path()), board).status == WriteResult::Status::Written, "the board's annotations");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), board).status == WriteResult::Status::Written, "the board's annotations");
     check(review(t.path()).value(QStringLiteral("excluded")).toBool()
               && review(t.path()).value(QStringLiteral("clubOverride")).toString() == QLatin1String("7 IRON")
               && !review(t.path()).contains(QStringLiteral("club")),
@@ -369,31 +370,31 @@ void testEditReview(RecordingRepository &repo)
     stars.rating = 9;
     stars.note   = QStringLiteral("n");
     stars.club   = QStringLiteral("DRIVER");
-    check(repo.editReview(testdoc::ref(t.path()), stars).ok(), "a rating edit");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), stars).ok(), "a rating edit");
     check(review(t.path()).value(QStringLiteral("rating")).toInt() == 5, "the rating clamped to 5");
     check(review(t.path()).value(QStringLiteral("excluded")).toBool()
               && review(t.path()).value(QStringLiteral("clubOverride")).toString() == QLatin1String("7 IRON"),
           "a star rating never un-excludes the shot (merged, not replaced)");
 
     const QByteArray before = bytesOf(SwingStore::ppswPath(t.path()));
-    check(repo.editReview(testdoc::ref(t.path()), board).status == WriteResult::Status::Unchanged,
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), board).status == WriteResult::Status::Unchanged,
           "the same annotations again: Unchanged");
     check(bytesOf(SwingStore::ppswPath(t.path())) == before, "...and the file was not rewritten");
-    check(repo.editReview(testdoc::ref(t.path()), stars).status == WriteResult::Status::Written,
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), stars).status == WriteResult::Status::Written,
           "the same rating again still rewrites (it always has: it re-indexes)");
 
     ReviewEdit clear;
     clear.excluded     = false;
     clear.clubOverride = QString();
-    check(repo.editReview(testdoc::ref(t.path()), clear).ok(), "the annotations cleared");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), clear).ok(), "the annotations cleared");
     check(!review(t.path()).contains(QStringLiteral("excluded"))
               && !review(t.path()).contains(QStringLiteral("clubOverride"))
               && review(t.path()).value(QStringLiteral("club")).toString() == QLatin1String("DRIVER"),
           "their keys removed, the popover's fields kept");
 
     QTemporaryDir t2;
-    check(repo.create(testdoc::ref(t2.path()), rec).ok(), "another shot nobody reviewed");
-    check(repo.editReview(testdoc::ref(t2.path()), board).ok() && repo.editReview(testdoc::ref(t2.path()), clear).ok(),
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t2.path()), rec).ok(), "another shot nobody reviewed");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t2.path()), board).ok() && repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t2.path()), clear).ok(),
           "annotated, then cleared");
     check(!doc(t2.path()).contains(QStringLiteral("review")),
           "a block that held only annotations goes away when they are cleared");
@@ -408,7 +409,7 @@ void testCompleteCapture(RecordingRepository &repo)
     NewRecording rec;
     rec.header     = cameraHeader(QStringLiteral("DRIVER"));
     rec.analysis   = &a;                         // capture seeds no review.club (refactor 6.2)
-    check(repo.create(testdoc::ref(t.path()), rec).ok(), "a captured shot, under the session's club");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec).ok(), "a captured shot, under the session's club");
     check(!doc(t.path()).value(QStringLiteral("review")).toObject().contains(QStringLiteral("club")),
           "...with no seeded review.club");
 
@@ -417,7 +418,7 @@ void testCompleteCapture(RecordingRepository &repo)
                                    { QStringLiteral("lengthMm"), 940 } };
     const QJsonObject before = doc(t.path());
     bool replaced = false;
-    check(repo.completeCapture(testdoc::ref(t.path()), reading(85.0), premierClub, &replaced).ok() && replaced,
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(85.0), premierClub, &replaced).ok() && replaced,
           "a reading naming another club: follow-club changes the shot's one club");
     const QJsonObject root = doc(t.path());
     const QJsonObject cap  = root.value(QStringLiteral("capture")).toObject();
@@ -432,16 +433,16 @@ void testCompleteCapture(RecordingRepository &repo)
           "...the review untouched, and the one club is the device's");
     check(hasMetric(root, QStringLiteral("lm.clubheadSpeed")) && root.contains(QStringLiteral("launchMonitor")),
           "...and the reading's rows and raw block are written");
-    check(repo.completeCapture(testdoc::ref(t.path()), reading(85.0), premierClub, &replaced).ok() && !replaced,
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(85.0), premierClub, &replaced).ok() && !replaced,
           "the same device club again changes nothing");
 
     ReviewEdit hand;
     hand.rating = 0;
     hand.note   = QString();
     hand.club   = QStringLiteral("PW");
-    check(repo.editReview(testdoc::ref(t.path()), hand).ok(), "the golfer sets the club by hand");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), hand).ok(), "the golfer sets the club by hand");
     const QJsonObject hybridClub{ { QStringLiteral("name"), QStringLiteral("4 HYBRID") } };
-    check(repo.completeCapture(testdoc::ref(t.path()), reading(85.0), hybridClub, &replaced).ok() && !replaced,
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(85.0), hybridClub, &replaced).ok() && !replaced,
           "follow-club never stands above a hand-set club");
     const QJsonObject after = doc(t.path());
     check(after.value(QStringLiteral("capture")).toObject().value(QStringLiteral("deviceClub")).toObject() == hybridClub
@@ -452,8 +453,8 @@ void testCompleteCapture(RecordingRepository &repo)
 
     // FOLLOW-CLUB OFF: no club handed in, nothing stored.
     QTemporaryDir off;
-    check(repo.create(testdoc::ref(off.path()), rec).ok()
-              && repo.completeCapture(testdoc::ref(off.path()), reading(85.0), QJsonObject(), &replaced).ok() && !replaced,
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(off.path()), rec).ok()
+              && repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(off.path()), reading(85.0), QJsonObject(), &replaced).ok() && !replaced,
           "follow-club off: a reading with no club to follow");
     check(!doc(off.path()).value(QStringLiteral("capture")).toObject().contains(QStringLiteral("deviceClub"))
               && swingDocEffectiveClub(doc(off.path())) == QLatin1String("DRIVER"),
@@ -464,7 +465,7 @@ void testCompleteCapture(RecordingRepository &repo)
     pending.alias            = QStringLiteral("phoneWide");
     pending.origin.transport = QStringLiteral("ppcp");
     pending.origin.transfer  = QStringLiteral("requested");
-    check(repo.completeCapture(testdoc::ref(t.path()), pending).ok(), "a clip asked for");
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), pending).ok(), "a clip asked for");
     const auto phone = [&t] {
         for (const QJsonValue &v : doc(t.path()).value(QStringLiteral("streams")).toArray())
             if (v.toObject().value(QStringLiteral("alias")).toString() == QLatin1String("phoneWide"))
@@ -479,14 +480,14 @@ void testCompleteCapture(RecordingRepository &repo)
     landed.frameTUs        = { 0, 4166, 8333 };
     landed.playbackFps     = 240.0;
     landed.framesClock     = QString::fromLatin1(SwingStore::kFramesClockClip);
-    check(repo.completeCapture(testdoc::ref(t.path()), landed).ok(), "the clip lands");
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), landed).ok(), "the clip lands");
     check(phone().value(QStringLiteral("file")).toString() == QLatin1String("phoneWide.mov")
               && phone().value(QStringLiteral("frames")).toObject().value(QStringLiteral("t_us")).toArray().size() == 3
               && !SwingStore::streamOnWindowClock(phone()),
           "...the same element names the file, its frames and their clock");
     check(doc(t.path()).value(QStringLiteral("streams")).toArray().size() == 2, "...one element, not two");
     StreamArrival noAlias;
-    check(repo.completeCapture(testdoc::ref(t.path()), noAlias).status == WriteResult::Status::Failed,
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), noAlias).status == WriteResult::Status::Failed,
           "an arrival with no alias is refused");
 }
 
@@ -502,14 +503,14 @@ void testDeviceOnly(RecordingRepository &repo)
     meta.athleteName = QStringLiteral("Test Golfer");
     meta.club        = QStringLiteral("7 IRON");
     meta.wallclockMs = 1794000000000;
-    check(repo.create(testdoc::ref(t.path()), reading(80.0), meta).ok(), "created from the reading alone");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(80.0), meta).ok(), "created from the reading alone");
     check(repo.isDeviceOnly(testdoc::ref(t.path())), "isDeviceOnly");
     check(hasMetric(doc(t.path()), QStringLiteral("lm.clubheadSpeed")), "its lm. rows written");
-    check(repo.create(testdoc::ref(QTemporaryDir().path() + QStringLiteral("/x")), lm::LaunchMonitorReading{}, meta).status
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(QTemporaryDir().path() + QStringLiteral("/x")), lm::LaunchMonitorReading{}, meta).status
               == WriteResult::Status::Failed,
           "a reading with no values is refused");
 
-    check(repo.writeAnalysis(testdoc::ref(t.path()), AnalysisOutcome{}).status == WriteResult::Status::Unchanged,
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), AnalysisOutcome{}).status == WriteResult::Status::Unchanged,
           "re-analysed: its rows are current, nothing written");
     // Make them stale: a document whose rows were written before a derivation existed.
     QJsonObject root = doc(t.path());
@@ -520,17 +521,17 @@ void testDeviceOnly(RecordingRepository &repo)
     const QByteArray before = bytesOf(SwingStore::ppswPath(t.path()));
     PersistOptions dry;
     dry.dryRun = true;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), AnalysisOutcome{}, dry).status == WriteResult::Status::Written,
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), AnalysisOutcome{}, dry).status == WriteResult::Status::Written,
           "a dry run says it WOULD write");
     check(bytesOf(SwingStore::ppswPath(t.path())) == before, "...and writes nothing");
-    check(repo.writeAnalysis(testdoc::ref(t.path()), AnalysisOutcome{}).status == WriteResult::Status::Written
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), AnalysisOutcome{}).status == WriteResult::Status::Written
               && hasMetric(doc(t.path()), QStringLiteral("lm.clubheadSpeed")),
           "re-analysed: the rows derived again from the recorded reading");
 
     QTemporaryDir camera;
     NewRecording rec;
     rec.header = cameraHeader();
-    check(repo.create(testdoc::ref(camera.path()), rec).ok() && !repo.isDeviceOnly(testdoc::ref(camera.path())),
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(camera.path()), rec).ok() && !repo.isDeviceOnly(testdoc::ref(camera.path())),
           "a camera shot is not device-only");
     check(!repo.isDeviceOnly(testdoc::ref(QTemporaryDir().path())), "nor is a folder with no document");
 }
@@ -602,27 +603,27 @@ void testConvertAndSidecar(RecordingRepository &repo)
           "readSummary parses it, writes no sidecar, and hands the summary back stamped");
     ShotCaches stale = rebuilt;
     stale.stamp.size += 1;   // a document rewritten since the read
-    check(repo.writeShotCaches(testdoc::ref(t.path()), stale, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Unchanged
+    check(repo.writeShotCaches(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), stale, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Unchanged
               && !QFile::exists(SwingStore::legacySummaryPath(t.path())),
           "writeShotCaches refuses caches of a document rewritten since (Unchanged, nothing written)");
-    check(repo.writeShotCaches(testdoc::ref(t.path()), rebuilt, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Written
+    check(repo.writeShotCaches(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rebuilt, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Written
               && QFile::exists(SwingStore::legacySummaryPath(t.path())),
           "its summary sidecar is written by writeShotCaches");
     ShotCaches again;
     check(repo.readSummary(testdoc::ref(t.path()), true, &again).ok && !again.any(),
           "...and the next read is served by it (nothing to keep)");
 
-    const ConversionResult c = repo.convert(testdoc::ref(t.path()), /*deleteJson=*/true);
+    const ConversionResult c = repo.convert(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), /*deleteJson=*/true);
     check(c.outcome == ConversionResult::Outcome::Converted && c.jsonBytes > 0 && c.ppswBytes > 0,
           "converted, proven");
     check(SwingStore::info(t.path()).format == SwingStore::Format::Ppsw
               && !QFile::exists(SwingStore::jsonPath(t.path()))
               && !QFile::exists(SwingStore::legacySummaryPath(t.path())),
           "...swing.ppsw in place, the JSON and its sidecar gone");
-    check(repo.convert(testdoc::ref(t.path()), true).outcome == ConversionResult::Outcome::AlreadyConverted, "again: already");
-    check(repo.convert(testdoc::ref(QTemporaryDir().path()), true).outcome == ConversionResult::Outcome::NoDocument,
+    check(repo.convert(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), true).outcome == ConversionResult::Outcome::AlreadyConverted, "again: already");
+    check(repo.convert(pinpoint::WriteKeysForTests::shot(), testdoc::ref(QTemporaryDir().path()), true).outcome == ConversionResult::Outcome::NoDocument,
           "no document: NoDocument");
-    check(repo.writeShotCaches(testdoc::ref(t.path()), rebuilt, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Unchanged
+    check(repo.writeShotCaches(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rebuilt, RecordingRepository::CacheLockWait::None).status == WriteResult::Status::Unchanged
               && !QFile::exists(SwingStore::legacySummaryPath(t.path())),
           "a swing.ppsw has no sidecar: the old caches are Unchanged, nothing written");
     ShotCaches none;
@@ -648,27 +649,27 @@ void testCreateRefusesAnExistingDocument(RecordingRepository &repo)
         NewRecording rec;
         rec.header   = cameraHeader();
         rec.analysis = &a;
-        refused(repo.create(testdoc::ref(t.path()), rec), "a camera create over it");
+        refused(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec), "a camera create over it");
         DeviceOnlyMeta meta;
         meta.swingId = QStringLiteral("swing_0001");
-        refused(repo.create(testdoc::ref(t.path()), reading(80.0), meta), "a device-only create over it");
-        refused(repo.create(testdoc::ref(t.path()), meta), "a phone-only (header-only) create over it");
+        refused(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(80.0), meta), "a device-only create over it");
+        refused(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), meta), "a phone-only (header-only) create over it");
     };
     refusesOver(QStringLiteral("over a camera document"), [&](const ShotRef &ref) {
         NewRecording rec;
         rec.header   = cameraHeader();
         rec.analysis = &a;
-        return repo.create(ref, rec);
+        return repo.create(pinpoint::WriteKeysForTests::shot(), ref, rec);
     });
     refusesOver(QStringLiteral("over a device-only document"), [&](const ShotRef &ref) {
         DeviceOnlyMeta meta;
         meta.swingId = QStringLiteral("swing_0001");
-        return repo.create(ref, reading(70.0), meta);
+        return repo.create(pinpoint::WriteKeysForTests::shot(), ref, reading(70.0), meta);
     });
     refusesOver(QStringLiteral("over a phone-only document"), [&](const ShotRef &ref) {
         DeviceOnlyMeta facts;
         facts.club = QStringLiteral("7 IRON");
-        return repo.create(ref, facts);
+        return repo.create(pinpoint::WriteKeysForTests::shot(), ref, facts);
     });
 }
 
@@ -683,11 +684,11 @@ void testClipFileWrittenOnce(RecordingRepository &repo)
     QTemporaryDir t;
     const ShotRef ref = testdoc::ref(t.path());
     const QByteArray clip(4096, 'C');
-    const WriteResult first = repo.writeClipFile(ref, QStringLiteral("phone.mov"), clip);
+    const WriteResult first = repo.writeClipFile(pinpoint::WriteKeysForTests::shot(), ref, QStringLiteral("phone.mov"), clip);
     check(first.changed(), "the clip written");
-    const WriteResult again = repo.writeClipFile(ref, QStringLiteral("phone.mov"), clip);
+    const WriteResult again = repo.writeClipFile(pinpoint::WriteKeysForTests::shot(), ref, QStringLiteral("phone.mov"), clip);
     check(again.ok() && !again.changed(), "the same bytes again (a re-sent clip after a crash): already stored, Unchanged");
-    const WriteResult other = repo.writeClipFile(ref, QStringLiteral("phone.mov"), QByteArray(4096, 'D'));
+    const WriteResult other = repo.writeClipFile(pinpoint::WriteKeysForTests::shot(), ref, QStringLiteral("phone.mov"), QByteArray(4096, 'D'));
     check(!other.ok() && bytesOf(t.path() + QStringLiteral("/phone.mov")) == clip,
           "different bytes under the same name: refused, the stored clip untouched");
 }
@@ -710,35 +711,35 @@ void testReadOnlyRefused(RecordingRepository &repo)
         NewRecording rec;
         rec.header   = cameraHeader();
         rec.analysis = &a;
-        refused(repo.create(testdoc::ref(t.path()), rec), "create over it");
+        refused(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec), "create over it");
         DeviceOnlyMeta meta;
         meta.swingId = QStringLiteral("swing_0001");
-        refused(repo.create(testdoc::ref(t.path()), reading(80.0), meta), "a device-only create over it");
+        refused(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(80.0), meta), "a device-only create over it");
         AnalysisOutcome outcome;
         outcome.analysis = &a;
-        refused(repo.writeAnalysis(testdoc::ref(t.path()), outcome), "writeAnalysis");
+        refused(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome), "writeAnalysis");
         PersistOptions dry;
         dry.dryRun = true;
-        refused(repo.writeAnalysis(testdoc::ref(t.path()), outcome, dry), "a dry-run writeAnalysis");
-        refused(repo.writeAnalysis(testdoc::ref(t.path()), AnalysisOutcome{}), "writeAnalysis with no analysis (the rows)");
+        refused(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome, dry), "a dry-run writeAnalysis");
+        refused(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), AnalysisOutcome{}), "writeAnalysis with no analysis (the rows)");
         ReviewEdit stars;
         stars.rating = 5;
-        refused(repo.editReview(testdoc::ref(t.path()), stars), "editReview (a rating)");
+        refused(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), stars), "editReview (a rating)");
         ReviewEdit board;
         board.excluded = true;
-        refused(repo.editReview(testdoc::ref(t.path()), board), "editReview (an annotation)");
+        refused(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), board), "editReview (an annotation)");
         bool replaced = true;
-        refused(repo.completeCapture(testdoc::ref(t.path()), reading(90.0), QJsonObject{ { QStringLiteral("name"), QStringLiteral("PW") } },
+        refused(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(90.0), QJsonObject{ { QStringLiteral("name"), QStringLiteral("PW") } },
                                      &replaced),
                 "completeCapture (a reading)");
         check(!replaced, qPrintable(label + QStringLiteral(": ...and no club was replaced")));
         StreamArrival arrival;
         arrival.alias = QStringLiteral("phoneWide");
-        refused(repo.completeCapture(testdoc::ref(t.path()), arrival), "completeCapture (a stream arrival)");
+        refused(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), arrival), "completeCapture (a stream arrival)");
         AthleteRecordFacts facts;
         facts.heightM = 1.80;
-        refused(repo.backfillAnalysisContext(testdoc::ref(t.path()), facts), "backfillAnalysisContext");
-        refused(repo.backfillAnalysisContext(testdoc::ref(t.path()), facts, dry), "a dry-run backfillAnalysisContext");
+        refused(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), facts), "backfillAnalysisContext");
+        refused(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), facts, dry), "a dry-run backfillAnalysisContext");
     };
 
     QJsonObject newerSchema = cameraHeader();
@@ -754,7 +755,7 @@ void testReadOnlyRefused(RecordingRepository &repo)
     QTemporaryDir j;
     writeJsonDoc(j.path(), newerSchema);
     const QByteArray json = bytesOf(SwingStore::jsonPath(j.path()));
-    const ConversionResult c = repo.convert(testdoc::ref(j.path()), true);
+    const ConversionResult c = repo.convert(pinpoint::WriteKeysForTests::shot(), testdoc::ref(j.path()), true);
     check(c.outcome == ConversionResult::Outcome::Failed && !c.error.isEmpty(), "convert of a newer JSON document: Failed");
     check(bytesOf(SwingStore::jsonPath(j.path())) == json && !QFile::exists(SwingStore::ppswPath(j.path())),
           "...the JSON untouched, no swing.ppsw written");
@@ -764,7 +765,7 @@ void testReadOnlyRefused(RecordingRepository &repo)
     check(SwingStore::save(ok.path(), cameraHeader()), "a document of this build's schema");
     ReviewEdit stars;
     stars.rating = 2;
-    check(repo.editReview(testdoc::ref(ok.path()), stars).status == WriteResult::Status::Written, "...is written");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(ok.path()), stars).status == WriteResult::Status::Written, "...is written");
 }
 
 // ── Test 10 ───────────────────────────────────────────────────────────────────────────────────
@@ -779,7 +780,7 @@ void testReanalyseAndPersist(RecordingRepository &repo)
     rec.header[QStringLiteral("imuIntegrity")] = QJsonObject{ { QStringLiteral("sourcesChecked"), 2 } };
     rec.analysis   = &captured;
     rec.reviewClub = QStringLiteral("DRIVER");
-    check(repo.create(testdoc::ref(t.path()), rec).ok(), "a captured shot");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec).ok(), "a captured shot");
 
     g_reanalysis = ReanalyzeResult{};
     g_reanalysis.ok = true;
@@ -810,7 +811,7 @@ void testReanalyseAndPersist(RecordingRepository &repo)
     QTemporaryDir lmOnly;
     DeviceOnlyMeta meta;
     meta.swingId = QStringLiteral("swing_0002");
-    check(repo.create(testdoc::ref(lmOnly.path()), reading(70.0), meta).ok(), "a launch-monitor-only shot");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(lmOnly.path()), reading(70.0), meta).ok(), "a launch-monitor-only shot");
     g_reanalysisCalls = 0;
     const PersistedReanalysis d = reanalyseThrough(repo, testdoc::ref(lmOnly.path()), PersistOptions{});
     check(d.ok() && d.deviceOnly && g_reanalysisCalls == 0 && d.write.status == WriteResult::Status::Unchanged,
@@ -859,7 +860,7 @@ void testPoseReuseKeepsKeypoints(RecordingRepository &repo)
     NewRecording rec;
     rec.header   = cameraHeader();
     rec.analysis = &captured;
-    check(repo.create(testdoc::ref(t.path()), rec).ok(), "a captured shot with a face-on and a DTL pose");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec).ok(), "a captured shot with a face-on and a DTL pose");
     const QJsonObject pose0 = block(t.path(), "pose2d"), dtl0 = block(t.path(), "poseDtl");
     const QJsonObject poseStamp0 = stamp(t.path(), "pose"), dtlStamp0 = stamp(t.path(), "poseDtl");
     check(!pose0.isEmpty() && !dtl0.isEmpty() && !poseStamp0.isEmpty() && !dtlStamp0.isEmpty(),
@@ -873,7 +874,7 @@ void testPoseReuseKeepsKeypoints(RecordingRepository &repo)
     reused.path.reuse.insert(QStringLiteral("pose"), QStringLiteral("reused"));
     reused.path.reuse.insert(QStringLiteral("poseDtl"), QStringLiteral("reused"));
     outcome.analysis = &reused;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, off).ok(), "a re-analysis that reused both poses");
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome, off).ok(), "a re-analysis that reused both poses");
     check(block(t.path(), "pose2d") == pose0 && block(t.path(), "poseDtl") == dtl0,
           "...both tracks written back byte-equal: never deleted");
     check(stamp(t.path(), "pose") == poseStamp0 && stamp(t.path(), "poseDtl") == dtlStamp0,
@@ -887,7 +888,7 @@ void testPoseReuseKeepsKeypoints(RecordingRepository &repo)
     mixed.path.reuse.insert(QStringLiteral("pose"), QStringLiteral("reused"));
     mixed.path.reuse.insert(QStringLiteral("poseDtl"), QStringLiteral("version 1, want 2"));
     outcome.analysis = &mixed;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, off).ok(), "a re-analysis that re-inferred the DTL pose");
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome, off).ok(), "a re-analysis that re-inferred the DTL pose");
     check(block(t.path(), "pose2d") == pose0, "...the reused face-on track kept byte-equal");
     check(!block(t.path(), "poseDtl").isEmpty() && block(t.path(), "poseDtl") != dtl0 && !stamp(t.path(), "poseDtl").isEmpty(),
           "...the newly inferred DTL track written, with its stamp");
@@ -897,7 +898,7 @@ void testPoseReuseKeepsKeypoints(RecordingRepository &repo)
     fresh.path.reuse.insert(QStringLiteral("pose"), QStringLiteral("version 1, want 2"));
     fresh.path.reuse.insert(QStringLiteral("poseDtl"), QStringLiteral("no record"));
     outcome.analysis = &fresh;
-    check(repo.writeAnalysis(testdoc::ref(t.path()), outcome, PersistOptions{}).ok(), "a re-analysis that re-inferred both");
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), outcome, PersistOptions{}).ok(), "a re-analysis that re-inferred both");
     const QJsonObject pose1 = block(t.path(), "pose2d");
     check(!pose1.isEmpty() && pose1 != pose0 && !block(t.path(), "poseDtl").isEmpty(),
           "...the newly inferred tracks written");
@@ -937,20 +938,20 @@ void testLowPointTakesTheEffectiveClub(RecordingRepository &repo)
     meta.swingIndex = 4;
     meta.sessionId = QStringLiteral("2026-11-14_session_01");
     meta.club = QStringLiteral("7 IRON");
-    check(repo.create(testdoc::ref(t.path()), r, meta).ok(), "a device-only shot, declared 7 iron");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), r, meta).ok(), "a device-only shot, declared 7 iron");
     const double lp7 = lowPointOf(t.path());
     check(near(lp7, expectedLowPoint(-4.0, QStringLiteral("7 IRON"), ClubSet::Men)),
           "...its low point from the declared 7 iron's standard length (as before)");
     ReviewEdit board;
     board.clubOverride = QStringLiteral("PITCHING WEDGE");
-    check(repo.editReview(testdoc::ref(t.path()), board).ok(), "corrected on the board to a pitching wedge");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), board).ok(), "corrected on the board to a pitching wedge");
     // Make the rows stale so the re-analysis derives them again (an edit of the review rewrites none).
     QJsonObject root = doc(t.path());
     QJsonObject an = root.value(QStringLiteral("analysis")).toObject();
     an[QStringLiteral("metrics")] = QJsonArray{};
     root[QStringLiteral("analysis")] = an;
     check(SwingStore::save(t.path(), root), "its rows emptied");
-    check(repo.writeAnalysis(testdoc::ref(t.path()), AnalysisOutcome{}).status == WriteResult::Status::Written,
+    check(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), AnalysisOutcome{}).status == WriteResult::Status::Written,
           "re-analysed: the rows derived again");
     const double lpPw = lowPointOf(t.path());
     check(near(lpPw, expectedLowPoint(-4.0, QStringLiteral("PITCHING WEDGE"), ClubSet::Men)) && !near(lpPw, lp7),
@@ -969,8 +970,8 @@ void testLowPointTakesTheEffectiveClub(RecordingRepository &repo)
     rec.header[QStringLiteral("analysisContext")] = analysisContextJson(ctx);
     const analysis::SwingAnalysis a = poseAnalysis(50);   // the rows go into an analysis block
     rec.analysis = &a;
-    check(repo.create(testdoc::ref(w.path()), rec).ok(), "a camera shot, women's set recorded");
-    check(repo.completeCapture(testdoc::ref(w.path()), r).ok(), "a reading folded in");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(w.path()), rec).ok(), "a camera shot, women's set recorded");
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(w.path()), r).ok(), "a reading folded in");
     const double lpW = lowPointOf(w.path());
     check(near(lpW, expectedLowPoint(-4.0, QStringLiteral("7 IRON"), ClubSet::Women)) && !near(lpW, lp7),
           "...its low point from the women's 7 iron");
@@ -1005,10 +1006,10 @@ void testBackfillAnalysisContext(RecordingRepository &repo)
     AthleteRecordFacts jess;
     jess.heightM = 1.60;
     jess.sex     = QStringLiteral("female");
-    const WriteResult d = repo.backfillAnalysisContext(testdoc::ref(t.path()), jess, dry);
+    const WriteResult d = repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), jess, dry);
     check(d.status == WriteResult::Status::Written && bytesOf(SwingStore::ppswPath(t.path())) == before,
           "a dry run says Written (would be) and leaves the bytes as they were");
-    check(repo.backfillAnalysisContext(testdoc::ref(t.path()), jess).status == WriteResult::Status::Written, "the backfill is Written");
+    check(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), jess).status == WriteResult::Status::Written, "the backfill is Written");
     const QJsonObject b = ctxBlock(t.path());
     const QJsonObject ba = b.value(QStringLiteral("athlete")).toObject();
     const QJsonObject bc = b.value(QStringLiteral("club")).toObject();
@@ -1026,7 +1027,7 @@ void testBackfillAnalysisContext(RecordingRepository &repo)
     const AnalysisContextRead read = readAnalysisContext(doc(t.path()));
     check(read.recorded && !read.readOnly && read.context.clubSet == ClubSet::Women, "...read back as the recorded context");
     const QByteArray after = bytesOf(SwingStore::ppswPath(t.path()));
-    check(repo.backfillAnalysisContext(testdoc::ref(t.path()), jess).status == WriteResult::Status::Unchanged
+    check(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), jess).status == WriteResult::Status::Unchanged
               && bytesOf(SwingStore::ppswPath(t.path())) == after,
           "again: Unchanged, a recorded block is never rewritten");
 
@@ -1037,7 +1038,7 @@ void testBackfillAnalysisContext(RecordingRepository &repo)
     ath[QStringLiteral("heightM")] = 1.75;
     withHeight[QStringLiteral("athlete")] = ath;
     check(SwingStore::save(h.path(), withHeight), "a shot whose document recorded a height");
-    check(repo.backfillAnalysisContext(testdoc::ref(h.path()), jess).ok()
+    check(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(h.path()), jess).ok()
               && ctxBlock(h.path()).value(QStringLiteral("athlete")).toObject().value(QStringLiteral("heightM")).toDouble() == 1.75,
           "...keeps its own 1.75 m, not the record's");
 
@@ -1047,7 +1048,7 @@ void testBackfillAnalysisContext(RecordingRepository &repo)
     const QByteArray nb = bytesOf(SwingStore::ppswPath(n.path()));
     AthleteRecordFacts nothing;
     nothing.sex = QStringLiteral("male");
-    check(repo.backfillAnalysisContext(testdoc::ref(n.path()), nothing).status == WriteResult::Status::Unchanged
+    check(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(n.path()), nothing).status == WriteResult::Status::Unchanged
               && bytesOf(SwingStore::ppswPath(n.path())) == nb,
           "facts that add nothing: Unchanged, no block frozen at \"unknown\"");
 
@@ -1058,7 +1059,7 @@ void testBackfillAnalysisContext(RecordingRepository &repo)
     junior.heightM = 1.50;
     junior.sex     = QStringLiteral("male");
     junior.dobIso  = QStringLiteral("2009-06-01");
-    check(repo.backfillAnalysisContext(testdoc::ref(j.path()), junior).ok()
+    check(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(j.path()), junior).ok()
               && ctxBlock(j.path()).value(QStringLiteral("athlete")).toObject().value(QStringLiteral("clubSet")).toString()
                      == QLatin1String("junior")
               && ctxBlock(j.path()).value(QStringLiteral("club")).toObject().value(QStringLiteral("standardLengthMm")).toDouble()
@@ -1073,14 +1074,14 @@ void testBackfillAnalysisContext(RecordingRepository &repo)
     clock[QStringLiteral("wallclock")] = QStringLiteral("2027-06-02T09:00:00.000Z");
     noSession[QStringLiteral("clock")] = clock;
     check(SwingStore::save(w.path(), noSession), "a shot with no session folder, captured 2 Jun 2027");
-    check(repo.backfillAnalysisContext(testdoc::ref(w.path()), junior).ok()
+    check(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(w.path()), junior).ok()
               && ctxBlock(w.path()).value(QStringLiteral("athlete")).toObject().value(QStringLiteral("clubSet")).toString()
                      == QLatin1String("men"),
           "...18 on its wallclock date: the men's set");
 
     // No document: NoDocument, nothing created.
     QTemporaryDir e;
-    check(repo.backfillAnalysisContext(testdoc::ref(e.path()), jess).status == WriteResult::Status::NoDocument
+    check(repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), testdoc::ref(e.path()), jess).status == WriteResult::Status::NoDocument
               && !SwingStore::hasDocument(e.path()),
           "no document: NoDocument, nothing written");
 }
@@ -1103,11 +1104,11 @@ void testAnalysisOnlyShotGetsAReading(RecordingRepository &repo)
     rec.header   = recordingHeaderJson(recordingHeaderFor(job, 5'000'000, 3'000'000), QJsonArray{});
     rec.analysis = &captured;
     QTemporaryDir t;
-    check(repo.create(testdoc::ref(t.path()), rec).ok(), "an analysis-only shot");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), rec).ok(), "an analysis-only shot");
     check(!doc(t.path()).contains(QStringLiteral("shotKind")) && !repo.isDeviceOnly(testdoc::ref(t.path())),
           "no kind written; not device-only (no reading yet), as today");
 
-    check(repo.completeCapture(testdoc::ref(t.path()), reading(80.0), QJsonObject{}, nullptr).ok(), "a late reading lands");
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(t.path()), reading(80.0), QJsonObject{}, nullptr).ok(), "a late reading lands");
     const QJsonObject withLm = doc(t.path());
     const bool today = withLm.value(QStringLiteral("streams")).toArray().isEmpty()
                     && !withLm.value(QStringLiteral("launchMonitor")).toObject().isEmpty();
@@ -1127,14 +1128,14 @@ void testAnalysisOnlyShotGetsAReading(RecordingRepository &repo)
     QTemporaryDir rescue;
     DeviceOnlyMeta meta;
     meta.swingId = QStringLiteral("swing_0004");   // standalone false: the rescue
-    check(repo.create(testdoc::ref(rescue.path()), reading(75.0), meta).ok(), "a rescued device-only document");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(rescue.path()), reading(75.0), meta).ok(), "a rescued device-only document");
     check(!doc(rescue.path()).contains(QStringLiteral("shotKind")) && repo.isDeviceOnly(testdoc::ref(rescue.path())),
           "the rescue records no kind; device-only by the content rule, as today");
     StreamArrival clip;
     clip.alias            = QStringLiteral("phoneWide");
     clip.origin.transport = QStringLiteral("ppcp");
     clip.origin.transfer  = QStringLiteral("requested");
-    check(repo.completeCapture(testdoc::ref(rescue.path()), clip).ok(), "the phone clip joins it");
+    check(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), testdoc::ref(rescue.path()), clip).ok(), "the phone clip joins it");
     check(!repo.isDeviceOnly(testdoc::ref(rescue.path())) && !doc(rescue.path()).contains(QStringLiteral("shotKind")),
           "now it has a stream: captured, as today");
     g_reanalysis = analysis::ReanalyzeResult{};
@@ -1149,7 +1150,7 @@ void testAnalysisOnlyShotGetsAReading(RecordingRepository &repo)
     DeviceOnlyMeta own;
     own.swingId    = QStringLiteral("swing_0005");
     own.standalone = true;
-    check(repo.create(testdoc::ref(standalone.path()), reading(75.0), own).ok()
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(standalone.path()), reading(75.0), own).ok()
               && doc(standalone.path()).value(QStringLiteral("shotKind")).toString() == QLatin1String("deviceOnly")
               && repo.isDeviceOnly(testdoc::ref(standalone.path())),
           "a standalone device-only shot records shotKind \"deviceOnly\"");
@@ -1180,7 +1181,7 @@ void testLegacyShotRefResolves()
     rec.header = cameraHeader();
     rec.header[QStringLiteral("athlete")] = QJsonObject{ { QStringLiteral("name"), QStringLiteral("Mark") },
                                                          { QStringLiteral("uuid"), athlete.toString() } };
-    check(repo.create(ref, rec).ok() && SwingStore::hasDocument(swing), "create by the ShotRef writes its folder");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), ref, rec).ok() && SwingStore::hasDocument(swing), "create by the ShotRef writes its folder");
     check(!QFileInfo::exists(SessionFiles::sessionFile(session)), "and writes no session file (a read never does)");
 
     // Another process — a tool given the path — with no athlete of its own: the swing records it.
@@ -1190,13 +1191,13 @@ void testLegacyShotRefResolves()
     check(again == ref, "a fresh store with no athlete names the same ShotRef (the swing's own athlete.uuid)");
     ReviewEdit stars;
     stars.rating = 4;
-    check(tool.editReview(again, stars).ok() && review(swing).value(QStringLiteral("rating")).toInt() == 4,
+    check(tool.editReview(pinpoint::WriteKeysForTests::shot(), again, stars).ok() && review(swing).value(QStringLiteral("rating")).toInt() == 4,
           "and writes the same shot through it");
 
     // A session WITH a session file: its file's id, whatever the athlete.
-    const SessionStartResult s = sessions.start({ athlete, QStringLiteral("Mark Liversedge"), lib.path() },
+    const SessionStartResult s = sessions.start(pinpoint::WriteKeysForTests::athlete(), { athlete, QStringLiteral("Mark Liversedge"), lib.path() },
                                                 QStringLiteral("swing"), QStringLiteral("date-name-type"));
-    const SwingAllocation a = sessions.allocateSwing(s.id);
+    const SwingAllocation a = sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
     check(a.ok() && tool.shotOfFolder(a.swingFolder) == a.shot,
           "a session with a session.json: the allocation's ShotRef, read back from the folder by another store");
     check(repo.shotOfFolder(session).isNull() && repo.shotOfFolder(QString()).isNull(),
@@ -1220,8 +1221,8 @@ void testTruthRoundTrip(RecordingRepository &repo)
     const QJsonObject dtl{ { QStringLiteral("view"), QStringLiteral("DownTheLine") },
                            { QStringLiteral("frame"), QJsonObject{ { QStringLiteral("w"), 512 }, { QStringLiteral("h"), 1024 } } },
                            { QStringLiteral("shaft"), QJsonArray{} } };
-    check(repo.writeTruth(ref, TruthView::FaceOn, face).status == WriteResult::Status::Written, "face-on truth written");
-    check(repo.writeTruth(ref, TruthView::DownTheLine, dtl).status == WriteResult::Status::Written, "DTL truth written");
+    check(repo.writeTruth(pinpoint::WriteKeysForTests::shot(), ref, TruthView::FaceOn, face).status == WriteResult::Status::Written, "face-on truth written");
+    check(repo.writeTruth(pinpoint::WriteKeysForTests::shot(), ref, TruthView::DownTheLine, dtl).status == WriteResult::Status::Written, "DTL truth written");
     check(repo.truth(ref, TruthView::FaceOn) == face, "face-on reads back identical");
     check(repo.truth(ref, TruthView::DownTheLine) == dtl, "DTL reads back identical, from its own file");
     check(bytesOf(t.path() + QStringLiteral("/truth.json")) == QJsonDocument(face).toJson(QJsonDocument::Indented)
@@ -1231,7 +1232,7 @@ void testTruthRoundTrip(RecordingRepository &repo)
 
     QTemporaryDir gone;
     const ShotRef g = testdoc::ref(gone.path() + QStringLiteral("/swing_0001"));   // never made
-    check(repo.writeTruth(g, TruthView::FaceOn, face).status == WriteResult::Status::Failed
+    check(repo.writeTruth(pinpoint::WriteKeysForTests::shot(), g, TruthView::FaceOn, face).status == WriteResult::Status::Failed
               && !QFileInfo::exists(gone.path() + QStringLiteral("/swing_0001")),
           "a folder that is not there is not made again around a lone truth file");
 }
@@ -1247,13 +1248,13 @@ void testArchiveStub(RecordingRepository &repo)
     NewRecording rec;
     rec.header   = cameraHeader();
     rec.analysis = &a;
-    check(repo.create(ref, rec).ok(), "a captured shot");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), ref, rec).ok(), "a captured shot");
     QJsonObject stub = doc(t.path());
     QJsonObject an   = stub.value(QStringLiteral("analysis")).toObject();
     an.remove(QStringLiteral("pose2d"));
     stub.insert(QStringLiteral("analysis"), an);
     stub.insert(QStringLiteral("archive"), QJsonObject{ { QStringLiteral("location"), QStringLiteral("/archive/x") } });
-    check(repo.writeArchiveStub(ref, stub).status == WriteResult::Status::Written, "the stub is written");
+    check(repo.writeArchiveStub(pinpoint::WriteKeysForTests::shot(), ref, stub).status == WriteResult::Status::Written, "the stub is written");
     const QJsonObject back = doc(t.path());
     check(back == stub, "and the document IS the stub, as given (no summary rebuilt)");
 
@@ -1264,11 +1265,11 @@ void testArchiveStub(RecordingRepository &repo)
     const QByteArray before = bytesOf(SwingStore::ppswPath(n.path()));
     QJsonObject newerStub = newer;
     newerStub.insert(QStringLiteral("archive"), QJsonObject{});
-    const WriteResult w = repo.writeArchiveStub(testdoc::ref(n.path()), newerStub);
+    const WriteResult w = repo.writeArchiveStub(pinpoint::WriteKeysForTests::shot(), testdoc::ref(n.path()), newerStub);
     check(w.status == WriteResult::Status::ReadOnly && bytesOf(SwingStore::ppswPath(n.path())) == before,
           "a newer build's document is never thinned (ReadOnly, bytes unchanged)");
     QTemporaryDir empty;
-    check(repo.writeArchiveStub(testdoc::ref(empty.path()), stub).status == WriteResult::Status::NoDocument,
+    check(repo.writeArchiveStub(pinpoint::WriteKeysForTests::shot(), testdoc::ref(empty.path()), stub).status == WriteResult::Status::NoDocument,
           "no document: nothing to stub (NoDocument)");
 }
 
@@ -1283,7 +1284,7 @@ void testReviewGolferInput(RecordingRepository &repo)
     NewRecording rec;
     rec.header     = cameraHeader();
     rec.reviewClub = QStringLiteral("7 IRON");
-    check(repo.create(ref, rec).ok(), "a shot");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), ref, rec).ok(), "a shot");
     const ShotReview none = repo.readReview(ref);
     check(none.ok && none.shotIntent.isEmpty() && none.labelCorrections.isEmpty(),
           "a document without the keys reads as no intent and no corrections");
@@ -1292,7 +1293,7 @@ void testReviewGolferInput(RecordingRepository &repo)
     e.shotIntent       = QStringLiteral("fade");
     e.labelCorrections = QVector<LabelCorrection>{ { QStringLiteral("direction"), QStringLiteral("pull"), QStringLiteral("") },
                                                    { QStringLiteral("strike"), QStringLiteral("fat"), QStringLiteral("thin") } };
-    check(repo.editReview(ref, e).status == WriteResult::Status::Written, "intent and corrections written");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), ref, e).status == WriteResult::Status::Written, "intent and corrections written");
     const ShotReview r = repo.readReview(ref);
     check(r.ok && r.shotIntent == QLatin1String("fade") && r.labelCorrections == *e.labelCorrections,
           "and read back exactly");
@@ -1300,12 +1301,12 @@ void testReviewGolferInput(RecordingRepository &repo)
     check(rv.value(QStringLiteral("club")).toString() == QLatin1String("7 IRON")
               && rv.value(QStringLiteral("labelCorrections")).toArray().size() == 2,
           "merged into the review block: the declared club kept beside them");
-    check(repo.editReview(ref, e).status == WriteResult::Status::Unchanged, "the same edit again changes nothing");
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), ref, e).status == WriteResult::Status::Unchanged, "the same edit again changes nothing");
 
     ReviewEdit clear;
     clear.shotIntent       = QString();
     clear.labelCorrections = QVector<LabelCorrection>{};
-    check(repo.editReview(ref, clear).status == WriteResult::Status::Written
+    check(repo.editReview(pinpoint::WriteKeysForTests::shot(), ref, clear).status == WriteResult::Status::Written
               && !review(t.path()).contains(QStringLiteral("shotIntent"))
               && !review(t.path()).contains(QStringLiteral("labelCorrections")),
           "set back to none, both keys are removed (absence means none)");
@@ -1321,10 +1322,10 @@ void testUnresolvedShot()
     const ShotRef notOpen(SessionId::create(), 1);
     NewRecording rec;
     rec.header = cameraHeader();
-    const WriteResult w = repo.create(notOpen, rec);
+    const WriteResult w = repo.create(pinpoint::WriteKeysForTests::shot(), notOpen, rec);
     check(w.status == WriteResult::Status::Failed && w.error.contains(QStringLiteral("not found")),
           "a shot whose session is not open: Failed, \"not found\"");
-    check(repo.create(ShotRef(), rec).status == WriteResult::Status::Failed, "a null ShotRef: Failed");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), ShotRef(), rec).status == WriteResult::Status::Failed, "a null ShotRef: Failed");
     check(!repo.readReview(notOpen).ok && repo.truth(notOpen, TruthView::FaceOn).isEmpty()
               && !repo.isDeviceOnly(notOpen),
           "and every read answers empty");
@@ -1356,7 +1357,7 @@ void testLegacyOwnerIsTheFoldersAthlete()
         NewRecording rec;
         rec.header = cameraHeader();
         rec.header[QStringLiteral("athlete")] = QJsonObject{ { QStringLiteral("uuid"), recorded.toString() } };
-        check(r.create(r.shotOfFolder(swing, recorded), rec).ok(),
+        check(r.create(pinpoint::WriteKeysForTests::shot(), r.shotOfFolder(swing, recorded), rec).ok(),
               "its swing records ANOTHER uuid than the folder's athlete.json (as every Mac swing does)");
     }
     const SessionId ownersId = SessionIdentity::legacySessionId(owner, name);

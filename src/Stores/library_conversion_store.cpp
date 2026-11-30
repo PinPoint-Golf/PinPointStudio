@@ -21,6 +21,7 @@
 #include "session_store.h"
 #include "swing_store.h"
 #include "swing_store_repository.h"
+#include "../DomainModel/migration_write_keys.h"   // the migration key: this conversion goes with step 3.0 (R-REC-1)
 #include "../Core/pp_debug.h"
 
 #include <QFileInfo>
@@ -62,7 +63,7 @@ LibraryConversion::Outcome LibraryConversionStore::convertAll(const QString &lib
     for (const QString &d : dirs) {
         if (abort.load())
             break;
-        const ConversionResult r = repo->convert(repo->shotOfFolder(d), /*deleteJson=*/true);
+        const ConversionResult r = repo->convert(pinpoint::WriteKeysForMigrations::shot(), repo->shotOfFolder(d), /*deleteJson=*/true);
         ++done;
         QString err;
         if (r.outcome == ConversionResult::Outcome::Converted) {

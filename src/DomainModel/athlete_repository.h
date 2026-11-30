@@ -46,6 +46,11 @@
 //
 // INTERIM (IM-S2-4: DEC-160): until step 3 the writer's caller is AthleteController (the QML adapter).
 //
+// THE WRITE KEYS (write_keys.h; phase 3b): each write takes its writer's key: the Athlete's (its record, its trash, its
+// tuning log, its copy; a new athlete and the Unassigned owner's record through Athlete::create and Athlete::unassigned),
+// the AthleteDiagnostics' for its caches (FILE-ATH-02, 03). The census and its hand-over (holdUnheld) write nothing and take
+// none. A store forwards the key it was handed and never makes one.
+//
 // Domain model ring (src/DomainModel): names no store type.
 
 #include "athlete.h"
@@ -75,9 +80,9 @@ public:
     // Null for an id list() does not know (and has not handed out before).
     virtual Athlete *load(const AthleteId &id) = 0;
     // `record.name` must not be blank.
-    virtual AthleteCreateResult create(const AthleteRecord &record) = 0;
-    virtual WriteResult save(Athlete &athlete, const AthleteRecord &record) = 0;
-    virtual AthleteRemoval trash(const AthleteId &id) = 0;
+    virtual AthleteCreateResult create(AthleteWriteKey, const AthleteRecord &record) = 0;
+    virtual WriteResult save(AthleteWriteKey, Athlete &athlete, const AthleteRecord &record) = 0;
+    virtual AthleteRemoval trash(AthleteWriteKey, const AthleteId &id) = 0;
 
     // THE UNASSIGNED OWNER (information_model.md §5.11, R-UNASSIGNED-1..5; DEC-198; J-66, J-67): the athlete a session
     // captured with no golfer chosen belongs to — its fixed id, its folder `<library>/(unassigned)`, an athlete.json
@@ -85,7 +90,7 @@ public:
     // writes): listed by list() once it holds a session — its own folder's, or a no-golfer one an older build left in
     // `unknown/` (held where it is). `create` true (capture's Start, a move): the record is written first if it is not
     // there yet. Null when it cannot be had (`*result` says why).
-    virtual Athlete *unassigned(bool create, WriteResult *result = nullptr)
+    virtual Athlete *unassigned(AthleteWriteKey, bool create, WriteResult *result = nullptr)
     {
         Q_UNUSED(create);
         if (result) *result = { WriteResult::Status::Failed, QStringLiteral("This library has no Unassigned owner.") };
@@ -128,7 +133,7 @@ public:
     // THE TUNING LOG's append (OBJ-TUNING-LOG, FILE-ATH-04: append-only, never rewritten; DEC-43): one line
     // added to `athlete`'s log under its folder's lock, for that one append (refactor step 3.4b-i: the
     // Athlete's own append, on EVT-06).
-    virtual WriteResult appendTuningLine(const Athlete &athlete, const QByteArray &line) = 0;
+    virtual WriteResult appendTuningLine(AthleteWriteKey, const Athlete &athlete, const QByteArray &line) = 0;
 
     // THE ATHLETE LEVEL'S DERIVED CACHES (refactor step 3.7-f; IM FILE-ATH-02, FILE-ATH-03 — their rows name this
     // repository): tendencies.json and swing_themes.json (every club; a club scope's or shot filter's own file stays the
@@ -138,13 +143,13 @@ public:
     // `keys`: a club scope's (and shot filter's) own swing_themes file (FILE-ATH-03's per-scope files; DEC-195), each
     // made file-safe by the caller (clubScopeFileKey); none: every club's.
     virtual JsonFileRead readCache(const Athlete &athlete, Cache which, const QStringList &keys = {}) = 0;
-    virtual WriteResult  writeCache(const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys = {}) = 0;
+    virtual WriteResult  writeCache(AthleteDiagnosticsWriteKey, const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys = {}) = 0;
 
     // A TOOLS-ONLY COPY INTO A SCRATCH LIBRARY (the owner, 29 Nov 2026; parity_baseline): the athlete's record
     // (athlete.json) copied into `destAthleteFolder`, and with `allFiles` every other plain file directly in its folder
     // (its caches), each file's modification time kept. Refused into the library it came from, into a swing folder, or over
     // a file already there. The source is only read.
-    virtual WriteResult copyRecordTo(const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
+    virtual WriteResult copyRecordTo(AthleteWriteKey, const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
                                      QStringList *copied = nullptr)
     {
         Q_UNUSED(athlete); Q_UNUSED(destAthleteFolder); Q_UNUSED(allFiles); Q_UNUSED(copied);

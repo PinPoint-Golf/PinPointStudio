@@ -105,55 +105,55 @@ public:
 
     SessionStore() = default;
 
-    SessionStartResult start(const SessionOwner &owner, const QString &type,
+    SessionStartResult start(AthleteWriteKey, const SessionOwner &owner, const QString &type,
                              const QString &namingPattern) override;
     SessionId          todaysSession(const SessionOwner &owner, const QString &type) override;
-    WriteResult        resume(const SessionId &id, const QString &type) override;
-    WriteResult        end(const SessionId &id) override;
+    WriteResult        resume(AthleteWriteKey, const SessionId &id, const QString &type) override;
+    WriteResult        end(SessionWriteKey, const SessionId &id) override;
     QList<SessionIndexEntry>         enumerate(const SessionOwner &owner) override;
     std::optional<SessionIndexEntry> open(const SessionId &id) const override;
     SessionId       openFolder(const QString &folder, const AthleteId &legacyAthlete = {}) override;
     ShotRef         openSwingFolder(const QString &swingFolder, const AthleteId &legacyAthlete = {}) override;
-    SwingAllocation allocateSwing(const SessionId &id) override;
+    SwingAllocation allocateSwing(SessionWriteKey, const SessionId &id) override;
     QList<ShotRef>  shots(const SessionId &id) const override;
     QString         swingFolder(const ShotRef &shot) const override;
     bool            folderPresent(const SessionId &id) const override;
-    SessionArchiveResult archive(const SessionId &id, const SessionArchiveOptions &options, const ShotArchiveCommandSet &shots,
+    SessionArchiveResult archive(SessionWriteKey, const SessionId &id, const SessionArchiveOptions &options, const ShotArchiveCommandSet &shots,
                                  const SessionArchiveProgress &progress = {}) override;
-    SessionArchiveResult restore(const SessionId &id, const ShotArchiveCommandSet &shots,
+    SessionArchiveResult restore(SessionWriteKey, const SessionId &id, const ShotArchiveCommandSet &shots,
                                  const SessionArchiveProgress &progress = {}) override;
-    WriteResult          trash(const SessionId &id, QString *where = nullptr) override;
-    WriteResult moveToAthlete(const SessionId &id, const SessionOwner &to, QString *newFolder = nullptr) override;
-    WriteResult          trashShot(const ShotRef &shot, QString *where = nullptr) override;
-    WriteResult          withdrawSwing(const ShotRef &shot) override;
+    WriteResult          trash(AthleteWriteKey, const SessionId &id, QString *where = nullptr) override;
+    WriteResult moveToAthlete(SessionWriteKey, const SessionId &id, const SessionOwner &to, QString *newFolder = nullptr) override;
+    WriteResult          trashShot(SessionWriteKey, const ShotRef &shot, QString *where = nullptr) override;
+    WriteResult          withdrawSwing(SessionWriteKey, const ShotRef &shot) override;
 
     // The session's diagnostics files by its id (J-42): session_diagnostics_io.h's file work on the held
     // session's folder.
     DiagnosticsRead  readDiagnostics(const SessionId &id) override;
-    WriteResult      writeDiagnostics(const SessionId &id, const QJsonObject &session, const QJsonObject &ledger,
+    WriteResult      writeDiagnostics(SessionDiagnosticsWriteKey, const SessionId &id, const QJsonObject &session, const QJsonObject &ledger,
                                       const QJsonObject &legacyFallback,
                                       DiagnosticsRead::State *state = nullptr) override;
-    WriteResult      backupDiagnostics(const SessionId &id, const QString &tag, QString *backupPath = nullptr) override;
-    WriteResult      setAsideDiagnostics(const SessionId &id, QString *asidePath = nullptr) override;
+    WriteResult      backupDiagnostics(SessionWriteKey, const SessionId &id, const QString &tag, QString *backupPath = nullptr) override;
+    WriteResult      setAsideDiagnostics(SessionDiagnosticsWriteKey, const SessionId &id, QString *asidePath = nullptr) override;
     SessionInputRead readSessionInput(const SessionId &id) override;
-    WriteResult      writeSessionInput(const SessionId &id, const SessionInput &input) override;
+    WriteResult      writeSessionInput(SessionWriteKey, const SessionId &id, const SessionInput &input) override;
     JsonFileRead     readClubBaseline(const SessionId &id) override;
-    WriteResult      writeClubBaseline(const SessionId &id, const QJsonObject &root) override;
+    WriteResult      writeClubBaseline(SessionWriteKey, const SessionId &id, const QJsonObject &root) override;
     JsonFileRead     readWorkOns(const SessionId &id) override;
     std::function<JsonFileRead()> deferredReadWorkOns(const SessionId &id) override;   // the folder now, the read later
-    WriteResult      writeWorkOns(const SessionId &id, const QJsonObject &root) override;
+    WriteResult      writeWorkOns(SessionDiagnosticsWriteKey, const SessionId &id, const QJsonObject &root) override;
     // The session report's records and stills by its id (step 5.6a): session_report_io.h's file work on the held folder.
     ReportRead        readReport(const SessionId &id) override;
-    WriteResult       writeReportInput(const SessionId &id, const ReportInput &input) override;
-    WriteResult       writeReportRecord(const SessionId &id, const ReportRecord &record, bool removeReplacedPdf = false) override;
-    WriteResult       migrateReport(const SessionId &id, bool *migrated = nullptr) override;
+    WriteResult       writeReportInput(SessionWriteKey, const SessionId &id, const ReportInput &input) override;
+    WriteResult       writeReportRecord(SessionWriteKey, const SessionId &id, const ReportRecord &record, bool removeReplacedPdf = false) override;
+    WriteResult       migrateReport(SessionWriteKey, const SessionId &id, bool *migrated = nullptr) override;
     QString           reportStillsFolder(const SessionId &id, const QString &key) override;
-    ReportStillWriter reportStillsWriter(const SessionId &id, const QString &key) override;
-    QString           reportPrintTarget(const SessionId &id, const QString &pdfName) override;
-    WriteResult       placeReportPdf(const SessionId &id, const QString &printedPdf, const QString &pdfName) override;
+    ReportStillWriter reportStillsWriter(SessionWriteKey, const SessionId &id, const QString &key) override;
+    QString           reportPrintTarget(SessionWriteKey, const SessionId &id, const QString &pdfName) override;
+    WriteResult       placeReportPdf(SessionWriteKey, const SessionId &id, const QString &printedPdf, const QString &pdfName) override;
     // The trunk calibration's raw recording (FILE-SESS-11; C-14, #380): the earlier one copied aside first, never replaced
     // unless that copy was made; this store alone spells the file names (SessionFiles).
-    TrunkCeremonyWrite writeTrunkCeremony(const SessionId &id, const QByteArray &bytes) override;
+    TrunkCeremonyWrite writeTrunkCeremony(SessionWriteKey, const SessionId &id, const QByteArray &bytes) override;
     QByteArray readTrunkCeremony(const SessionId &id, const QString &fileName = {}, QString *why = nullptr) override;
 
     // enumerate(), for a caller that holds an athlete's FOLDER rather than the athlete (the diagnostics model,
@@ -175,9 +175,9 @@ public:
     std::function<SessionIndexSummary()> deferredSummary(const SessionId &id) override;
     // The worker-safe jobs' file work is the store's own (the shot-ownership plan's phase 5): an archive or a restore of the
     // session's folder in a run of its own (SessionArchiveRun, session_archiver.h), carrying its Shots' commands.
-    SessionArchiveJob archiveJob(const SessionId &id, const SessionArchiveOptions &options,
+    SessionArchiveJob archiveJob(SessionWriteKey, const SessionId &id, const SessionArchiveOptions &options,
                                  const ShotArchiveCommandSet &shots) override;
-    SessionArchiveJob restoreJob(const SessionId &id, const ShotArchiveCommandSet &shots) override;
+    SessionArchiveJob restoreJob(SessionWriteKey, const SessionId &id, const ShotArchiveCommandSet &shots) override;
     void              archiveLanded(const SessionId &id) override;
 
     // Today's athlete-folder derivation (until 2.3's Athlete::folder()). The Unassigned owner's is its own fixed name,
@@ -241,7 +241,7 @@ public:
     // A tool, reading or writing, never splits an older report record (FILE-SESS-13: only the app's open splits it).
     void       setToolAccess(const ToolAccess &access) { m_tool = access; m_isTool = true; }
     // Tools only (Session::copyTo): refused for a store that is not a tool's.
-    WriteResult copySessionTo(const SessionId &id, const QString &destAthleteFolder, const SessionCopyOptions &options = {},
+    WriteResult copySessionTo(SessionWriteKey, const SessionId &id, const QString &destAthleteFolder, const SessionCopyOptions &options = {},
                               QString *copied = nullptr, QVector<FileStamp> *sources = nullptr) override;
     ToolAccess toolAccess() const { return m_tool; }
     // Why openFolder last named no session for a tool (its in-progress refusal); empty when it did not refuse.

@@ -91,9 +91,13 @@
 // ShotProcessor, NOTES-3.4a-ii N1); the Archiving tab and housekeeping (ArchiveController: archive, restore)
 // and the drawer's delete (SessionReviewController: trash), from step 2.6, until steps 3.4b and 3.8.
 //
+// THE WRITE KEYS (write_keys.h; phase 3b): each write takes its writer's key: the Session's for its own files, its
+// archive and restore; the Athlete's for start, resume and trash (LC-SESSION); the SessionDiagnostics' for diagnostics.json
+// and work_ons.json (FILE-SESS-03, 05). A store forwards the key it was handed and never makes one.
+//
 // Domain model ring (src/DomainModel): names no store type.
 
-#include "recording_repository.h"   // WriteResult (step 1's type)
+#include "recording_repository.h"   // WriteResult (step 1's type); write_keys.h (phase 3b)
 #include "report_record.h"          // ReportRead, ReportInput, ReportRecord, ReportStillWriter (step 5.6a)
 #include "session_identity.h"
 #include "session_input.h"          // SessionInput (FILE-SESS-02)
@@ -326,17 +330,17 @@ public:
 
     // `type` by name (DEC-88): "swing", "wrist", "grf", "coach", or "" for none. `namingPattern` is
     // SET-04 (sessionNamingPattern).
-    virtual SessionStartResult start(const SessionOwner &owner, const QString &type,
+    virtual SessionStartResult start(AthleteWriteKey, const SessionOwner &owner, const QString &type,
                                      const QString &namingPattern) = 0;
 
     // The athlete's latest session started today, of `type`; null when there is none.
     virtual SessionId todaysSession(const SessionOwner &owner, const QString &type) = 0;
     // Refused (Failed) unless it was started today and is of `type`; ReadOnly for a newer file.
-    virtual WriteResult resume(const SessionId &id, const QString &type) = 0;
+    virtual WriteResult resume(AthleteWriteKey, const SessionId &id, const QString &type) = 0;
 
     // Unchanged for a session that is not held or has no session file (nothing to end). Never discards:
     // the empty discard is Session::end's (DEC-143).
-    virtual WriteResult end(const SessionId &id) = 0;
+    virtual WriteResult end(SessionWriteKey, const SessionId &id) = 0;
 
     // The athlete's SessionIndex: every session in its folder but one whose session file names another athlete (that one
     // no golfer holds: the Unassigned owner's, phase 5); for the Unassigned owner also the no-golfer `unknown/` sessions
@@ -360,7 +364,7 @@ public:
     // session without a file when `legacyAthlete` is null). Reads only.
     virtual ShotRef openSwingFolder(const QString &swingFolder, const AthleteId &legacyAthlete = {}) = 0;
 
-    virtual SwingAllocation allocateSwing(const SessionId &id) = 0;
+    virtual SwingAllocation allocateSwing(SessionWriteKey, const SessionId &id) = 0;
     // By swing number.
     virtual QList<ShotRef> shots(const SessionId &id) const = 0;
     // "" when the session is not held or the ref is null. Safe from any thread.
@@ -377,14 +381,14 @@ public:
     // `shots`: its Shots' commands (ShotArchiveCommands, recording_repository.h; the shot-ownership plan's phase 5), the
     // only way the archive writes into a swing: the stub, the conversion before it, the review merged by a restore. Its
     // Session collects them (Session::archiveJob, restoreJob). With none at all the archive and the restore are refused.
-    virtual SessionArchiveResult archive(const SessionId &id, const SessionArchiveOptions &options,
+    virtual SessionArchiveResult archive(SessionWriteKey, const SessionId &id, const SessionArchiveOptions &options,
                                          const ShotArchiveCommandSet &shots, const SessionArchiveProgress &progress = {}) = 0;
-    virtual SessionArchiveResult restore(const SessionId &id, const ShotArchiveCommandSet &shots,
+    virtual SessionArchiveResult restore(SessionWriteKey, const SessionId &id, const ShotArchiveCommandSet &shots,
                                          const SessionArchiveProgress &progress = {}) = 0;
     // The archive's two halves for an owner that must not block (refactor step 3.8; above): the check, on the owner
     // thread, refusing what `archive` refuses, and the job; then, back on the owner thread, the landing — the held
     // record reads the marker again. A repository that cannot archive off its thread refuses (the default).
-    virtual SessionArchiveJob archiveJob(const SessionId &id, const SessionArchiveOptions &options,
+    virtual SessionArchiveJob archiveJob(SessionWriteKey, const SessionId &id, const SessionArchiveOptions &options,
                                          const ShotArchiveCommandSet &shots)
     {
         Q_UNUSED(id);
@@ -398,7 +402,7 @@ public:
     // The restore's job, the same way (refactor step 5.6b: the Archiving tab's restore of a held session through its
     // Session, LC-SESSION's `restore`): the check on the owner thread, refusing what `restore` refuses, and a worker-safe
     // job; its landing is archiveLanded's (the held record reads the marker again). The default refuses.
-    virtual SessionArchiveJob restoreJob(const SessionId &id, const ShotArchiveCommandSet &shots)
+    virtual SessionArchiveJob restoreJob(SessionWriteKey, const SessionId &id, const ShotArchiveCommandSet &shots)
     {
         Q_UNUSED(id);
         Q_UNUSED(shots);
@@ -410,7 +414,7 @@ public:
     // The whole session folder to the recoverable trash (the OS trash, else the library's own:
     // FILE-LIB-01). Refused while its session file says InProgress (Failed) or another writer holds its
     // lock (Locked). `where`, when given, names where it went. The identity map lets the session go.
-    virtual WriteResult trash(const SessionId &id, QString *where = nullptr) = 0;
+    virtual WriteResult trash(AthleteWriteKey, const SessionId &id, QString *where = nullptr) = 0;
 
     // THE MOVE TO ANOTHER ATHLETE (information_model.md §5.11, R-UNASSIGNED-4; DEC-198; J-67): the session's folder
     // renamed into `to`'s athlete folder, keeping its folder NAME and its SessionId (ID-SESSION is immutable); only
@@ -423,7 +427,7 @@ public:
     // without the media parts it leaves out. Refused into the library it came from, into a swing folder, or over a
     // folder already there. `copied`: the copy's folder; `sources`: every source file of what it carried (those it left
     // out too), as it read them. The source is only read.
-    virtual WriteResult copySessionTo(const SessionId &id, const QString &destAthleteFolder,
+    virtual WriteResult copySessionTo(SessionWriteKey, const SessionId &id, const QString &destAthleteFolder,
                                       const SessionCopyOptions &options = {}, QString *copied = nullptr,
                                       QVector<FileStamp> *sources = nullptr)
     {
@@ -433,7 +437,7 @@ public:
     }
     // The session's folder moved into `to`'s, only its session file's athleteId rewritten. Called only by the Session
     // (Session::moveTo, its Athlete's moveSessionTo: the shot-ownership plan's phase 5).
-    virtual WriteResult moveToAthlete(const SessionId &id, const SessionOwner &to, QString *newFolder = nullptr)
+    virtual WriteResult moveToAthlete(SessionWriteKey, const SessionId &id, const SessionOwner &to, QString *newFolder = nullptr)
     {
         Q_UNUSED(id); Q_UNUSED(to);
         if (newFolder) newFolder->clear();
@@ -445,7 +449,7 @@ public:
     // DEC-175), its number recorded first as the session's high-water (FILE-SESS-10), so it is never issued
     // again (DEC-91). Under the session's lock for that one write (Locked when another writer holds it).
     // Failed for a shot whose session is not held or whose folder is not there. `where` names where it went.
-    virtual WriteResult trashShot(const ShotRef &shot, QString *where = nullptr) = 0;
+    virtual WriteResult trashShot(SessionWriteKey, const ShotRef &shot, QString *where = nullptr) = 0;
 
     // AN ALLOCATION WITHDRAWN (#396 step 90; LC-SHOT "allocation withdrawn"; behind Session::withdrawShot): a shot allocated
     // at its trigger and dropped before anything of it was written gives its swing folder back. The folder is removed
@@ -453,7 +457,7 @@ public:
     // it, so this can never take a saved file. Its number is recorded as the high-water first (best effort, as the
     // allocation's), so it is never issued again (DEC-91: gaps stay). Under the session's lock (Locked when another
     // writer holds it). Unchanged when the folder is already gone; Failed for a shot whose session is not held.
-    virtual WriteResult withdrawSwing(const ShotRef &shot) = 0;
+    virtual WriteResult withdrawSwing(SessionWriteKey, const ShotRef &shot) = 0;
 
     // ── THE SESSION'S DIAGNOSTICS FILES BY ITS ID (refactor step 3.4a; J-42) ─────────────────────────────
     // The same reads and writes as SessionDiagnosticsFiles' folder-keyed functions, with the same rules
@@ -463,18 +467,18 @@ public:
     // method but swingFolder. Their callers come with step 3.5 (SessionDiagnostics); until then the
     // folder-keyed functions stay the callers' door (IM-S2-4's interim).
     virtual DiagnosticsRead  readDiagnostics(const SessionId &id) = 0;
-    virtual WriteResult      writeDiagnostics(const SessionId &id, const QJsonObject &session,
+    virtual WriteResult      writeDiagnostics(SessionDiagnosticsWriteKey, const SessionId &id, const QJsonObject &session,
                                               const QJsonObject &ledger, const QJsonObject &legacyFallback,
                                               DiagnosticsRead::State *state = nullptr) = 0;
-    virtual WriteResult      backupDiagnostics(const SessionId &id, const QString &tag,
+    virtual WriteResult      backupDiagnostics(SessionWriteKey, const SessionId &id, const QString &tag,
                                                QString *backupPath = nullptr) = 0;
-    virtual WriteResult      setAsideDiagnostics(const SessionId &id, QString *asidePath = nullptr) = 0;
+    virtual WriteResult      setAsideDiagnostics(SessionDiagnosticsWriteKey, const SessionId &id, QString *asidePath = nullptr) = 0;
     virtual SessionInputRead readSessionInput(const SessionId &id) = 0;
-    virtual WriteResult      writeSessionInput(const SessionId &id, const SessionInput &input) = 0;
+    virtual WriteResult      writeSessionInput(SessionWriteKey, const SessionId &id, const SessionInput &input) = 0;
     virtual JsonFileRead     readClubBaseline(const SessionId &id) = 0;
-    virtual WriteResult      writeClubBaseline(const SessionId &id, const QJsonObject &root) = 0;
+    virtual WriteResult      writeClubBaseline(SessionWriteKey, const SessionId &id, const QJsonObject &root) = 0;
     virtual JsonFileRead     readWorkOns(const SessionId &id) = 0;
-    virtual WriteResult      writeWorkOns(const SessionId &id, const QJsonObject &root) = 0;
+    virtual WriteResult      writeWorkOns(SessionDiagnosticsWriteKey, const SessionId &id, const QJsonObject &root) = 0;
     // ── THE SESSION REPORT'S RECORDS BY ITS ID (refactor step 5.6a; FILE-SESS-07, 09, 13; DEC-201, J-66) ──────────────
     // Their rules: src/Stores/session_report_io.h (a newer file read-only, the older report_meta.json read as the input
     // while report_input.json is missing, its source keys dropped only once report_input.json reads back, the session's
@@ -495,26 +499,26 @@ public:
     //                        as `pdfName`, atomically, under the session's lock; on any failure the PDF there is
     //                        untouched. The printed file is removed once it is in place
     virtual ReportRead  readReport(const SessionId &id) { Q_UNUSED(id); return {}; }
-    virtual WriteResult writeReportInput(const SessionId &id, const ReportInput &input)
+    virtual WriteResult writeReportInput(SessionWriteKey, const SessionId &id, const ReportInput &input)
     {
         Q_UNUSED(id); Q_UNUSED(input);
         return { WriteResult::Status::Failed, QStringLiteral("This library cannot save a report.") };
     }
-    virtual WriteResult writeReportRecord(const SessionId &id, const ReportRecord &record, bool removeReplacedPdf = false)
+    virtual WriteResult writeReportRecord(SessionWriteKey, const SessionId &id, const ReportRecord &record, bool removeReplacedPdf = false)
     {
         Q_UNUSED(id); Q_UNUSED(record); Q_UNUSED(removeReplacedPdf);
         return { WriteResult::Status::Failed, QStringLiteral("This library cannot save a report.") };
     }
-    virtual WriteResult migrateReport(const SessionId &id, bool *migrated = nullptr)
+    virtual WriteResult migrateReport(SessionWriteKey, const SessionId &id, bool *migrated = nullptr)
     {
         Q_UNUSED(id);
         if (migrated) *migrated = false;
         return { WriteResult::Status::Unchanged, {} };
     }
     virtual QString           reportStillsFolder(const SessionId &id, const QString &key) { Q_UNUSED(id); Q_UNUSED(key); return {}; }
-    virtual ReportStillWriter reportStillsWriter(const SessionId &id, const QString &key) { Q_UNUSED(id); Q_UNUSED(key); return {}; }
-    virtual QString           reportPrintTarget(const SessionId &id, const QString &pdfName) { Q_UNUSED(id); Q_UNUSED(pdfName); return {}; }
-    virtual WriteResult       placeReportPdf(const SessionId &id, const QString &printedPdf, const QString &pdfName)
+    virtual ReportStillWriter reportStillsWriter(SessionWriteKey, const SessionId &id, const QString &key) { Q_UNUSED(id); Q_UNUSED(key); return {}; }
+    virtual QString           reportPrintTarget(SessionWriteKey, const SessionId &id, const QString &pdfName) { Q_UNUSED(id); Q_UNUSED(pdfName); return {}; }
+    virtual WriteResult       placeReportPdf(SessionWriteKey, const SessionId &id, const QString &printedPdf, const QString &pdfName)
     {
         Q_UNUSED(id); Q_UNUSED(printedPdf); Q_UNUSED(pdfName);
         return { WriteResult::Status::Failed, QStringLiteral("This library cannot save a report.") };
@@ -526,7 +530,7 @@ public:
     // `trunk_ceremony_<n>.json` (n ≥ 2); if that copy cannot be made, nothing is written and the earlier file is untouched
     // (#265: the earlier ceremony is never replaced unless it was kept). A failed write leaves the folder as it was. Owner
     // thread; synchronous, as every write here (the owner's ruling, 27 Nov 2026).
-    virtual TrunkCeremonyWrite writeTrunkCeremony(const SessionId &id, const QByteArray &bytes)
+    virtual TrunkCeremonyWrite writeTrunkCeremony(SessionWriteKey, const SessionId &id, const QByteArray &bytes)
     {
         Q_UNUSED(id); Q_UNUSED(bytes);
         return { { WriteResult::Status::Failed, QStringLiteral("This library cannot save a calibration recording.") }, {}, {} };

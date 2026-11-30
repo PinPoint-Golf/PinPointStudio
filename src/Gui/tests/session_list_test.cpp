@@ -80,6 +80,7 @@
 #include <cstdio>
 #include <memory>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 
@@ -226,8 +227,8 @@ int main(int argc, char **argv)
     athletes.setShotDoors({ &recordings, std::make_shared<SwingStoreRecordingReader>(sessions) });
     AthleteRecord ra; ra.name = QStringLiteral("Alpha Golfer");
     AthleteRecord rb; rb.name = QStringLiteral("Beta Golfer");
-    const AthleteCreateResult ma = athletes.create(ra);
-    const AthleteCreateResult mb = athletes.create(rb);
+    const AthleteCreateResult ma = athletes.create(pinpoint::WriteKeysForTests::athlete(), ra);
+    const AthleteCreateResult mb = athletes.create(pinpoint::WriteKeysForTests::athlete(), rb);
     if (!ma.ok() || !mb.ok()) { std::printf("FAIL: the two athletes were not made\n"); return 1; }
     Athlete *A = ma.athlete;
     Athlete *B = mb.athlete;
@@ -237,7 +238,7 @@ int main(int argc, char **argv)
     const QString b1 = makeSession(B->folder(), B->id(), QDate(2026, 11, 5), 3, QStringLiteral("DRIVER"));   // another day: the move keeps the name
     // L7 and L8's own athlete, so L1–L6 are untouched.
     AthleteRecord rc; rc.name = QStringLiteral("Gamma Golfer");
-    const AthleteCreateResult mc = athletes.create(rc);
+    const AthleteCreateResult mc = athletes.create(pinpoint::WriteKeysForTests::athlete(), rc);
     if (!mc.ok()) { std::printf("FAIL: the third athlete was not made\n"); return 1; }
     Athlete *C = mc.athlete;
     const QString c1 = makeSession(C->folder(), C->id(), QDate(2026, 10, 1), 3, QStringLiteral("7 IRON"));
@@ -246,7 +247,7 @@ int main(int argc, char **argv)
     const QString c4 = makeSession(C->folder(), C->id(), QDate(2026, 10, 4), 2, QStringLiteral("7 IRON"));
     // L9's own athlete: one session whose one swing folder holds nothing yet (no cheap summary, no summary).
     AthleteRecord rd; rd.name = QStringLiteral("Delta Golfer");
-    const AthleteCreateResult md = athletes.create(rd);
+    const AthleteCreateResult md = athletes.create(pinpoint::WriteKeysForTests::athlete(), rd);
     if (!md.ok()) { std::printf("FAIL: the fourth athlete was not made\n"); return 1; }
     Athlete *D = md.athlete;
     const QString dn = makeSession(D->folder(), D->id(), QDate(2026, 9, 1), 0, QString());
@@ -320,7 +321,7 @@ int main(int argc, char **argv)
         QJsonObject root = analysis::toJson(rec);
         root[QStringLiteral("schemaVersion")] = analysis::kPrioritySchemaVersion;
         root[QStringLiteral("ruleVersion")]   = analysis::kPriorityRuleVersion;
-        const WriteResult w = r1 ? sessions.writeWorkOns(r1->entry.id(), root) : WriteResult{};
+        const WriteResult w = r1 ? sessions.writeWorkOns(pinpoint::WriteKeysForTests::sessionDiagnostics(), r1->entry.id(), root) : WriteResult{};
         if (r1) list.reread(r1->entry.id());
         const auto again = rowIn(list, A->id(), a1);
         check("L9 a written summary: its rank-1 work-on", w.ok() && again && again->entry.summary.workOn.known

@@ -210,7 +210,7 @@ void Rig::load()
 
 bool Rig::save()
 {
-    const bool ok = m_repo.save(m_id, m_parts);   // the store logs a failure; the state in memory stands
+    const bool ok = m_repo.save(RigWriteKey(), m_id, m_parts);   // the store logs a failure; the state in memory stands
     m_unsaved = !ok && !m_readOnly;               // a read-only file's refusal is not a failure to retry (P4)
     return ok;
 }

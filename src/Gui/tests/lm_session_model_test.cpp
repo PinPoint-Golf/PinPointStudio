@@ -83,6 +83,7 @@
 #include <initializer_list>
 #include <optional>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 
@@ -650,7 +651,7 @@ int main(int argc, char **argv)
         athletes.setShotDoors({ &recordings, nullptr });
         pinpoint::AthleteRecord golfer;
         golfer.name = QStringLiteral("Board Golfer");
-        pinpoint::Athlete *athlete = athletes.create(golfer).athlete;
+        pinpoint::Athlete *athlete = athletes.create(pinpoint::WriteKeysForTests::athlete(), golfer).athlete;
         pinpoint::Session *session =
             athlete ? athlete->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type")) : nullptr;
         pinpoint::SwingAllocation a;

@@ -57,6 +57,7 @@
 #include <QTest>
 #include <QUuid>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 
@@ -143,9 +144,9 @@ QString sessionOfAGoneGolfer(const QString &root, SessionId *id = nullptr, QStri
 {
     SessionStore earlier;
     AthleteStore golfers([root] { return root; }, &earlier);
-    Athlete *golfer = golfers.create(named(QStringLiteral("Gone Golfer"))).athlete;
+    Athlete *golfer = golfers.create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Gone Golfer"))).athlete;
     Session *s = golfer ? golfer->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type")) : nullptr;
-    if (!s || !earlier.allocateSwing(s->id()).ok() || !s->end().ok())
+    if (!s || !earlier.allocateSwing(pinpoint::WriteKeysForTests::session(), s->id()).ok() || !s->end().ok())
         return {};
     if (id) *id = s->id();
     if (golferFolder) *golferFolder = golfer->folder();
@@ -196,7 +197,7 @@ private slots:
     void createWritesTheFileInAFolderChosenOnce()
     {
         AthleteTestLibrary lib;
-        const AthleteCreateResult made = lib.athletes->create(named(QStringLiteral("Mark Liversedge")));
+        const AthleteCreateResult made = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Mark Liversedge")));
         QVERIFY2(made.ok(), qPrintable(made.result.error));
         Athlete *a = made.athlete;
         QCOMPARE(clean(a->folder()), clean(lib.root() + QStringLiteral("/Mark-Liversedge")));       // C1 the sanitised name
@@ -215,7 +216,7 @@ private slots:
         QCOMPARE(lib.athletes->load(a->id()), a);
 
         // C7 the same name again: the folder is taken, so the next number.
-        const AthleteCreateResult twin = lib.athletes->create(named(QStringLiteral("Mark Liversedge")));
+        const AthleteCreateResult twin = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Mark Liversedge")));
         QVERIFY(twin.ok());
         QCOMPARE(QFileInfo(twin.athlete->folder()).fileName(), QStringLiteral("Mark-Liversedge-2"));
         QVERIFY(twin.athlete->id() != a->id());
@@ -227,20 +228,20 @@ private slots:
         QCOMPARE(clean(other.load(a->id())->folder()), clean(a->folder()));
 
         // C9 a blank name makes nothing.
-        QVERIFY(!lib.athletes->create(named(QStringLiteral("  "))).ok());
+        QVERIFY(!lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("  "))).ok());
     }
 
     // N1–N6: a rename changes the name only — the folder, and the sessions in it, stay (E-02, D4).
     void renameKeepsTheFolder()
     {
         AthleteTestLibrary lib;
-        Athlete *a = lib.athletes->create(named(QStringLiteral("Jess Ratcliffe"))).athlete;
+        Athlete *a = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Jess Ratcliffe"))).athlete;
         QVERIFY(a);
         const QString folder = a->folder();
-        const SessionStartResult s1 = lib.sessions.start(a->sessionOwner(), QStringLiteral("swing"), QStringLiteral("date-name-type"));
+        const SessionStartResult s1 = lib.sessions.start(pinpoint::WriteKeysForTests::athlete(), a->sessionOwner(), QStringLiteral("swing"), QStringLiteral("date-name-type"));
         QVERIFY(s1.ok());
-        QVERIFY(lib.sessions.allocateSwing(s1.id).ok());
-        QVERIFY(lib.sessions.end(s1.id).ok());
+        QVERIFY(lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s1.id).ok());
+        QVERIFY(lib.sessions.end(pinpoint::WriteKeysForTests::session(), s1.id).ok());
 
         QSignalSpy edited(a, &Athlete::recordChanged);
         AthleteRecord r = a->record();
@@ -256,10 +257,10 @@ private slots:
         const QList<SessionIndexEntry> index = a->index();                                          // N5 the history stays
         QCOMPARE(index.size(), 1);
         QCOMPARE(index.first().id(), s1.id);
-        const SessionStartResult s2 = lib.sessions.start(a->sessionOwner(), QStringLiteral("swing"), QStringLiteral("date-name-type"));
+        const SessionStartResult s2 = lib.sessions.start(pinpoint::WriteKeysForTests::athlete(), a->sessionOwner(), QStringLiteral("swing"), QStringLiteral("date-name-type"));
         QVERIFY(s2.ok());
         QCOMPARE(clean(QFileInfo(s2.folder).absolutePath()), clean(folder));                         // N6 the next session too
-        QVERIFY(lib.sessions.end(s2.id).ok());
+        QVERIFY(lib.sessions.end(pinpoint::WriteKeysForTests::session(), s2.id).ok());
     }
 
     // S1–S9: an athlete created before step 2 — read from settings, never written by a read; its
@@ -335,7 +336,7 @@ private slots:
         }
         lib.athletes->list();
         QVERIFY(!QFileInfo::exists(lib.root() + QStringLiteral("/Paddy-Marriott")));
-        const AthleteCreateResult paddy = lib.athletes->create(named(QStringLiteral("Paddy Marriott")));
+        const AthleteCreateResult paddy = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Paddy Marriott")));
         QVERIFY(paddy.ok());
         QCOMPARE(QFileInfo(paddy.athlete->folder()).fileName(), QStringLiteral("Paddy-Marriott-2"));
     }
@@ -345,19 +346,19 @@ private slots:
     void removeTrashesTheWholeFolder()
     {
         AthleteTestLibrary lib;
-        Athlete *a = lib.athletes->create(named(QStringLiteral("Nick Henn"))).athlete;
+        Athlete *a = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Nick Henn"))).athlete;
         QVERIFY(a);
         const QString folder = a->folder();
-        const SessionStartResult s = lib.sessions.start(a->sessionOwner(), QStringLiteral("wrist"), QStringLiteral("date-name-type"));
+        const SessionStartResult s = lib.sessions.start(pinpoint::WriteKeysForTests::athlete(), a->sessionOwner(), QStringLiteral("wrist"), QStringLiteral("date-name-type"));
         QVERIFY(s.ok());
-        QVERIFY(lib.sessions.allocateSwing(s.id).ok());
+        QVERIFY(lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id).ok());
 
         const AthleteRemoval refused = a->remove();                                                 // D1 InProgress: refused
         QCOMPARE(refused.result.status, WriteResult::Status::Failed);
         QVERIFY(QFileInfo::exists(AthleteFiles::athleteFile(folder)));
         QVERIFY(lib.athletes->list().contains(a->id()));
 
-        QVERIFY(lib.sessions.end(s.id).ok());
+        QVERIFY(lib.sessions.end(pinpoint::WriteKeysForTests::session(), s.id).ok());
         QVERIFY2(a->remove().ok(), "remove after the session ended");                                // D2
         QVERIFY(!QFileInfo::exists(folder));                                                         // D3 the folder left the library
         QVERIFY(!lib.athletes->list().contains(a->id()));                                            // D4 and the list
@@ -429,7 +430,7 @@ private slots:
         QVERIFY(notices.first().at(1).toString().contains(QStringLiteral("Chris  Marriott")));
 
         // A library athlete, and a settings athlete renamed onto its folder.
-        Athlete *lib1 = lib.athletes->create(named(QStringLiteral("Delete Me"))).athlete;
+        Athlete *lib1 = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Delete Me"))).athlete;
         QVERIFY(lib1);
         const QString folder = lib1->folder();
         QVERIFY(QDir().mkpath(folder + QStringLiteral("/2026-11-02_Delete-Me_Swing_01/swing_0001")));
@@ -548,7 +549,7 @@ private slots:
         QVERIFY(writeBytes(broken, QByteArrayLiteral("{ not json")));
         const int listed = lib.athletes->list().size();
         QCOMPARE(listed, 1);                                                                         // R3 not listed
-        const AthleteCreateResult again = lib.athletes->create(named(QStringLiteral("Broken")));
+        const AthleteCreateResult again = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Broken")));
         QVERIFY(again.ok());
         QCOMPARE(QFileInfo(again.athlete->folder()).fileName(), QStringLiteral("Broken-2"));
         QCOMPARE(readBytes(broken), QByteArrayLiteral("{ not json"));                                // R4 untouched
@@ -566,11 +567,11 @@ private slots:
         const QString uuid = c.saveAthlete(QString(), QStringLiteral("Wrist Golfer"));
         Athlete *a = c.currentAthlete();
         QVERIFY(a);
-        const SessionStartResult s = lib.sessions.start(a->sessionOwner(), QStringLiteral("wrist"), QStringLiteral("date-name-type"));
+        const SessionStartResult s = lib.sessions.start(pinpoint::WriteKeysForTests::athlete(), a->sessionOwner(), QStringLiteral("wrist"), QStringLiteral("date-name-type"));
         QVERIFY(s.ok());
-        const SwingAllocation sw = lib.sessions.allocateSwing(s.id);
+        const SwingAllocation sw = lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         QVERIFY(sw.ok());
-        QVERIFY(lib.sessions.end(s.id).ok());
+        QVERIFY(lib.sessions.end(pinpoint::WriteKeysForTests::session(), s.id).ok());
 
         QVERIFY(c.wristReferenceSwingDir().isEmpty());                                               // W1 none yet
         QVERIFY(c.setWristReferenceSwingDir(sw.swingFolder));                                        // W2 recorded…
@@ -647,7 +648,7 @@ private slots:
     void activityFromTheIndex()
     {
         AthleteTestLibrary lib;
-        Athlete *a = lib.athletes->create(named(QStringLiteral("Busy Golfer"))).athlete;
+        Athlete *a = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Busy Golfer"))).athlete;
         QVERIFY(a);
         const QString folder = a->folder();
         QVERIFY(QDir().mkpath(folder + QStringLiteral("/2026-10-20_Busy-Golfer_Wrist_01/swing_0001")));
@@ -656,15 +657,15 @@ private slots:
         QCOMPARE(act.sessions, 1);                                                                   // A1 the empty one is not a session
         QCOMPARE(act.lastAtSec, QDateTime(QDate(2026, 10, 20), QTime(0, 0)).toSecsSinceEpoch());     // A2 a legacy one: its day
 
-        const SessionStartResult s = lib.sessions.start(a->sessionOwner(), QStringLiteral("swing"), QStringLiteral("date-name-type"));
+        const SessionStartResult s = lib.sessions.start(pinpoint::WriteKeysForTests::athlete(), a->sessionOwner(), QStringLiteral("swing"), QStringLiteral("date-name-type"));
         QVERIFY(s.ok());
-        QVERIFY(lib.sessions.allocateSwing(s.id).ok());
+        QVERIFY(lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id).ok());
         act = lib.athletes->readActivity(a->sessionOwner());
         QCOMPARE(act.sessions, 2);                                                                   // A3
         const auto entry = lib.sessions.open(s.id);
         QVERIFY(entry);
         QCOMPARE(act.lastAtSec, entry->startedAtUtc.toSecsSinceEpoch());                             // A4 a new one: its start
-        QVERIFY(lib.sessions.end(s.id).ok());
+        QVERIFY(lib.sessions.end(pinpoint::WriteKeysForTests::session(), s.id).ok());
 
         AthleteController &c = lib.makeController();                                                // the controller's rows
         QCOMPARE(c.athletes().first().sessionCount, 2);
@@ -677,9 +678,9 @@ private slots:
     void activityFollowsTheOwners()
     {
         AthleteTestLibrary lib;
-        Athlete *a = lib.athletes->create(named(QStringLiteral("Follow Golfer"))).athlete;
-        Athlete *b = lib.athletes->create(named(QStringLiteral("Target Golfer"))).athlete;
-        Athlete *u = lib.athletes->unassigned(/*create=*/true);
+        Athlete *a = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Follow Golfer"))).athlete;
+        Athlete *b = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Target Golfer"))).athlete;
+        Athlete *u = lib.athletes->unassigned(pinpoint::WriteKeysForTests::athlete(), /*create=*/true);
         QVERIFY(a && b && u);
         AthleteController &c = lib.makeController();
         const auto rowOf = [&c](const Athlete *x) {
@@ -728,12 +729,12 @@ private slots:
     void unassignedOwnerRecordAndFolder()
     {
         AthleteTestLibrary lib;
-        QVERIFY(lib.athletes->unassigned(/*create=*/false) == nullptr);                                // U1 nothing on first need
+        QVERIFY(lib.athletes->unassigned(pinpoint::WriteKeysForTests::athlete(), /*create=*/false) == nullptr);                                // U1 nothing on first need
         QVERIFY(!lib.athletes->list().contains(unassignedAthleteId()));
         QVERIFY(!QFileInfo::exists(lib.root() + QStringLiteral("/(unassigned)")));                    // …and a read writes nothing
 
         WriteResult made;
-        Athlete *u = lib.athletes->unassigned(/*create=*/true, &made);
+        Athlete *u = lib.athletes->unassigned(/*create=*/pinpoint::WriteKeysForTests::athlete(), true, &made);
         QVERIFY2(u, qPrintable(made.error));
         QCOMPARE(u->id(), unassignedAthleteId());                                                      // U2 the fixed id
         QVERIFY(u->isUnassigned());
@@ -745,7 +746,7 @@ private slots:
         QVERIFY(u->record().sex.isEmpty() && u->record().dob.isEmpty());                              // …no norm cohort
 
         // U5 a golfer called "unassigned" gets the sanitised folder, never Unassigned's.
-        Athlete *g = lib.athletes->create(named(QStringLiteral("(unassigned)"))).athlete;
+        Athlete *g = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("(unassigned)"))).athlete;
         QVERIFY(g && !g->isUnassigned());
         QCOMPARE(QFileInfo(g->folder()).fileName(), QStringLiteral("unassigned"));
 
@@ -755,12 +756,12 @@ private slots:
         QCOMPARE(QFileInfo(s->entry()->folder).absolutePath(), QFileInfo(u->folder()).absoluteFilePath());
         QCOMPARE(readJson(SessionFiles::sessionFile(s->entry()->folder)).value(QStringLiteral("athleteId")).toString(),
                  unassignedAthleteId().toString());
-        QVERIFY(lib.sessions.allocateSwing(s->id()).ok());
+        QVERIFY(lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s->id()).ok());
         QVERIFY(s->end().ok());
         AthleteRecord edited = u->record();
         edited.sex = QStringLiteral("male");
         QVERIFY(!u->editRecord(edited).ok());
-        QVERIFY(!lib.athletes->trash(unassignedAthleteId()).ok());
+        QVERIFY(!lib.athletes->trash(pinpoint::WriteKeysForTests::athlete(), unassignedAthleteId()).ok());
         QVERIFY(QFileInfo::exists(u->folder()));
 
         // U7 another store over the same library lists it (found like any athlete's folder).
@@ -775,12 +776,12 @@ private slots:
         // A session an older build captured with no golfer: <library>/unknown, no athlete.json, a file naming no athlete.
         SessionStore older;
         older.setOsTrashForTest(false);
-        const SessionStartResult s = older.start(SessionOwner{ AthleteId(), QString(), lib.root() }, QStringLiteral("swing"),
+        const SessionStartResult s = older.start(pinpoint::WriteKeysForTests::athlete(), SessionOwner{ AthleteId(), QString(), lib.root() }, QStringLiteral("swing"),
                                                  QStringLiteral("date-name-type"));
         QVERIFY(s.ok());
         QVERIFY(QFileInfo(s.folder).absolutePath().endsWith(QStringLiteral("/unknown")));
-        QVERIFY(older.allocateSwing(s.id).ok());
-        QVERIFY(older.end(s.id).ok());
+        QVERIFY(older.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id).ok());
+        QVERIFY(older.end(pinpoint::WriteKeysForTests::session(), s.id).ok());
 
         QVERIFY(lib.athletes->list().contains(unassignedAthleteId()));                                 // U8 listed, in memory…
         QVERIFY(!QFileInfo::exists(lib.root() + QStringLiteral("/(unassigned)")));                    // …nothing written
@@ -818,7 +819,7 @@ private slots:
         // UH2 holding writes nothing: the census, the hold and the load leave every file as it was (its session.json still
         // naming its golfer), and no record of the Unassigned owner is made — nor its folder, by its athlete-level files
         // (Home's swing summary of it is kept in memory while the library holds no record of it).
-        QVERIFY(lib.athletes->writeCache(*u, AthleteRepository::Cache::Tendencies,
+        QVERIFY(lib.athletes->writeCache(pinpoint::WriteKeysForTests::athleteDiagnostics(), *u, AthleteRepository::Cache::Tendencies,
                                          QJsonObject{ { QStringLiteral("schema"), 1 } }).ok());
         QCOMPARE(treeOf(lib.root()), before);
         QVERIFY(!QFileInfo::exists(lib.root() + QStringLiteral("/(unassigned)")));
@@ -912,16 +913,16 @@ private slots:
     void unassignedContinuesItsOwnSessionOfToday()
     {
         AthleteTestLibrary lib;
-        Athlete *u = lib.athletes->unassigned(/*create=*/true);
+        Athlete *u = lib.athletes->unassigned(pinpoint::WriteKeysForTests::athlete(), /*create=*/true);
         QVERIFY(u);
         Session *own = u->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
-        QVERIFY(own && lib.sessions.allocateSwing(own->id()).ok() && own->end().ok());
+        QVERIFY(own && lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), own->id()).ok() && own->end().ok());
         const SessionId ownId = own->id();
         const QString type = own->entry()->identity.type();
         QTest::qWait(20);
-        Athlete *other = lib.athletes->create(named(QStringLiteral("Cabin Golfer"))).athlete;
+        Athlete *other = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Cabin Golfer"))).athlete;
         Session *theirs = other ? other->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type")) : nullptr;
-        QVERIFY(theirs && lib.sessions.allocateSwing(theirs->id()).ok() && theirs->end().ok());   // later, the same day
+        QVERIFY(theirs && lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), theirs->id()).ok() && theirs->end().ok());   // later, the same day
         const QString theirFolder = theirs->entry()->folder;
         QVERIFY(QFile::remove(AthleteFiles::athleteFile(other->folder())));   // not listed on this machine
         AthleteController &c = lib.makeController();
@@ -939,10 +940,10 @@ private slots:
     void aCopyOfAGolfersSessionNeverTakesItsPlace()
     {
         AthleteTestLibrary lib;
-        Athlete *golfer = lib.athletes->create(named(QStringLiteral("Kept Golfer"))).athlete;
+        Athlete *golfer = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Kept Golfer"))).athlete;
         QVERIFY(golfer);
         Session *s = golfer->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
-        QVERIFY(s && lib.sessions.allocateSwing(s->id()).ok() && s->end().ok());
+        QVERIFY(s && lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s->id()).ok() && s->end().ok());
         const QString folder = s->entry()->folder;
         QVERIFY(copyTree(folder, lib.root() + QStringLiteral("/backup-copy")));
         AthleteController &c = lib.makeController();
@@ -961,10 +962,10 @@ private slots:
         {
             SessionStore other;
             AthleteStore golfers([&lib] { return lib.root(); }, &other);
-            Athlete *golfer = golfers.create(named(QStringLiteral("Away Golfer"))).athlete;
+            Athlete *golfer = golfers.create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Away Golfer"))).athlete;
             QVERIFY(golfer);
             Session *s = golfer->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
-            QVERIFY(s && other.allocateSwing(s->id()).ok());
+            QVERIFY(s && other.allocateSwing(pinpoint::WriteKeysForTests::session(), s->id()).ok());
             folder = s->entry()->folder;
             QFile f(AthleteFiles::athleteFile(golfer->folder()));
             QVERIFY(f.open(QIODevice::WriteOnly) && f.write("{ \"schema\": ") > 0);   // half a file, as a share read gives it
@@ -985,9 +986,9 @@ private slots:
     void pickerShowsUnassignedOnlyWithSessions()
     {
         AthleteTestLibrary lib;
-        Athlete *golfer = lib.athletes->create(named(QStringLiteral("Real Golfer"))).athlete;
+        Athlete *golfer = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Real Golfer"))).athlete;
         QVERIFY(golfer);
-        Athlete *u = lib.athletes->unassigned(/*create=*/true);
+        Athlete *u = lib.athletes->unassigned(pinpoint::WriteKeysForTests::athlete(), /*create=*/true);
         QVERIFY(u);
         AthleteController &c = lib.makeController();
         const auto listed = [&c](const AthleteId &id) {
@@ -998,7 +999,7 @@ private slots:
         QVERIFY(listed(golfer->id()));
         QVERIFY(!listed(unassignedAthleteId()));                                                       // P1 empty: hidden
         Session *s = u->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
-        QVERIFY(s && lib.sessions.allocateSwing(s->id()).ok() && s->end().ok());
+        QVERIFY(s && lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s->id()).ok() && s->end().ok());
         c.refreshActivity();
         QVERIFY(listed(unassignedAthleteId()));                                                        // P2 holds a session: shown
         QVERIFY(c.isUnassignedSession(s->entry()->folder));
@@ -1024,14 +1025,14 @@ private slots:
         // J1 (J-68, review B3): the last session moved out while Unassigned is the athlete on screen — the app goes to the
         // golfer it went to, and Unassigned, empty, leaves the picker (R-UNASSIGNED-3).
         Session *s2 = u->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
-        QVERIFY(s2 && lib.sessions.allocateSwing(s2->id()).ok() && s2->end().ok());
+        QVERIFY(s2 && lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s2->id()).ok() && s2->end().ok());
         const QString from2 = s2->entry()->folder;
         c.refreshActivity();
         QVERIFY(c.selectAthlete(unassignedAthleteId().toString()));
         QVERIFY(c.currentIsUnassigned() && listed(unassignedAthleteId()));
         // To a second golfer: a same-day Unassigned session takes the moved one's folder name again (…_Swing_01), which
         // the first golfer's folder already holds — that refusal is its own finding (NOTES-5.1 E-8), not J-68's.
-        Athlete *second = lib.athletes->create(named(QStringLiteral("Second Golfer"))).athlete;
+        Athlete *second = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Second Golfer"))).athlete;
         QVERIFY(second);
         c.refreshActivity();
         QCOMPARE(c.moveSessionToAthlete(from2, second->id().toString()), QString());

@@ -27,6 +27,7 @@
 
 #include "../../DomainModel/recording_repository.h"   // ShotArchiveCommands
 #include "../swing_paths.h"
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #include <QSet>
 #include <QString>
@@ -46,22 +47,22 @@ inline ShotArchiveCommandSet everyShotCommands(const QString &sessionDir, const 
         c.convertFirst = [mine](RecordingRepository &via, const ShotRef &at) {
             ConversionResult refused;
             refused.error = QStringLiteral("not this swing");
-            return mine(at) ? via.convert(at, /*deleteJson=*/true) : refused;
+            return mine(at) ? via.convert(pinpoint::WriteKeysForTests::shot(), at, /*deleteJson=*/true) : refused;
         };
         c.writeStub = [mine](RecordingRepository &via, const ShotRef &at, const QJsonObject &stub) {
-            return mine(at) ? via.writeArchiveStub(at, stub) : WriteResult{ WriteResult::Status::Failed, QStringLiteral("not this swing") };
+            return mine(at) ? via.writeArchiveStub(pinpoint::WriteKeysForTests::shot(), at, stub) : WriteResult{ WriteResult::Status::Failed, QStringLiteral("not this swing") };
         };
         c.mergeReview = [mine](RecordingRepository &via, const ShotRef &at, const ReviewEdit &edit) {
-            return mine(at) ? via.editReview(at, edit) : WriteResult{ WriteResult::Status::Failed, QStringLiteral("not this swing") };
+            return mine(at) ? via.editReview(pinpoint::WriteKeysForTests::shot(), at, edit) : WriteResult{ WriteResult::Status::Failed, QStringLiteral("not this swing") };
         };
         c.keepReview = [mine](RecordingRepository &via, const ShotRef &at, const KeptStubReview &kept) {
-            return mine(at) ? via.keepStubReview(at, kept) : WriteResult{ WriteResult::Status::Failed, QStringLiteral("not this swing") };
+            return mine(at) ? via.keepStubReview(pinpoint::WriteKeysForTests::shot(), at, kept) : WriteResult{ WriteResult::Status::Failed, QStringLiteral("not this swing") };
         };
         c.keptReview = [mine](RecordingRepository &via, const ShotRef &at) -> std::optional<KeptStubReview> {
             return mine(at) ? via.keptStubReview(at) : std::nullopt;
         };
         c.releaseReview = [mine](RecordingRepository &via, const ShotRef &at) {
-            return mine(at) ? via.releaseStubReview(at) : WriteResult{ WriteResult::Status::Failed, QStringLiteral("not this swing") };
+            return mine(at) ? via.releaseStubReview(pinpoint::WriteKeysForTests::shot(), at) : WriteResult{ WriteResult::Status::Failed, QStringLiteral("not this swing") };
         };
         out << c;
     }

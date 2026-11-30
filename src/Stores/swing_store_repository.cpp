@@ -167,7 +167,7 @@ QString SwingStoreRecordingRepository::swingFolder(const ShotRef &shot) const
 
 // ── The writes ───────────────────────────────────────────────────────────────────────────────────
 
-WriteResult SwingStoreRecordingRepository::create(const ShotRef &shot, const NewRecording &recording,
+WriteResult SwingStoreRecordingRepository::create(ShotWriteKey, const ShotRef &shot, const NewRecording &recording,
                                                   const PersistOptions &options)
 {
     QString why;
@@ -207,7 +207,7 @@ WriteResult SwingStoreRecordingRepository::writeOutsideLibrary(const QString &fo
                                          recording.reviewClub);
 }
 
-WriteResult SwingStoreRecordingRepository::create(const ShotRef &shot,
+WriteResult SwingStoreRecordingRepository::create(ShotWriteKey, const ShotRef &shot,
                                                   const lm::LaunchMonitorReading &reading,
                                                   const DeviceOnlyMeta &meta)
 {
@@ -241,7 +241,7 @@ WriteResult SwingStoreRecordingRepository::create(const QString &swingDir,
     return SwingDocWriter::writeDeviceOnlySwing(swingDir, reading, meta);
 }
 
-WriteResult SwingStoreRecordingRepository::create(const ShotRef &shot, const DeviceOnlyMeta &facts)
+WriteResult SwingStoreRecordingRepository::create(ShotWriteKey, const ShotRef &shot, const DeviceOnlyMeta &facts)
 {
     QString why;
     const QString swingDir = folderOf(shot, &why);
@@ -266,7 +266,7 @@ WriteResult SwingStoreRecordingRepository::create(const ShotRef &shot, const Dev
 
 // ── The captured shot's first write (#379 step 15; R-REC-1) ───────────────────────────────────────────────────────
 
-MediaWritten SwingStoreRecordingRepository::writeMedia(const ShotRef &shot, const CapturedMedia &media)
+MediaWritten SwingStoreRecordingRepository::writeMedia(ShotWriteKey, const ShotRef &shot, const CapturedMedia &media)
 {
     MediaWritten out;
     QString why;
@@ -336,19 +336,24 @@ void logVerdicts(const analysis::IntegrityVerdicts &v)
 
 } // namespace
 
-DocumentWritten SwingStoreRecordingRepository::createFromCapture(const ShotRef &shot, const FirstDocument &doc,
+DocumentWritten SwingStoreRecordingRepository::createFromCapture(ShotWriteKey key, const ShotRef &shot, const FirstDocument &doc,
                                                                  const PersistOptions &options)
 {
     DocumentWritten out;
-    if (!doc.wholeDocument.isEmpty()) {   // a tool's fixture, written as it is, through the same first write
-        out.manifest = doc.wholeDocument;
-        out.streams  = out.manifest.value(QStringLiteral("streams")).toArray().size();
+    // THE DOCUMENT, through the one first write (it refuses a document already there), with the Shot's key it was handed
+    // (forwarded, never made here).
+    const auto writeDocument = [&](qint64 t0) {
         NewRecording rec;
         rec.header   = out.manifest;
         rec.analysis = doc.analysis.get();
-        out.result = create(shot, rec, options);
-        cardDetailOf(out, doc.analysis.get(), doc.capture.windowStartUs);
+        out.result   = create(key, shot, rec, options);
+        cardDetailOf(out, doc.analysis.get(), t0);
         return out;
+    };
+    if (!doc.wholeDocument.isEmpty()) {   // a tool's fixture, written as it is, through the same first write
+        out.manifest = doc.wholeDocument;
+        out.streams  = out.manifest.value(QStringLiteral("streams")).toArray().size();
+        return writeDocument(doc.capture.windowStartUs);
     }
     if (!doc.capture.job) {
         out.result = status(WriteResult::Status::Failed, QStringLiteral("no capture job to write the document from"));
@@ -380,16 +385,10 @@ DocumentWritten SwingStoreRecordingRepository::createFromCapture(const ShotRef &
         logVerdicts(v);
     }
     out.streams = out.manifest.value(QStringLiteral("streams")).toArray().size();
-    // THE DOCUMENT LAST, through the one first write (it refuses a document already there).
-    NewRecording rec;
-    rec.header   = out.manifest;
-    rec.analysis = doc.analysis.get();
-    out.result = create(shot, rec, options);
-    cardDetailOf(out, doc.analysis.get(), t0);
-    return out;
+    return writeDocument(t0);   // the document last
 }
 
-WriteResult SwingStoreRecordingRepository::writeClipFile(const ShotRef &shot, const QString &fileName,
+WriteResult SwingStoreRecordingRepository::writeClipFile(ShotWriteKey, const ShotRef &shot, const QString &fileName,
                                                          const QByteArray &bytes)
 {
     QString why;
@@ -424,7 +423,7 @@ WriteResult SwingStoreRecordingRepository::writeClipFile(const ShotRef &shot, co
     return status(WriteResult::Status::Written);
 }
 
-WriteResult SwingStoreRecordingRepository::completeCapture(const ShotRef &shot,
+WriteResult SwingStoreRecordingRepository::completeCapture(ShotWriteKey, const ShotRef &shot,
                                                            const lm::LaunchMonitorReading &reading,
                                                            const QJsonObject &followedClub,
                                                            bool *clubReplaced)
@@ -452,7 +451,7 @@ WriteResult SwingStoreRecordingRepository::completeCapture(const QString &swingD
     return SwingDocWriter::updateLaunchMonitor(swingDir, reading, followedClub, clubReplaced);
 }
 
-WriteResult SwingStoreRecordingRepository::completeCapture(const ShotRef &shot,
+WriteResult SwingStoreRecordingRepository::completeCapture(ShotWriteKey, const ShotRef &shot,
                                                            const StreamArrival &arrival)
 {
     QString why;
@@ -472,7 +471,7 @@ WriteResult SwingStoreRecordingRepository::completeCapture(const QString &swingD
     return SwingDocWriter::updateStreamOrigin(swingDir, arrival);
 }
 
-WriteResult SwingStoreRecordingRepository::writeAnalysis(const ShotRef &shot,
+WriteResult SwingStoreRecordingRepository::writeAnalysis(ShotWriteKey, const ShotRef &shot,
                                                          const AnalysisOutcome &outcome,
                                                          const PersistOptions &options)
 {
@@ -525,7 +524,8 @@ WriteResult SwingStoreRecordingRepository::writeAnalysis(const QString &swingDir
     return SwingDocWriter::writeDocument(swingDir, manifest, outcome.analysis, QString());
 }
 
-WriteResult SwingStoreRecordingRepository::editReview(const ShotRef &shot, const ReviewEdit &edit)
+WriteResult SwingStoreRecordingRepository::underSessionLock(const ShotRef &shot,
+                                                            const std::function<WriteResult(const QString &swingDir)> &write)
 {
     QString why;
     const QString swingDir = folderOf(shot, &why);
@@ -535,7 +535,12 @@ WriteResult SwingStoreRecordingRepository::editReview(const ShotRef &shot, const
     WriteResult refused;
     if (refusedByLock(lock, &refused))
         return refused;
-    return editReview(swingDir, edit);
+    return write(swingDir);
+}
+
+WriteResult SwingStoreRecordingRepository::editReview(ShotWriteKey, const ShotRef &shot, const ReviewEdit &edit)
+{
+    return underSessionLock(shot, [&](const QString &swingDir) { return editReview(swingDir, edit); });
 }
 
 WriteResult SwingStoreRecordingRepository::editReview(const QString &swingDir, const ReviewEdit &edit)
@@ -602,7 +607,7 @@ analysis::MeasurementSet SwingStoreRecordingRepository::readMeasurements(const S
         SwingStore::loadAnalysis(swingDir).value(QStringLiteral("analysis")).toObject());
 }
 
-ConversionResult SwingStoreRecordingRepository::convert(const ShotRef &shot, bool deleteJson)
+ConversionResult SwingStoreRecordingRepository::convert(ShotWriteKey, const ShotRef &shot, bool deleteJson)
 {
     QString why;
     const QString swingDir = folderOf(shot, &why);
@@ -649,7 +654,7 @@ namespace {
 constexpr int kCacheLockWaitMs = 250;
 }
 
-WriteResult SwingStoreRecordingRepository::writeShotCaches(const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait)
+WriteResult SwingStoreRecordingRepository::writeShotCaches(ShotWriteKey, const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait)
 {
     if (!caches.any())
         return status(WriteResult::Status::Unchanged);
@@ -696,17 +701,9 @@ WriteResult SwingStoreRecordingRepository::writeShotCaches(const ShotRef &shot, 
     return status(wrote ? WriteResult::Status::Written : WriteResult::Status::Unchanged);
 }
 
-WriteResult SwingStoreRecordingRepository::writeArchiveStub(const ShotRef &shot, const QJsonObject &stub)
+WriteResult SwingStoreRecordingRepository::writeArchiveStub(ShotWriteKey, const ShotRef &shot, const QJsonObject &stub)
 {
-    QString why;
-    const QString swingDir = folderOf(shot, &why);
-    if (swingDir.isEmpty())
-        return status(WriteResult::Status::Failed, why);
-    FolderLock lock(sessionFolderOf(swingDir));
-    WriteResult refused;
-    if (refusedByLock(lock, &refused))
-        return refused;
-    return SwingDocWriter::writeArchiveStub(swingDir, stub);
+    return underSessionLock(shot, [&](const QString &swingDir) { return SwingDocWriter::writeArchiveStub(swingDir, stub); });
 }
 
 // ── The stub's review kept aside during a restore (the shot-ownership plan's phase 5) ────────────────────────────
@@ -717,7 +714,7 @@ namespace {
 constexpr const char *kStubReviewSchema = "pinpoint.stubreview/1";
 }
 
-WriteResult SwingStoreRecordingRepository::keepStubReview(const ShotRef &shot, const KeptStubReview &kept)
+WriteResult SwingStoreRecordingRepository::keepStubReview(ShotWriteKey, const ShotRef &shot, const KeptStubReview &kept)
 {
     QString why;
     const QString swingDir = folderOf(shot, &why);
@@ -754,7 +751,7 @@ std::optional<KeptStubReview> SwingStoreRecordingRepository::keptStubReview(cons
     return k;
 }
 
-WriteResult SwingStoreRecordingRepository::releaseStubReview(const ShotRef &shot)
+WriteResult SwingStoreRecordingRepository::releaseStubReview(ShotWriteKey, const ShotRef &shot)
 {
     QString why;
     const QString swingDir = folderOf(shot, &why);
@@ -804,7 +801,7 @@ void holdForTest()
 
 } // namespace
 
-WriteResult SwingStoreRecordingRepository::writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json,
+WriteResult SwingStoreRecordingRepository::writeTruth(ShotWriteKey, const ShotRef &shot, TruthView view, const QJsonObject &json,
                                                       const TruthReplaceRule &rule, bool *keptExisting)
 {
     if (keptExisting) *keptExisting = false;
@@ -849,7 +846,7 @@ QJsonObject SwingStoreRecordingRepository::truth(const ShotRef &shot, TruthView 
 
 // ── The one-off migration, and the shot kind ─────────────────────────────────────────────────────
 
-WriteResult SwingStoreRecordingRepository::backfillAnalysisContext(const ShotRef &shot,
+WriteResult SwingStoreRecordingRepository::backfillAnalysisContext(ShotWriteKey, const ShotRef &shot,
                                                                    const AthleteRecordFacts &facts,
                                                                    const PersistOptions &options)
 {

@@ -57,6 +57,7 @@
 #include "../../Vocabulary/LaunchMonitor/launch_monitor_reading.h"
 #include "../../LaunchMonitor/gcquad_csv_parser.h"
 #include "../../Core/tests/isolated_stores.h"
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #include <QDir>
 #include <QFile>
@@ -477,7 +478,7 @@ void passThrough(const char *name, const QJsonObject &block)
     NewRecording first;
     first.header   = withRig(baseDocument(), block);
     first.analysis = &an;
-    check(ok(repo.create(shot, first), "create"), "create (the live writeDocument) writes the document");
+    check(ok(repo.create(pinpoint::WriteKeysForTests::shot(), shot, first), "create"), "create (the live writeDocument) writes the document");
     keeps(dir, "the live create");
     firstStored = SwingStore::load(dir).value(QStringLiteral("rig"));
 
@@ -485,13 +486,13 @@ void passThrough(const char *name, const QJsonObject &block)
     //    removes their keys: the branch that rewrites the review block).
     ReviewEdit e1;
     e1.rating = 4; e1.note = QStringLiteral("good"); e1.club = QStringLiteral("7 IRON");
-    check(ok(repo.editReview(shot, e1), "editReview"), "editReview (rating, note, club)");
+    check(ok(repo.editReview(pinpoint::WriteKeysForTests::shot(), shot, e1), "editReview"), "editReview (rating, note, club)");
     keeps(dir, "editReview");
     ReviewEdit e2;
     e2.excluded = true; e2.clubOverride = QStringLiteral("PW");
     ReviewEdit e3;
     e3.excluded = false; e3.clubOverride = QString();
-    check(ok(repo.editReview(shot, e2), "editReview") && ok(repo.editReview(shot, e3), "editReview")
+    check(ok(repo.editReview(pinpoint::WriteKeysForTests::shot(), shot, e2), "editReview") && ok(repo.editReview(pinpoint::WriteKeysForTests::shot(), shot, e3), "editReview")
               && !SwingStore::load(dir).value(QStringLiteral("review")).toObject().contains(QStringLiteral("excluded")),
           "editReview (an exclusion and override, set, then cleared: their keys removed)");
     keeps(dir, "editReview's key removal");
@@ -506,14 +507,14 @@ void passThrough(const char *name, const QJsonObject &block)
     arrival.frameTUs = { 0, 33333, 66666 };
     arrival.playbackFps = 30.0;
     arrival.framesClock = QStringLiteral("clip");
-    check(ok(repo.completeCapture(shot, arrival), "completeCapture(arrival)"), "updateStreamOrigin (a phone clip lands)");
+    check(ok(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), shot, arrival), "completeCapture(arrival)"), "updateStreamOrigin (a phone clip lands)");
     keeps(dir, "updateStreamOrigin");
 
     // 4. updateLaunchMonitor (completeCapture with a reading), then again with follow-club.
-    check(ok(repo.completeCapture(shot, *reading), "completeCapture(reading)"), "updateLaunchMonitor (a reading)");
+    check(ok(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), shot, *reading), "completeCapture(reading)"), "updateLaunchMonitor (a reading)");
     keeps(dir, "updateLaunchMonitor");
     bool replaced = false;
-    check(ok(repo.completeCapture(shot, *reading, QJsonObject{ { QStringLiteral("name"), QStringLiteral("PW") } }, &replaced),
+    check(ok(repo.completeCapture(pinpoint::WriteKeysForTests::shot(), shot, *reading, QJsonObject{ { QStringLiteral("name"), QStringLiteral("PW") } }, &replaced),
              "completeCapture(follow-club)"),
           "updateLaunchMonitor (follow-club: the device named another club)");
     keeps(dir, "updateLaunchMonitor with follow-club");
@@ -522,28 +523,28 @@ void passThrough(const char *name, const QJsonObject &block)
     PersistOptions dry;
     dry.dryRun = true;
     QByteArray before = fileBytes(dir);
-    check(ok(repo.writeAnalysis(shot, AnalysisOutcome{}, dry), "refresh dry run") && fileBytes(dir) == before,
+    check(ok(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), shot, AnalysisOutcome{}, dry), "refresh dry run") && fileBytes(dir) == before,
           "refreshLaunchMonitorRows' dry run writes nothing");
-    check(ok(repo.writeAnalysis(shot, AnalysisOutcome{}), "refresh"), "refreshLaunchMonitorRows (lm_repair's rewrite)");
+    check(ok(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), shot, AnalysisOutcome{}), "refresh"), "refreshLaunchMonitorRows (lm_repair's rewrite)");
     keeps(dir, "refreshLaunchMonitorRows");
 
     // 6. The re-analysis write-back (writeDocument from the document on disk), and a dry run.
     AnalysisOutcome out;
     out.analysis = &an;
-    check(ok(repo.writeAnalysis(shot, out), "writeAnalysis"), "the write-back (writeAnalysis, pose kept)");
+    check(ok(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), shot, out), "writeAnalysis"), "the write-back (writeAnalysis, pose kept)");
     keeps(dir, "the re-analysis write-back");
     before = fileBytes(dir);
-    check(ok(repo.writeAnalysis(shot, out, dry), "writeAnalysis dry") && fileBytes(dir) == before,
+    check(ok(repo.writeAnalysis(pinpoint::WriteKeysForTests::shot(), shot, out, dry), "writeAnalysis dry") && fileBytes(dir) == before,
           "the write-back's dry run writes nothing");
 
     // 7. recordBackfilledContext (the step-1 backfill): a dry run, then the write.
     AthleteRecordFacts facts;
     facts.heightM = 1.8;
     before = fileBytes(dir);
-    const WriteResult wouldBackfill = repo.backfillAnalysisContext(shot, facts, dry);
+    const WriteResult wouldBackfill = repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), shot, facts, dry);
     check(wouldBackfill.status == WriteResult::Status::Written && fileBytes(dir) == before,
           "the backfill's dry run would write, and writes nothing");
-    const WriteResult backfilled = repo.backfillAnalysisContext(shot, facts);
+    const WriteResult backfilled = repo.backfillAnalysisContext(pinpoint::WriteKeysForTests::shot(), shot, facts);
     check(backfilled.status == WriteResult::Status::Written
               && SwingStore::load(dir).contains(QStringLiteral("analysisContext")),
           "the backfill records the analysis context");
@@ -565,7 +566,7 @@ void passThrough(const char *name, const QJsonObject &block)
         check(f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(withRig(baseDocument(), block)).toJson()) > 0,
               "a JSON-era swing.json carrying the block");
     }
-    const ConversionResult c = repo.convert(testdoc::ref(jsonEra.path()), /*deleteJson=*/true);
+    const ConversionResult c = repo.convert(pinpoint::WriteKeysForTests::shot(), testdoc::ref(jsonEra.path()), /*deleteJson=*/true);
     check(c.outcome == ConversionResult::Outcome::Converted && QFile::exists(jsonEra.path() + QStringLiteral("/swing.ppsw"))
               && !QFile::exists(jsonEra.path() + QStringLiteral("/swing.json")),
           "convert: swing.json becomes swing.ppsw");
@@ -705,7 +706,7 @@ void testFirstDocumentsCarryTheBlock()
     QTemporaryDir camDir;
     NewRecording rec;
     rec.header = captureHeaderJson(job, 1000000, 200000, in);
-    check(repo.create(testdoc::ref(camDir.path()), rec).ok(), "a camera shot's first document written");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(camDir.path()), rec).ok(), "a camera shot's first document written");
     const rg::RigReference c = writtenRig(camDir.path());
     QStringList sensorKeys;
     for (const rg::SensorSetup &sensor : c.rigState().sensors) sensorKeys << sensor.key.persisted();
@@ -729,7 +730,7 @@ void testFirstDocumentsCarryTheBlock()
     QTemporaryDir ballDir;
     NewRecording ballRec;
     ballRec.header = captureHeaderJson(job, 1000000, 200000, ballOnly);
-    check(repo.create(testdoc::ref(ballDir.path()), ballRec).ok(), "a shot with only a ball track written");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(ballDir.path()), ballRec).ok(), "a shot with only a ball track written");
     const rg::RigReference b = writtenRig(ballDir.path());
     check(b.rigState().cameras.size() == 1 && b.rigState().cameras.at(0).key().persistedCameraKey() == webcam.persistedCameraKey()
               && b.rigState().sensors.isEmpty(),
@@ -742,8 +743,8 @@ void testFirstDocumentsCarryTheBlock()
     meta.swingId = QStringLiteral("swing_0002");
     meta.rig     = whole;
     QTemporaryDir lmDir, phoneDir;
-    check(reading && repo.create(testdoc::ref(lmDir.path()), *reading, meta).ok(), "a device-only shot's document written");
-    check(repo.create(testdoc::ref(phoneDir.path()), meta).ok(), "a phone-only shot's document written");
+    check(reading && repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(lmDir.path()), *reading, meta).ok(), "a device-only shot's document written");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(phoneDir.path()), meta).ok(), "a phone-only shot's document written");
     for (const QString &dir : { lmDir.path(), phoneDir.path() }) {
         const rg::RigReference r = writtenRig(dir);
         check(r.state() == rg::RigReference::State::Known && r.rigState().cameras.isEmpty() && r.rigState().sensors.isEmpty()
@@ -766,7 +767,7 @@ void testFirstDocumentsCarryTheBlock()
     QTemporaryDir laterDir;
     NewRecording laterRec;
     laterRec.header = captureHeaderJson(later, 1000000, 200000, in);
-    check(repo.create(testdoc::ref(laterDir.path()), laterRec).ok(), "a shot after a calibration change written");
+    check(repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(laterDir.path()), laterRec).ok(), "a shot after a calibration change written");
     check(writtenRig(laterDir.path()).ref().state() != writtenRig(camDir.path()).ref().state(),
           "…the two shots hold two stateIds");
     check(fileBytes(camDir.path()) == earlier, "…and the earlier file is byte-identical");

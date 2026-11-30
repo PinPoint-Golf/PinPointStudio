@@ -22,6 +22,7 @@
 #include "real_path.h"   // realPath: links resolved, junctions too on Windows (#243)
 
 #include "../../src/DomainModel/athlete.h"
+#include "../../src/DomainModel/migration_write_keys.h"   // the migration key (R-REC-1; goes with step 3.0)
 #include "../../src/DomainModel/session_identity.h"
 #include "../../src/DomainModel/session_input.h"
 #include "../../src/Stores/athlete_files.h"
@@ -1501,7 +1502,7 @@ void Writer::writeGolferInput()
                 }
                 edit.labelCorrections = list;
             }
-            const WriteResult w = m_run.recordings.editReview(shot, edit);
+            const WriteResult w = m_run.recordings.editReview(pinpoint::WriteKeysForMigrations::shot(), shot, edit);
             if (w.ok() && w.status != WriteResult::Status::Unchanged) m_log.written << clean(SwingStore::info(swingDir).path);
             else { ok = false; fail(QStringLiteral("M3 %1/%2: %3's review not written (%4)").arg(g.athleteToken, g.name,
                                                                                                SwingPaths::swingFolderName(it.key()), w.error)); }

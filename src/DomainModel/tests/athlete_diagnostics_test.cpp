@@ -105,6 +105,7 @@
 #include <algorithm>
 #include <atomic>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #ifndef PP_LIVE_SWINGS_DIR
 #  define PP_LIVE_SWINGS_DIR "."
@@ -172,40 +173,40 @@ public:
     // disk or a folder the OS will not write to. A folder's permissions cannot do it on Windows, which ignores them.
     QString refuseWritesIn;
 
-    SessionStartResult start(const SessionOwner &o, const QString &t, const QString &p) override { return m.start(o, t, p); }
+    SessionStartResult start(AthleteWriteKey, const SessionOwner &o, const QString &t, const QString &p) override { return m.start(pinpoint::WriteKeysForTests::athlete(), o, t, p); }
     SessionId todaysSession(const SessionOwner &o, const QString &t) override { return m.todaysSession(o, t); }
-    WriteResult resume(const SessionId &id, const QString &t) override { return m.resume(id, t); }
-    WriteResult end(const SessionId &id) override { return m.end(id); }
+    WriteResult resume(AthleteWriteKey, const SessionId &id, const QString &t) override { return m.resume(pinpoint::WriteKeysForTests::athlete(), id, t); }
+    WriteResult end(SessionWriteKey, const SessionId &id) override { return m.end(pinpoint::WriteKeysForTests::session(), id); }
     QList<SessionIndexEntry> enumerate(const SessionOwner &o) override { return m.enumerate(o); }
     std::optional<SessionIndexEntry> open(const SessionId &id) const override { return m.open(id); }
     SessionId openFolder(const QString &f, const AthleteId &a) override { return m.openFolder(f, a); }
     ShotRef openSwingFolder(const QString &f, const AthleteId &a) override { return m.openSwingFolder(f, a); }
-    SwingAllocation allocateSwing(const SessionId &id) override { return m.allocateSwing(id); }
+    SwingAllocation allocateSwing(SessionWriteKey, const SessionId &id) override { return m.allocateSwing(pinpoint::WriteKeysForTests::session(), id); }
     QList<ShotRef> shots(const SessionId &id) const override { return m.shots(id); }
     QString swingFolder(const ShotRef &s) const override { return m.swingFolder(s); }
     bool folderPresent(const SessionId &id) const override { return m.folderPresent(id); }
-    SessionArchiveResult archive(const SessionId &id, const SessionArchiveOptions &o, const ShotArchiveCommandSet &c,
+    SessionArchiveResult archive(SessionWriteKey, const SessionId &id, const SessionArchiveOptions &o, const ShotArchiveCommandSet &c,
                                  const SessionArchiveProgress &p) override
-    { return m.archive(id, o, c, p); }
-    SessionArchiveResult restore(const SessionId &id, const ShotArchiveCommandSet &c, const SessionArchiveProgress &p) override
-    { return m.restore(id, c, p); }
-    WriteResult trash(const SessionId &id, QString *w) override { return m.trash(id, w); }
-    WriteResult trashShot(const ShotRef &s, QString *w) override { return m.trashShot(s, w); }
-    WriteResult withdrawSwing(const ShotRef &s) override { return m.withdrawSwing(s); }
+    { return m.archive(pinpoint::WriteKeysForTests::session(), id, o, c, p); }
+    SessionArchiveResult restore(SessionWriteKey, const SessionId &id, const ShotArchiveCommandSet &c, const SessionArchiveProgress &p) override
+    { return m.restore(pinpoint::WriteKeysForTests::session(), id, c, p); }
+    WriteResult trash(AthleteWriteKey, const SessionId &id, QString *w) override { return m.trash(pinpoint::WriteKeysForTests::athlete(), id, w); }
+    WriteResult trashShot(SessionWriteKey, const ShotRef &s, QString *w) override { return m.trashShot(pinpoint::WriteKeysForTests::session(), s, w); }
+    WriteResult withdrawSwing(SessionWriteKey, const ShotRef &s) override { return m.withdrawSwing(pinpoint::WriteKeysForTests::session(), s); }
     DiagnosticsRead readDiagnostics(const SessionId &id) override { ++diagnosticsReads; return m.readDiagnostics(id); }
-    WriteResult writeDiagnostics(const SessionId &id, const QJsonObject &s, const QJsonObject &l, const QJsonObject &f,
+    WriteResult writeDiagnostics(SessionDiagnosticsWriteKey, const SessionId &id, const QJsonObject &s, const QJsonObject &l, const QJsonObject &f,
                                  DiagnosticsRead::State *st) override
-    { return refuses(id) ? refusal(id) : m.writeDiagnostics(id, s, l, f, st); }
-    WriteResult backupDiagnostics(const SessionId &id, const QString &t, QString *p) override
-    { return refuses(id) ? refusal(id) : m.backupDiagnostics(id, t, p); }
-    WriteResult setAsideDiagnostics(const SessionId &id, QString *p) override
-    { return refuses(id) ? refusal(id) : m.setAsideDiagnostics(id, p); }
+    { return refuses(id) ? refusal(id) : m.writeDiagnostics(pinpoint::WriteKeysForTests::sessionDiagnostics(), id, s, l, f, st); }
+    WriteResult backupDiagnostics(SessionWriteKey, const SessionId &id, const QString &t, QString *p) override
+    { return refuses(id) ? refusal(id) : m.backupDiagnostics(pinpoint::WriteKeysForTests::session(), id, t, p); }
+    WriteResult setAsideDiagnostics(SessionDiagnosticsWriteKey, const SessionId &id, QString *p) override
+    { return refuses(id) ? refusal(id) : m.setAsideDiagnostics(pinpoint::WriteKeysForTests::sessionDiagnostics(), id, p); }
     SessionInputRead readSessionInput(const SessionId &id) override { ++inputReads; return m.readSessionInput(id); }
-    WriteResult writeSessionInput(const SessionId &id, const SessionInput &in) override
-    { return refuses(id) ? refusal(id) : m.writeSessionInput(id, in); }
+    WriteResult writeSessionInput(SessionWriteKey, const SessionId &id, const SessionInput &in) override
+    { return refuses(id) ? refusal(id) : m.writeSessionInput(pinpoint::WriteKeysForTests::session(), id, in); }
     JsonFileRead readClubBaseline(const SessionId &id) override { ++baselineReads; return m.readClubBaseline(id); }
-    WriteResult writeClubBaseline(const SessionId &id, const QJsonObject &r) override
-    { return refuses(id) ? refusal(id) : m.writeClubBaseline(id, r); }
+    WriteResult writeClubBaseline(SessionWriteKey, const SessionId &id, const QJsonObject &r) override
+    { return refuses(id) ? refusal(id) : m.writeClubBaseline(pinpoint::WriteKeysForTests::session(), id, r); }
     JsonFileRead readWorkOns(const SessionId &id) override { ++workOnsReads; return m.readWorkOns(id); }
     std::function<JsonFileRead()> deferredReadWorkOns(const SessionId &id) override
     {
@@ -216,8 +217,8 @@ public:
             return read();
         };
     }
-    WriteResult writeWorkOns(const SessionId &id, const QJsonObject &r) override
-    { return refuses(id) ? refusal(id) : m.writeWorkOns(id, r); }
+    WriteResult writeWorkOns(SessionDiagnosticsWriteKey, const SessionId &id, const QJsonObject &r) override
+    { return refuses(id) ? refusal(id) : m.writeWorkOns(pinpoint::WriteKeysForTests::sessionDiagnostics(), id, r); }
 
 private:
     bool refuses(const SessionId &id) const

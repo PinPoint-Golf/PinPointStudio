@@ -65,6 +65,7 @@
 #include <cstdio>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
 #include "../../Stores/tests/archive_test_commands.h"   // the Shots' archive commands, stood in for (phase 5)
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint::report;
 
@@ -237,13 +238,13 @@ static QVariant role(const SessionReportListModel &m, int row, int role) { retur
 static pinpoint::SessionArchiveResult archiveIt(const QString &session, const QString &root)
 {
     pinpoint::SessionArchiveRun run;
-    return run.sessions().archive(run.openSession(session), pinpoint::SessionArchiveOptions{ root, true },
+    return run.sessions().archive(pinpoint::WriteKeysForTests::session(), run.openSession(session), pinpoint::SessionArchiveOptions{ root, true },
                                   pinpoint::test::everyShotCommands(session, run.openSession(session)));
 }
 static pinpoint::SessionArchiveResult restoreIt(const QString &session)
 {
     pinpoint::SessionArchiveRun run;
-    return run.sessions().restore(run.openSession(session), pinpoint::test::everyShotCommands(session, run.openSession(session)));
+    return run.sessions().restore(pinpoint::WriteKeysForTests::session(), run.openSession(session), pinpoint::test::everyShotCommands(session, run.openSession(session)));
 }
 
 // THE ROWS ARE THE ONE SESSION LIST'S (refactor step 5.7a): a golfer's folder listed through a real SessionStore's index,

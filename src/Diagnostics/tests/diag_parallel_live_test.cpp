@@ -87,6 +87,7 @@
 #include <functional>
 #include <memory>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #ifndef PP_LIVE_SWINGS_DIR
 #  define PP_LIVE_SWINGS_DIR "."
@@ -168,7 +169,7 @@ static bool writeCaptureDoc(RecordingRepository &door, const Shot *shot, const Q
     if (!writeJson(QDir(swingDir).filePath(QStringLiteral("swing.json")), root)) return false;
     ReviewEdit club;
     club.club = kClub;
-    const WriteResult w = door.editReview(shot->ref(), club);   // the swing door, as every writer goes
+    const WriteResult w = door.editReview(pinpoint::WriteKeysForTests::shot(), shot->ref(), club);   // the swing door, as every writer goes
     return w.ok() && SwingStore::info(swingDir).format == SwingStore::Format::Ppsw
         && !QFile::exists(QDir(swingDir).filePath(QStringLiteral("swing.json")))
         && !QFile::exists(pinpoint::PhaseGridStore::sidecarPath(swingDir));

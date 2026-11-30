@@ -1081,7 +1081,7 @@ void RigStore::copyGroups(RigLoad &out)
     }
 }
 
-bool RigStore::save(const RigId &id, const RigParts &parts)
+bool RigStore::save(RigWriteKey, const RigId &id, const RigParts &parts)
 {
     const QString path = filePath();
     if (m_readOnly) {

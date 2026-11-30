@@ -32,6 +32,7 @@
 #include "../../Stores/swing_doc.h"
 #include "../../Stores/swing_paths.h"
 #include "../../Stores/tests/swing_doc_test_writes.h"
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #include <QDir>
 #include <QFileInfo>
@@ -238,7 +239,7 @@ private:
     {
         const ShotRef door = doorRef(s);
         if (door.isNull()) return { WriteResult::Status::Failed, QStringLiteral("That shot is not in this session.") };
-        const WriteResult w = repo().editReview(door, e);
+        const WriteResult w = repo().editReview(pinpoint::WriteKeysForTests::shot(), door, e);
         if (w.ok()) {
             m_kept.remove(s);   // the Shot keeps its summary in step with its saves
             if (event) changed(s, false);

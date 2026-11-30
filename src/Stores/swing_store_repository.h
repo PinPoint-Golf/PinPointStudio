@@ -117,50 +117,50 @@ public:
     ShotRef shotOfFolder(const QString &swingDir, const AthleteId &legacyAthlete = {}) override;
     QString swingFolder(const ShotRef &shot) const override;
 
-    WriteResult create(const ShotRef &shot, const NewRecording &recording,
+    WriteResult create(ShotWriteKey, const ShotRef &shot, const NewRecording &recording,
                        const PersistOptions &options = {}) override;
-    WriteResult create(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
+    WriteResult create(ShotWriteKey, const ShotRef &shot, const lm::LaunchMonitorReading &reading,
                        const DeviceOnlyMeta &meta) override;
-    WriteResult create(const ShotRef &shot, const DeviceOnlyMeta &facts) override;
+    WriteResult create(ShotWriteKey, const ShotRef &shot, const DeviceOnlyMeta &facts) override;
 
     // THE CAPTURE WRITERS (#379 step 15): the video writer and the sensor-stream writer, which read the Buffer's window
     // and so are not in this library; the composition root hands them in (liveCaptureWriters, capture_writers.h). Without
     // them a captured shot's media and sensor streams are not written, and the write says so.
     void setCaptureWriters(CaptureWriters writers) { m_writers = std::move(writers); }
-    MediaWritten    writeMedia(const ShotRef &shot, const CapturedMedia &media) override;
-    DocumentWritten createFromCapture(const ShotRef &shot, const FirstDocument &document,
+    MediaWritten    writeMedia(ShotWriteKey, const ShotRef &shot, const CapturedMedia &media) override;
+    DocumentWritten createFromCapture(ShotWriteKey, const ShotRef &shot, const FirstDocument &document,
                                       const PersistOptions &options = {}) override;
-    WriteResult     writeClipFile(const ShotRef &shot, const QString &fileName, const QByteArray &bytes) override;
+    WriteResult     writeClipFile(ShotWriteKey, const ShotRef &shot, const QString &fileName, const QByteArray &bytes) override;
 
-    WriteResult completeCapture(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
+    WriteResult completeCapture(ShotWriteKey, const ShotRef &shot, const lm::LaunchMonitorReading &reading,
                                 const QJsonObject &followedClub = {},
                                 bool *clubReplaced = nullptr) override;
-    WriteResult completeCapture(const ShotRef &shot, const StreamArrival &arrival) override;
+    WriteResult completeCapture(ShotWriteKey, const ShotRef &shot, const StreamArrival &arrival) override;
 
-    WriteResult writeAnalysis(const ShotRef &shot, const AnalysisOutcome &outcome,
+    WriteResult writeAnalysis(ShotWriteKey, const ShotRef &shot, const AnalysisOutcome &outcome,
                               const PersistOptions &options = {}) override;
 
-    WriteResult editReview(const ShotRef &shot, const ReviewEdit &edit) override;
+    WriteResult editReview(ShotWriteKey, const ShotRef &shot, const ReviewEdit &edit) override;
     ShotReview  readReview(const ShotRef &shot) override;
     ShotSummary readSummary(const ShotRef &shot, bool parseIfUnindexed = true, ShotCaches *rebuilt = nullptr) override;
     analysis::MeasurementSet readMeasurements(const ShotRef &shot) override;
 
-    ConversionResult convert(const ShotRef &shot, bool deleteJson) override;
+    ConversionResult convert(ShotWriteKey, const ShotRef &shot, bool deleteJson) override;
 
-    WriteResult writeShotCaches(const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait) override;
+    WriteResult writeShotCaches(ShotWriteKey, const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait) override;
 
-    WriteResult writeArchiveStub(const ShotRef &shot, const QJsonObject &stub) override;
-    WriteResult                   keepStubReview(const ShotRef &shot, const KeptStubReview &kept) override;
+    WriteResult writeArchiveStub(ShotWriteKey, const ShotRef &shot, const QJsonObject &stub) override;
+    WriteResult                   keepStubReview(ShotWriteKey, const ShotRef &shot, const KeptStubReview &kept) override;
     std::optional<KeptStubReview> keptStubReview(const ShotRef &shot) override;
-    WriteResult                   releaseStubReview(const ShotRef &shot) override;
+    WriteResult                   releaseStubReview(ShotWriteKey, const ShotRef &shot) override;
     // <swing>/.pinpoint-stub-review.json (FILE-SHOT; the shot-ownership plan's phase 5).
     static QString stubReviewFileName();
 
-    WriteResult writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json, const TruthReplaceRule &rule = {},
+    WriteResult writeTruth(ShotWriteKey, const ShotRef &shot, TruthView view, const QJsonObject &json, const TruthReplaceRule &rule = {},
                            bool *keptExisting = nullptr) override;
     QJsonObject truth(const ShotRef &shot, TruthView view) override;
 
-    WriteResult backfillAnalysisContext(const ShotRef &shot, const AthleteRecordFacts &facts,
+    WriteResult backfillAnalysisContext(ShotWriteKey, const ShotRef &shot, const AthleteRecordFacts &facts,
                                         const PersistOptions &options = {}) override;
 
     bool isDeviceOnly(const ShotRef &shot) override;
@@ -184,6 +184,9 @@ private:
 
     // The shot's folder, or "" with *why set.
     QString folderOf(const ShotRef &shot, QString *why) const;
+    // A write of the shot's swing under its session's lock (editReview, writeArchiveStub): Failed when the shot cannot be
+    // resolved, the lock's refusal when another writer holds the session; else `write` on the swing's folder.
+    WriteResult underSessionLock(const ShotRef &shot, const std::function<WriteResult(const QString &swingDir)> &write);
     // The session folder a swing folder is in (its lock guards the swing's files).
     static QString sessionFolderOf(const QString &swingDir);
     // Take (or join) the session's lock for one write; true, with *refused set, when another writer holds it.

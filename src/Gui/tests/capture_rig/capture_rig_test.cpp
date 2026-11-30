@@ -279,12 +279,12 @@ struct Rig {
             [this] { return athleteStore.list(); },
             [this](const pinpoint::AthleteId &id) { return athleteStore.load(id); },
             [this](const pinpoint::AthleteRecord &record, pinpoint::WriteResult *result) {
-                const pinpoint::AthleteCreateResult made = athleteStore.create(record);
+                const pinpoint::AthleteCreateResult made = pinpoint::Athlete::create(athleteStore, record);
                 if (result) *result = made.result;
                 return made.athlete;
             },
             [this](const pinpoint::SessionOwner &owner) { return athleteStore.readActivity(owner); },
-            [this](bool create, pinpoint::WriteResult *result) { return athleteStore.unassigned(create, result); },
+            [this](bool create, pinpoint::WriteResult *result) { return pinpoint::Athlete::unassigned(athleteStore, create, result); },
         };
         rig.load();
         athleteController.setCallables(callables);

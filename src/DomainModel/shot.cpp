@@ -156,7 +156,7 @@ WriteResult Shot::finish(const WriteResult &result, Event event, const char *com
 
 WriteResult Shot::saveReview(const ReviewEdit &edit, Event event, const char *command)
 {
-    const WriteResult w = m_doors.recordings ? m_doors.recordings->editReview(m_ref, edit) : noDoor();
+    const WriteResult w = m_doors.recordings ? m_doors.recordings->editReview(ShotWriteKey(), m_ref, edit) : noDoor();
     if (w.ok() && m_summaryRead)
         keepInSummary(edit);   // before the event, so a listener reads the saved value
     if (w.ok())
@@ -184,9 +184,10 @@ void Shot::saveReviewLater(const ReviewEdit &edit, Event event, const char *comm
     const QPointer<Shot> self(this);
     const auto           done = later.done;
     const std::shared_ptr<std::atomic_int> out = m_writesOut;
+    const ShotWriteKey   key;   // the Shot's key, carried to the worker (write_keys.h)
     ++*out;   // out from now until it has landed (hasWriteOut)
-    later.pool->start([repo, ref, edit, event, command, self, done, note, out]() {
-        const WriteResult w = repo ? repo->editReview(ref, edit) : noDoor();
+    later.pool->start([repo, ref, edit, event, command, self, done, note, out, key]() {
+        const WriteResult w = repo ? repo->editReview(key, ref, edit) : noDoor();
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, w, edit, event, command, done, note, ref, out]() {
             --*out;
             if (self) {
@@ -332,7 +333,7 @@ WriteResult Shot::completeCapture(const lm::LaunchMonitorReading &reading, const
         *clubReplaced = false;
     if (!m_doors.recordings)
         return finish(noDoor(), Event::CaptureCompleted, "completeCapture");
-    const WriteResult w = m_doors.recordings->completeCapture(m_ref, reading, followedClub, clubReplaced);
+    const WriteResult w = m_doors.recordings->completeCapture(ShotWriteKey(), m_ref, reading, followedClub, clubReplaced);
     if (w.status != WriteResult::Status::NoDocument || !ifNoDocument)
         return finish(w, Event::CaptureCompleted, "completeCapture");
 
@@ -341,7 +342,7 @@ WriteResult Shot::completeCapture(const lm::LaunchMonitorReading &reading, const
     DeviceOnlyMeta meta = ownFacts(*ifNoDocument);
     if (const QString named = followedClub.value(QStringLiteral("name")).toString().trimmed(); !named.isEmpty())
         meta.club = named;
-    const WriteResult created = m_doors.recordings->create(m_ref, reading, meta);
+    const WriteResult created = m_doors.recordings->create(ShotWriteKey(), m_ref, reading, meta);
     if (!created.ok()) {
         ppWarn() << "[Shot] completeCapture: the device-only document not saved for" << m_ref.toString() << "-"
                  << created.error;
@@ -356,20 +357,20 @@ WriteResult Shot::completeCapture(const StreamArrival &arrival, bool firstIfNone
 {
     if (!m_doors.recordings)
         return finish(noDoor(), Event::CaptureCompleted, "completeCapture");
-    const WriteResult w = m_doors.recordings->completeCapture(m_ref, arrival);
+    const WriteResult w = m_doors.recordings->completeCapture(ShotWriteKey(), m_ref, arrival);
     if (w.status != WriteResult::Status::NoDocument || !firstIfNone)
         return finish(w, Event::CaptureCompleted, "completeCapture");
 
     // THE PHONE-ONLY SHOT'S FIRST DOCUMENT (#379 step 15; F2): its own facts and no stream, then the clip recorded on it
     // as its first part, then EVT-01 (once; not EVT-22), so a listener reads a document that names the clip.
-    const WriteResult created = m_doors.recordings->create(m_ref, ownFacts(DeviceOnlyMeta{}));
+    const WriteResult created = m_doors.recordings->create(ShotWriteKey(), m_ref, ownFacts(DeviceOnlyMeta{}));
     if (!created.ok()) {
         ppWarn() << "[Shot] completeCapture: the phone-only document not saved for" << m_ref.toString() << "-"
                  << created.error;
         return created;
     }
     ppInfo() << "[Shot] completeCapture: the phone-only document written for" << m_ref.toString();
-    const WriteResult recorded = m_doors.recordings->completeCapture(m_ref, arrival);
+    const WriteResult recorded = m_doors.recordings->completeCapture(ShotWriteKey(), m_ref, arrival);
     if (!recorded.ok())
         ppWarn() << "[Shot] completeCapture: the clip not recorded on" << m_ref.toString() << "-" << recorded.error;
     firstDocumentLanded();
@@ -378,7 +379,7 @@ WriteResult Shot::completeCapture(const StreamArrival &arrival, bool firstIfNone
 
 WriteResult Shot::storeClip(const QString &fileName, const QByteArray &bytes)
 {
-    const WriteResult w = m_doors.recordings ? m_doors.recordings->writeClipFile(m_ref, fileName, bytes) : noDoor();
+    const WriteResult w = m_doors.recordings ? m_doors.recordings->writeClipFile(ShotWriteKey(), m_ref, fileName, bytes) : noDoor();
     if (!w.ok())
         ppWarn() << "[Shot] storeClip not saved for" << m_ref.toString() << "-" << w.error;
     return w;
@@ -565,10 +566,11 @@ void Shot::recordMedia(const CapturedMedia &media, const WriteLater<MediaWritten
         if (later.done)
             later.done(r);
     };
-    startPending(pending, later.pool, [repo, ref, media, pending]() {
+    const ShotWriteKey key;   // the Shot's key, carried to capture's worker (write_keys.h)
+    startPending(pending, later.pool, [repo, ref, media, pending, key]() {
         MediaWritten r;
         if (repo)
-            r = repo->writeMedia(ref, media);
+            r = repo->writeMedia(key, ref, media);
         else
             r.error = QStringLiteral("no recording repository");
         std::lock_guard<std::mutex> lock(pending->mutex);
@@ -602,10 +604,11 @@ void Shot::recordFirstDocument(const FirstDocument &document, const PersistOptio
         if (later.done)
             later.done(r);
     };
-    startPending(pending, later.pool, [repo, ref, document, options, pending]() {
+    const ShotWriteKey key;   // the Shot's key, carried to capture's worker (write_keys.h)
+    startPending(pending, later.pool, [repo, ref, document, options, pending, key]() {
         DocumentWritten r;
         if (repo)
-            r = repo->createFromCapture(ref, document, options);
+            r = repo->createFromCapture(key, ref, document, options);
         else
             r.result = noDoor();
         std::lock_guard<std::mutex> lock(pending->mutex);
@@ -616,7 +619,7 @@ void Shot::recordFirstDocument(const FirstDocument &document, const PersistOptio
 WriteResult Shot::setMarkupTruth(TruthView view, const QJsonObject &truth, const TruthReplaceRule &rule, bool *keptExisting)
 {
     if (keptExisting) *keptExisting = false;
-    return finish(m_doors.recordings ? m_doors.recordings->writeTruth(m_ref, view, truth, rule, keptExisting) : noDoor(),
+    return finish(m_doors.recordings ? m_doors.recordings->writeTruth(ShotWriteKey(), m_ref, view, truth, rule, keptExisting) : noDoor(),
                   Event::None, "setMarkupTruth");   // no event (DEC-187: IM-S3-9)
 }
 
@@ -627,7 +630,7 @@ QJsonObject Shot::markupTruth(TruthView view) const
 
 WriteResult Shot::applyAnalysis(const AnalysisOutcome &outcome, const PersistOptions &options)
 {
-    const WriteResult w = m_doors.recordings ? m_doors.recordings->writeAnalysis(m_ref, outcome, options) : noDoor();
+    const WriteResult w = m_doors.recordings ? m_doors.recordings->writeAnalysis(ShotWriteKey(), m_ref, outcome, options) : noDoor();
     // A DRY RUN wrote nothing: its Written means "would be", so nothing was reanalysed and nothing is kept again.
     if (options.dryRun)
         return w;
@@ -663,13 +666,14 @@ Shot::GridRead Shot::phaseGridReader() const
 }
 
 // THE SHOT KEEPS ITS OWN CACHES (header). The one caller of RecordingRepository::writeShotCaches. A cache is best-effort:
-// a refusal (archived, rewritten since) is quiet, a held lock or a failed write only logged.
-static void keepCaches(RecordingRepository *repo, const ShotRef &ref, const ShotCaches &caches,
+// a refusal (archived, rewritten since) is quiet, a held lock or a failed write only logged. `key`: the Shot's, from the
+// member that calls it (a free function cannot make one).
+static void keepCaches(ShotWriteKey key, RecordingRepository *repo, const ShotRef &ref, const ShotCaches &caches,
                        RecordingRepository::CacheLockWait wait)
 {
     if (!repo || !caches.any())
         return;
-    const WriteResult w = repo->writeShotCaches(ref, caches, wait);
+    const WriteResult w = repo->writeShotCaches(key, ref, caches, wait);
     if (w.status == WriteResult::Status::Failed || w.status == WriteResult::Status::Locked)
         ppInfo() << "[Shot] the caches of" << ref.toString() << "were not kept:" << w.error;
 }
@@ -680,9 +684,10 @@ ShotCacheKeeper Shot::cacheKeeper() const
     RecordingRepository *repo = m_doors.recordings;
     const ShotRef        ref  = m_ref;
     const std::shared_ptr<std::atomic_int> out = m_writesOut;
-    return [repo, ref, out](const ShotCaches &caches) {
+    const ShotWriteKey   key;   // the Shot's key, carried to the job's worker (write_keys.h)
+    return [repo, ref, out, key](const ShotCaches &caches) {
         ++*out;   // a write out while it runs (hasWriteOut)
-        keepCaches(repo, ref, caches, RecordingRepository::CacheLockWait::Brief);
+        keepCaches(key, repo, ref, caches, RecordingRepository::CacheLockWait::Brief);
         --*out;
     };
 }
@@ -699,28 +704,30 @@ ShotArchiveCommands Shot::archiveCommands() const
     const auto notMine = [](const ShotRef &at) {
         return QStringLiteral("%1 is not this shot's swing").arg(at.toString());
     };
-    c.convertFirst = [mine, notMine](RecordingRepository &via, const ShotRef &at) {
+    // The Shot's key, made here and carried by each write command: the archiver that runs them holds none of its own.
+    const ShotWriteKey key;
+    c.convertFirst = [mine, notMine, key](RecordingRepository &via, const ShotRef &at) {
         if (!mine(at)) {
             ConversionResult refused;
             refused.error = notMine(at);
             return refused;
         }
-        return via.convert(at, /*deleteJson=*/true);
+        return via.convert(key, at, /*deleteJson=*/true);
     };
-    c.writeStub = [mine, notMine](RecordingRepository &via, const ShotRef &at, const QJsonObject &stub) {
-        return mine(at) ? via.writeArchiveStub(at, stub) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
+    c.writeStub = [mine, notMine, key](RecordingRepository &via, const ShotRef &at, const QJsonObject &stub) {
+        return mine(at) ? via.writeArchiveStub(key, at, stub) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
     };
-    c.mergeReview = [mine, notMine](RecordingRepository &via, const ShotRef &at, const ReviewEdit &edit) {
-        return mine(at) ? via.editReview(at, edit) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
+    c.mergeReview = [mine, notMine, key](RecordingRepository &via, const ShotRef &at, const ReviewEdit &edit) {
+        return mine(at) ? via.editReview(key, at, edit) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
     };
-    c.keepReview = [mine, notMine](RecordingRepository &via, const ShotRef &at, const KeptStubReview &kept) {
-        return mine(at) ? via.keepStubReview(at, kept) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
+    c.keepReview = [mine, notMine, key](RecordingRepository &via, const ShotRef &at, const KeptStubReview &kept) {
+        return mine(at) ? via.keepStubReview(key, at, kept) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
     };
     c.keptReview = [mine](RecordingRepository &via, const ShotRef &at) -> std::optional<KeptStubReview> {
         return mine(at) ? via.keptStubReview(at) : std::nullopt;
     };
-    c.releaseReview = [mine, notMine](RecordingRepository &via, const ShotRef &at) {
-        return mine(at) ? via.releaseStubReview(at) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
+    c.releaseReview = [mine, notMine, key](RecordingRepository &via, const ShotRef &at) {
+        return mine(at) ? via.releaseStubReview(key, at) : WriteResult{ WriteResult::Status::Failed, notMine(at) };
     };
     return c;
 }
@@ -792,7 +799,7 @@ void Shot::restoreLanded(bool ok)
 // On this Shot's own thread (the GUI thread in the app): one try at the lock, never a wait.
 void Shot::keepNow(const ShotCaches &caches) const
 {
-    keepCaches(m_doors.recordings, m_ref, caches, RecordingRepository::CacheLockWait::None);
+    keepCaches(ShotWriteKey(), m_doors.recordings, m_ref, caches, RecordingRepository::CacheLockWait::None);
 }
 
 QString Shot::mediaPath(const QString &stream, MediaPart part, QString *error) const

@@ -494,7 +494,7 @@ void SessionDiagnostics::load()
         ppWarn() << "[SessionDiagnostics] diagnostics.json does not parse:" << m_id.toString() << "-" << read.error;
         if (m_doors.persist) {
             QString aside;
-            const WriteResult w = m_sessions->setAsideDiagnostics(m_id, &aside);
+            const WriteResult w = m_sessions->setAsideDiagnostics(SessionDiagnosticsWriteKey(), m_id, &aside);
             if (!w.ok()) m_readOnly = true;
         }
         break;
@@ -1245,7 +1245,7 @@ bool SessionDiagnostics::writeSummary()
         ppWarn() << "[SessionDiagnostics] work_ons.json is a newer build's, read and not written:" << m_id.toString();
         return true;
     }
-    const WriteResult ws = m_sessions->writeWorkOns(m_id, analysis::sessionResultsToJson(summary()));
+    const WriteResult ws = m_sessions->writeWorkOns(SessionDiagnosticsWriteKey(), m_id, analysis::sessionResultsToJson(summary()));
     m_summaryOwed = false;   // a failed write is said once and tried again with the next diagnosis, as before 3.7-e
     if (ws.ok()) {
         ++m_counts.summaryWrites;
@@ -1315,7 +1315,7 @@ bool SessionDiagnostics::write()
     const QJsonObject ledger = analysis::toJson(rows, m_ledgerOptions);
     build.reset();
     DiagnosticsRead::State found = DiagnosticsRead::State::Missing;
-    const WriteResult w = m_sessions->writeDiagnostics(m_id, block, ledger, m_legacyGolfer, &found);
+    const WriteResult w = m_sessions->writeDiagnostics(SessionDiagnosticsWriteKey(), m_id, block, ledger, m_legacyGolfer, &found);
     if (w.ok()) {
         m_sessionBlock = block;
         m_dirty = false;

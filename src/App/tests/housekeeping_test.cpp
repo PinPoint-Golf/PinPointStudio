@@ -102,6 +102,7 @@
 #include <memory>
 #include <thread>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 
@@ -262,7 +263,7 @@ struct Library {
         AthleteStore athletes([this] { return root; }, &sessions);
         AthleteRecord rec;
         rec.name = QStringLiteral("Test Golfer");
-        const AthleteCreateResult made = athletes.create(rec);
+        const AthleteCreateResult made = athletes.create(pinpoint::WriteKeysForTests::athlete(), rec);
         if (made.ok()) {
             athlete    = made.athlete->id();
             athleteDir = made.athlete->folder();

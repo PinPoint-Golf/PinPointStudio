@@ -211,11 +211,21 @@ ClubSet Athlete::clubSetOn(const QDate &on) const
     return pinpoint::clubSetOn(m_record.sex, QDate::fromString(m_record.dob, Qt::ISODate), on);
 }
 
+AthleteCreateResult Athlete::create(AthleteRepository &repository, const AthleteRecord &record)
+{
+    return repository.create(AthleteWriteKey(), record);
+}
+
+Athlete *Athlete::unassigned(AthleteRepository &repository, bool writeRecord, WriteResult *result)
+{
+    return repository.unassigned(AthleteWriteKey(), writeRecord, result);
+}
+
 WriteResult Athlete::editRecord(const AthleteRecord &record)
 {
     if (!m_repository)
         return { WriteResult::Status::Failed, QStringLiteral("No athlete store.") };
-    return m_repository->save(*this, record);
+    return m_repository->save(AthleteWriteKey(), *this, record);
 }
 
 WriteResult Athlete::editBag(const QVariantMap &bag)
@@ -249,7 +259,7 @@ AthleteRemoval Athlete::remove()
         out.note = out.result.error;
         return out;
     }
-    return m_repository->trash(m_id);
+    return m_repository->trash(AthleteWriteKey(), m_id);
 }
 
 // ── Its sessions (step 3.4a) ─────────────────────────────────────────────────────────────────────
@@ -343,7 +353,7 @@ Session *Athlete::startSession(const QString &type, const QString &namingPattern
         return nullptr;
     }
     endRunningSessions({});   // one InProgress per athlete (DEC-78); a crash's leftovers: the store's start
-    const SessionStartResult r = m_sessions->start(m_owner, type, namingPattern);
+    const SessionStartResult r = m_sessions->start(AthleteWriteKey(), m_owner, type, namingPattern);
     if (result)
         *result = r.result;
     if (!r.ok())
@@ -392,7 +402,7 @@ Session *Athlete::resumeSession(const SessionId &id, const QString &type, WriteR
     // session started today, of the same type, with its own SessionId (DEC-77, DEC-134). A refused resume
     // leaves that earlier session ended, as today (the caller then starts a new one).
     endRunningSessions(id);
-    const WriteResult r = m_sessions->resume(id, type);
+    const WriteResult r = m_sessions->resume(AthleteWriteKey(), id, type);
     if (result)
         *result = r;
     if (!r.ok())
@@ -414,7 +424,7 @@ WriteResult Athlete::trashSession(const SessionId &id, QString *where)
         return refused(QStringLiteral("That session is not known."));
     if (!owns(*m_sessions->open(id)))
         return refused(QStringLiteral("That session is another athlete's."));
-    const WriteResult r = m_sessions->trash(id, where);   // refused while in progress (J-46)
+    const WriteResult r = m_sessions->trash(AthleteWriteKey(), id, where);   // refused while in progress (J-46)
     if (!r.ok())
         return r;
     Session *s = m_loaded.take(id);
@@ -637,7 +647,7 @@ WriteResult Athlete::flagForTuning(const ShotRef &shot, const TuningFlagNote &n)
 WriteResult Athlete::copyRecordTo(const QString &destAthleteFolder, bool allFiles, QStringList *copied) const
 {
     if (!m_repository) return { WriteResult::Status::Failed, QStringLiteral("no athlete repository: no record to copy") };
-    return m_repository->copyRecordTo(*this, destAthleteFolder, allFiles, copied);
+    return m_repository->copyRecordTo(AthleteWriteKey(), *this, destAthleteFolder, allFiles, copied);
 }
 
 WriteResult Athlete::appendTuningLine(const QJsonObject &line, const ShotRef &shot)
@@ -646,7 +656,7 @@ WriteResult Athlete::appendTuningLine(const QJsonObject &line, const ShotRef &sh
         ppWarn() << "[Athlete] the tuning log line for" << shot.toString() << "was not appended - no athlete repository";
         return { WriteResult::Status::Failed, QStringLiteral("no athlete repository") };
     }
-    const WriteResult w = m_repository->appendTuningLine(*this, QJsonDocument(line).toJson(QJsonDocument::Compact));
+    const WriteResult w = m_repository->appendTuningLine(AthleteWriteKey(), *this, QJsonDocument(line).toJson(QJsonDocument::Compact));
     if (!w.ok()) {
         ppWarn() << "[Athlete] could not append to the tuning log:" << w.error;
         emit writeFailed(QStringLiteral("A shot flagged or corrected for the model's tuning"), w.error);   // DEC-126 (3.7-a)

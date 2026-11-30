@@ -29,10 +29,14 @@
 // entries a copy could not type, kept verbatim (rig_design.md §4.4; rig_design_addendum.md decision 10). The Rig never
 // sees the last two: the store writes them back on every save the Rig makes.
 
+#include "write_keys.h"   // WriteKey<Rig>: save takes the Rig's key (phase 3b)
 #include "../Vocabulary/Identity/identity.h"
 #include "../Vocabulary/Rig/rig_state.h"
 
 namespace pinpoint {
+
+class Rig;
+using RigWriteKey = WriteKey<Rig>;   // write_keys.h: save takes the Rig's key
 
 // What the store hands the Rig at launch.
 struct RigLoad {
@@ -62,7 +66,7 @@ public:
     // store keeps (the groups taken, the settings entries kept, and the file's entries this build cannot read, P2).
     // False when nothing was written (a read-only file, a failed write): the store says why with ppWarn, and the
     // caller keeps its state in memory and tries again (P4).
-    virtual bool save(const RigId &id, const rig::RigParts &parts) = 0;
+    virtual bool save(RigWriteKey, const RigId &id, const rig::RigParts &parts) = 0;
 };
 
 } // namespace pinpoint

@@ -156,6 +156,7 @@
 #include "../../Core/folder_lock.h"
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
 #include "../../Core/tests/refused_file.h"      // pinpoint::test::RefusedFile: a save made to fail on every platform (#244)
+#include "write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 
@@ -228,7 +229,7 @@ struct Rig {
         athletes->setShotDoors({ recordings.get(), nullptr });
         AthleteRecord r;
         r.name = QStringLiteral("Command Golfer");
-        athlete = athletes->create(r).athlete;
+        athlete = athletes->create(pinpoint::WriteKeysForTests::athlete(), r).athlete;
         app = std::make_unique<App>([this] { return athlete; });
     }
 
@@ -700,7 +701,7 @@ static void carouselView()
     meta.swingId    = QFileInfo(a.swingFolder).fileName();
     meta.swingIndex = rescued ? rescued->swingNumber() : 0;
     meta.club       = QStringLiteral("8 IRON");
-    const bool wrote = rescued && rig.recordings->create(rescued->ref(), reading("V8"), meta).ok();
+    const bool wrote = rescued && rig.recordings->create(pinpoint::WriteKeysForTests::shot(), rescued->ref(), reading("V8"), meta).ok();
     if (wrote) pinpoint::SessionTestAccess::announce(*s, rescued->ref());
     check(QStringLiteral("V8 the card, then its document: one row, the same id, now its Shot's"),
           wrote && rowsWithCard == 2 && live.rowCount() == 2 && live.idOfShotRef(rescued->ref()) == cardId
@@ -800,7 +801,7 @@ static Shot *deviceOnlyShot(Session *s, Rig &rig, const char *id)
     meta.swingId    = QFileInfo(a.swingFolder).fileName();
     meta.swingIndex = shot->swingNumber();   // as the launch monitor records it
     meta.standalone = true;
-    if (!rig.recordings->create(shot->ref(), reading(id), meta).ok()) return nullptr;
+    if (!rig.recordings->create(pinpoint::WriteKeysForTests::shot(), shot->ref(), reading(id), meta).ok()) return nullptr;
     rig.listen(shot);
     QObject::connect(shot, &Shot::reanalysed, shot,
                      [&rig](const ShotRef &r) { rig.events << QStringLiteral("EVT-02 ") + r.toString(); },
@@ -1077,7 +1078,7 @@ static void reanalysisThroughTheShot()
     rm.swingId    = QFileInfo(ra.swingFolder).fileName();
     rm.swingIndex = rescued ? rescued->swingNumber() : 0;
     rm.standalone = false;   // the rescue records no kind: the content rule reads it
-    const bool rescueWritten = rescued && rig.recordings->create(rescued->ref(), reading("C16f"), rm).ok();
+    const bool rescueWritten = rescued && rig.recordings->create(pinpoint::WriteKeysForTests::shot(), rescued->ref(), reading("C16f"), rm).ok();
     ok = failed = -1;
     g_stubCalls = 0;
     ctrl.reanalyse(QVariantList{ rescued ? rescued->folder() : QString() });
@@ -1109,7 +1110,7 @@ static void reanalysisThroughTheShot()
         waitFor([&ok] { return ok >= 0; }, 5000);
         const ShotRef refB = b->ref();
         const analysis::PersistedReanalysis headWay = analysis::persistReanalysis(
-            [&rig, refB](const AnalysisOutcome &o, const PersistOptions &opt) { return rig.recordings->writeAnalysis(refB, o, opt); },
+            [&rig, refB](const AnalysisOutcome &o, const PersistOptions &opt) { return rig.recordings->writeAnalysis(pinpoint::WriteKeysForTests::shot(), refB, o, opt); },
             &g_stubResult, PersistOptions{});
         const QJsonObject docA = SwingStore::load(a->folder());
         const QJsonObject docB = SwingStore::load(b->folder());
@@ -1207,7 +1208,7 @@ static void lateWriteAfterASwitch()
     check(QStringLiteral("C17b End"), s->end().ok());
     AthleteRecord other;
     other.name = QStringLiteral("Next Golfer");
-    rig.athlete = rig.athletes->create(other).athlete;   // the switch: `app`'s current athlete is now the next golfer
+    rig.athlete = rig.athletes->create(pinpoint::WriteKeysForTests::athlete(), other).athlete;   // the switch: `app`'s current athlete is now the next golfer
     check(QStringLiteral("C17c the next golfer is current"), rig.athlete && rig.athlete != first);
     rig.events.clear();
     bool replaced = false;
@@ -1431,7 +1432,7 @@ static void firstDocumentFromTheReading()
     Shot *older = s->addShot(recording::ShotKind::Captured, &c);
     DeviceOnlyMeta none = meta;
     none.handedness.reset();
-    w = older ? rig.recordings->create(older->ref(), reading("d22"), none) : WriteResult{};
+    w = older ? rig.recordings->create(pinpoint::WriteKeysForTests::shot(), older->ref(), reading("d22"), none) : WriteResult{};
     const PersistedShot back = SwingDocReader::readSwingJson(c.swingFolder);
     check(QStringLiteral("C20m an older device-only document with no handedness reads \"\" (\"%1\")").arg(back.handedness),
           w.changed() && !SwingStore::load(c.swingFolder)[QStringLiteral("athlete")].toObject().contains(QStringLiteral("handedness"))
@@ -1923,8 +1924,8 @@ static void archiveThroughTheShots()
     check(QStringLiteral("C25 a session with three shots"), a && b && c);
     if (!a || !b || !c) return;
     check(QStringLiteral("C25 two of them converted to swing.ppsw (so their bytes can be compared after the round trip)"),
-          rig.recordings->convert(a->ref(), true).outcome == ConversionResult::Outcome::Converted
-              && rig.recordings->convert(b->ref(), true).outcome == ConversionResult::Outcome::Converted);
+          rig.recordings->convert(pinpoint::WriteKeysForTests::shot(), a->ref(), true).outcome == ConversionResult::Outcome::Converted
+              && rig.recordings->convert(pinpoint::WriteKeysForTests::shot(), b->ref(), true).outcome == ConversionResult::Outcome::Converted);
     const QString rawPath = a->folder() + QStringLiteral("/Face-On.raw");
     {
         QFile raw(rawPath);
@@ -1957,7 +1958,7 @@ static void archiveThroughTheShots()
         ReviewEdit e;
         e.club = clubAfter;
         check(QStringLiteral("C25 another computer changes a's club on its stub"),
-              otherDoor.editReview(otherDoor.shotOfFolder(a->folder()), e).ok());
+              otherDoor.editReview(pinpoint::WriteKeysForTests::shot(), otherDoor.shotOfFolder(a->folder()), e).ok());
     }
     rig.events.clear();
     // c's own edit on its stub while archived: announced once, by its own command, and never again by the restore.
@@ -1988,7 +1989,7 @@ static void archiveThroughTheShots()
         QDir().mkpath(root2);
         ShotArchiveCommandSet withoutB;
         withoutB << a->archiveCommands() << c->archiveCommands();
-        const SessionArchiveJob partial = rig.store.archiveJob(s->id(), SessionArchiveOptions{ root2, true }, withoutB);
+        const SessionArchiveJob partial = rig.store.archiveJob(pinpoint::WriteKeysForTests::session(), s->id(), SessionArchiveOptions{ root2, true }, withoutB);
         const SessionArchiveResult pr = partial ? partial.run({}) : partial.refused;
         rig.store.archiveLanded(s->id());
         const QString bName = QFileInfo(b->folder()).fileName();
@@ -1998,7 +1999,7 @@ static void archiveThroughTheShots()
                   && !QFileInfo::exists(pr.archivePath + QLatin1Char('/') + bName));
         ShotArchiveCommandSet withoutA;
         withoutA << b->archiveCommands() << c->archiveCommands();
-        const SessionArchiveJob refused = rig.store.restoreJob(s->id(), withoutA);
+        const SessionArchiveJob refused = rig.store.restoreJob(pinpoint::WriteKeysForTests::session(), s->id(), withoutA);
         const SessionArchiveResult rr = refused ? refused.run({}) : refused.refused;
         check(QStringLiteral("C25g a restore missing a stub's commands is refused, nothing moved (%1)").arg(rr.error),
               !rr.ok && isStubDoc(a->folder()) && isStubDoc(c->folder())
@@ -2048,7 +2049,7 @@ struct ArchiveRig {
             Shot *shot = shotWithDocument(s, rig);
             if (!shot) { shots.clear(); return; }
             if (!(keepJsonFrom > 0 && i + 1 >= keepJsonFrom))
-                (void)rig.recordings->convert(shot->ref(), true);
+                (void)rig.recordings->convert(pinpoint::WriteKeysForTests::shot(), shot->ref(), true);
             shots << shot;
         }
         if (s && shots.size() == n && s->end().ok())
@@ -2142,7 +2143,7 @@ static void restorePutsBackOnlyStubs()
         const QByteArray bDoc = bytesOf(SwingStore::ppswPath(b->folder()));
         ShotArchiveCommandSet onlyA;
         onlyA << a->archiveCommands();
-        const SessionArchiveJob partial = ar.rig.store.archiveJob(ar.s->id(), ar.opt, onlyA);
+        const SessionArchiveJob partial = ar.rig.store.archiveJob(pinpoint::WriteKeysForTests::session(), ar.s->id(), ar.opt, onlyA);
         const SessionArchiveResult pr = partial ? partial.run({}) : partial.refused;
         ar.rig.store.archiveLanded(ar.s->id());
         check(QStringLiteral("C26c archived again, b left untouched (%1)").arg(pr.error),
@@ -2162,7 +2163,7 @@ static void restorePutsBackOnlyStubs()
         Shot *j = ar.shots[1];
         ShotArchiveCommandSet onlyA;
         onlyA << a->archiveCommands();
-        const SessionArchiveJob partial = ar.rig.store.archiveJob(ar.s->id(), ar.opt, onlyA);
+        const SessionArchiveJob partial = ar.rig.store.archiveJob(pinpoint::WriteKeysForTests::session(), ar.s->id(), ar.opt, onlyA);
         const SessionArchiveResult pr = partial ? partial.run({}) : partial.refused;
         ar.rig.store.archiveLanded(ar.s->id());
         const QString jName = QFileInfo(j->folder()).fileName();
@@ -2170,7 +2171,7 @@ static void restorePutsBackOnlyStubs()
               pr.ok && pr.leftUntouched == QStringList{ jName } && QFile::exists(SwingStore::jsonPath(j->folder()))
                   && !QFileInfo::exists(pr.archivePath + QLatin1Char('/') + jName));
         check(QStringLiteral("C26d …converted and edited while archived"),
-              ar.rig.recordings->convert(j->ref(), true).outcome == ConversionResult::Outcome::Converted
+              ar.rig.recordings->convert(pinpoint::WriteKeysForTests::shot(), j->ref(), true).outcome == ConversionResult::Outcome::Converted
                   && j->note(QStringLiteral("kept")).ok());
         const QByteArray jDoc = bytesOf(SwingStore::ppswPath(j->folder()));
         const SessionArchiveResult r = ar.restore();
@@ -2242,19 +2243,19 @@ static void noCommandsMoveNothing()
     check(QStringLiteral("C28 setup"), ar.ok());
     if (!ar.ok()) return;
     const QMap<QString, QString> before = treeOf(ar.rig.dir.path());
-    const SessionArchiveResult a = SessionArchiveRun::archiveInOwnRun(ar.sessionDir, ar.opt, ShotArchiveCommandSet{});
+    const SessionArchiveResult a = SessionArchiveRun::archiveInOwnRun(pinpoint::WriteKeysForTests::session(), ar.sessionDir, ar.opt, ShotArchiveCommandSet{});
     check(QStringLiteral("C28 the archive is refused (%1), nothing touched").arg(a.error),
           !a.ok && treeOf(ar.rig.dir.path()) == before);
     check(QStringLiteral("C28 archived through the Session"), ar.s->archive(ar.opt).ok);
     const QMap<QString, QString> before2 = treeOf(ar.rig.dir.path());
-    const SessionArchiveResult r = SessionArchiveRun::restoreInOwnRun(ar.sessionDir, ShotArchiveCommandSet{});
+    const SessionArchiveResult r = SessionArchiveRun::restoreInOwnRun(pinpoint::WriteKeysForTests::session(), ar.sessionDir, ShotArchiveCommandSet{});
     check(QStringLiteral("C28 the restore is refused (%1), nothing touched").arg(r.error),
           !r.ok && treeOf(ar.rig.dir.path()) == before2);
     // A run asked for one session that names its folder as another (the store's jobs pass the Session's own id) is
     // refused before anything moves.
     ShotArchiveCommandSet all;
     for (Shot *x : ar.s->shots()) all << x->archiveCommands();
-    const SessionArchiveResult wrong = SessionArchiveRun::restoreInOwnRun(ar.sessionDir, all, {}, SessionId::create());
+    const SessionArchiveResult wrong = SessionArchiveRun::restoreInOwnRun(pinpoint::WriteKeysForTests::session(), ar.sessionDir, all, {}, SessionId::create());
     check(QStringLiteral("C28 a run asked for another session's id is refused (%1), nothing touched").arg(wrong.error),
           !wrong.ok && treeOf(ar.rig.dir.path()) == before2);
 }
@@ -2285,7 +2286,7 @@ static void restoreInAFreshRun()
         SwingStoreRecordingRepository otherDoor(other);
         ReviewEdit e;
         e.club = to;
-        check(QStringLiteral("C29 another computer edits a's stub"), otherDoor.editReview(otherDoor.shotOfFolder(aFolder), e).ok());
+        check(QStringLiteral("C29 another computer edits a's stub"), otherDoor.editReview(pinpoint::WriteKeysForTests::shot(), otherDoor.shotOfFolder(aFolder), e).ok());
     }
     ar.rig.events.clear();
     const SessionArchiveJob job = s2->restoreJob();
@@ -2430,7 +2431,7 @@ static void moveGoesThroughTheSession()
     std::printf("\nC34: a session moved to a golfer goes through its Session, and rewrites only its athleteId\n");
     Rig rig;
     WriteResult made;
-    Athlete *u = rig.athletes->unassigned(/*create=*/true, &made);
+    Athlete *u = rig.athletes->unassigned(/*create=*/pinpoint::WriteKeysForTests::athlete(), true, &made);
     Session *s = u ? u->startSession(kSwing, kPat) : nullptr;
     Shot *shot = s ? shotWithDocument(s, rig) : nullptr;
     const QString swingDir = shot ? rig.recordings->swingFolder(shot->ref()) : QString();

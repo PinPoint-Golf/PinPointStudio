@@ -42,6 +42,7 @@
 #include "../../src/Stores/swing_store.h"
 #include "../../src/Stores/swing_store_repository.h"   // the one door to the swing files
 #include "../../src/Stores/session_store.h"            // what names each swing's ShotRef (step 2.4)
+#include "../../src/DomainModel/migration_write_keys.h"   // the migration key (R-REC-1; goes with step 3.0)
 
 #include <QCoreApplication>
 #include <QCommandLineParser>
@@ -147,7 +148,7 @@ int main(int argc, char **argv)
             QElapsedTimer t;
             t.start();
             // The tool's edge (DEC-90): each swing folder found to its ShotRef, once.
-            const ConversionResult r = repo.convert(repo.shotOfFolder(dir), /*deleteJson=*/!cli.isSet(optKeep));
+            const ConversionResult r = repo.convert(pinpoint::WriteKeysForMigrations::shot(), repo.shotOfFolder(dir), /*deleteJson=*/!cli.isSet(optKeep));
             const qint64 ms = t.elapsed();
 
             QString outcome;

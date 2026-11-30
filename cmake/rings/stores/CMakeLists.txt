@@ -50,3 +50,8 @@ add_library(pp_stores STATIC
 target_link_libraries(pp_stores PUBLIC pp_domain pinpoint_swingstore)
 
 pp_ring_settings(pp_stores)
+
+# THE MIGRATION WRITE KEY (src/DomainModel/migration_write_keys.h; the shot-ownership plan's phase 3b): the library's
+# conversion is one of the four migration files, so it alone of this ring is compiled with the key's define. Per source
+# file, never on the ring. Step 3.0 deletes it with the file.
+set_source_files_properties(${_st}/library_conversion_store.cpp PROPERTIES COMPILE_DEFINITIONS PP_MIGRATION_WRITE_KEYS)

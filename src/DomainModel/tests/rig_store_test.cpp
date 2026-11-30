@@ -61,6 +61,7 @@
 #include "../../Core/PpMessageLog.h"
 #include "../../Stores/rig_store.h"
 #include "../../Vocabulary/Rig/camera_assumptions.h"   // the yaw sigma the analysis reads (S13)
+#include "write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -215,7 +216,7 @@ int main(int argc, char **argv)
               QStringLiteral("S3 %1: the run starts as on a machine with nothing stored: a new RigId in a new rig.json").arg(b.what));
         check(warned.contains("cannot read") && warned.contains(kept.value(0)),
               QStringLiteral("S3 %1: a warning names the file kept").arg(b.what));
-        check(l.store.save(l.rig.id(), l.rig.parts()) && l.events == 0,
+        check(l.store.save(pinpoint::WriteKeysForTests::make<pinpoint::RigWriteKey>(), l.rig.id(), l.rig.parts()) && l.events == 0,
               QStringLiteral("S3 %1: it saves as normal; no event").arg(b.what));
     }
     {   // Two unreadable files in one second: both kept, under two names.
@@ -242,7 +243,7 @@ int main(int argc, char **argv)
         {
             Launch l(f);
             readOnly = l.store.isReadOnly();
-            refused  = !l.store.save(l.rig.id(), l.rig.parts());
+            refused  = !l.store.save(pinpoint::WriteKeysForTests::make<pinpoint::RigWriteKey>(), l.rig.id(), l.rig.parts());
         }
         const QString warned = warningsSince(seq);
         QFile::setPermissions(f, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
@@ -269,7 +270,7 @@ int main(int argc, char **argv)
         check(l.store.isReadOnly() && warned.contains("pinpoint.rig/2") && warned.contains("read-only"),
               "S4b the file is read-only to this build, and a warning says so");
         check(readAll(f + "/rig.json") == newer, "S4c the launch did not save over it");
-        check(!l.store.save(l.rig.id(), l.rig.parts()) && readAll(f + "/rig.json") == newer,
+        check(!l.store.save(pinpoint::WriteKeysForTests::make<pinpoint::RigWriteKey>(), l.rig.id(), l.rig.parts()) && readAll(f + "/rig.json") == newer,
               "S4d a save is refused: the file is never saved over");
         check(l.events == 0, "S4e no event");
         check(QDir(f).entryList(QStringList{ QStringLiteral("rig.json.unreadable-*") }, QDir::Files).isEmpty(),
@@ -291,7 +292,7 @@ int main(int argc, char **argv)
         Launch l(f);
         RigParts parts = l.rig.parts();
         parts.other.aliases.append({ DeviceKey::camera("Blackfly S", "0123", "id-1"), "Down the line" });
-        const bool ok = l.store.save(l.rig.id(), parts);
+        const bool ok = l.store.save(pinpoint::WriteKeysForTests::make<pinpoint::RigWriteKey>(), l.rig.id(), parts);
         const QStringList left = QDir(f).entryList(QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
         const QJsonObject j = readJson(f + "/rig.json");
         check(ok && left == QStringList{ "rig.json" }, "S5a one file is left, rig.json, and no temporary beside it");
@@ -323,7 +324,7 @@ int main(int argc, char **argv)
                  R"("state":{"sinceUtc":"2026-11-26T10:00:00.000Z","cameras":[],"sensors":[],"futureState":"kept"},)"
                  R"("other":{"aliases":[],"futureOther":true}})");
         Launch l(f);
-        check(l.store.save(l.rig.id(), l.rig.parts()), "S7a a /1 file with extra members is writable");
+        check(l.store.save(pinpoint::WriteKeysForTests::make<pinpoint::RigWriteKey>(), l.rig.id(), l.rig.parts()), "S7a a /1 file with extra members is writable");
         const QJsonObject j = readJson(f + "/rig.json");
         check(j.value("futureTop").toObject().value("a").toInt() == 1
                   && j.value("state").toObject().value("futureState").toString() == "kept"
@@ -358,7 +359,7 @@ int main(int argc, char **argv)
               QVariantMap{ { "lengthM", 0.94 }, { "n", 12 } } });
         RigStore store(f);
         store.load();
-        check(store.save(id, parts), "S8a saved");
+        check(store.save(pinpoint::WriteKeysForTests::make<pinpoint::RigWriteKey>(), id, parts), "S8a saved");
         const QByteArray bytes = readAll(f + "/rig.json");
         check(!bytes.contains("calibration\"") && !bytes.contains("alignment") && !bytes.contains("Solved")
                   && !bytes.contains("solved"),
@@ -548,7 +549,7 @@ int main(int argc, char **argv)
         parts.state.cameras = { ca, cb };
         parts.state.sinceUtc = QDateTime(QDate(2026, 11, 26), QTime(9, 31, 0, 5), QTimeZone::UTC);
         const RigId id = RigId::create();
-        check(store.save(id, parts), "S10a saved");
+        check(store.save(pinpoint::WriteKeysForTests::make<pinpoint::RigWriteKey>(), id, parts), "S10a saved");
         RigStore again(f);
         const RigLoad back = again.load();
         check(back.source == RigLoad::Source::File && back.id == id && back.parts.state.cameras.size() == 2,

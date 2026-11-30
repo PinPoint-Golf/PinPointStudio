@@ -37,6 +37,7 @@
 #include "../../DomainModel/recording_repository.h"
 #include "../../DomainModel/session_repository.h"
 #include "../swing_store_repository.h"
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #include <QDir>
 #include <QHash>
@@ -56,39 +57,39 @@ namespace pinpoint::testdoc {
 class FolderShots final : public SessionRepository
 {
 public:
-    SessionStartResult start(const SessionOwner &, const QString &, const QString &) override { return {}; }
+    SessionStartResult start(AthleteWriteKey, const SessionOwner &, const QString &, const QString &) override { return {}; }
     SessionId   todaysSession(const SessionOwner &, const QString &) override { return {}; }
-    WriteResult resume(const SessionId &, const QString &) override { return {}; }
-    WriteResult end(const SessionId &) override { return {}; }
+    WriteResult resume(AthleteWriteKey, const SessionId &, const QString &) override { return {}; }
+    WriteResult end(SessionWriteKey, const SessionId &) override { return {}; }
     bool        folderPresent(const SessionId &) const override { return false; }
     QList<SessionIndexEntry>         enumerate(const SessionOwner &) override { return {}; }
     std::optional<SessionIndexEntry> open(const SessionId &) const override { return std::nullopt; }
     SessionId       openFolder(const QString &, const AthleteId &) override { return {}; }
-    SwingAllocation allocateSwing(const SessionId &) override { return {}; }
+    SwingAllocation allocateSwing(SessionWriteKey, const SessionId &) override { return {}; }
     QList<ShotRef>  shots(const SessionId &) const override { return {}; }
-    SessionArchiveResult archive(const SessionId &, const SessionArchiveOptions &, const ShotArchiveCommandSet &,
+    SessionArchiveResult archive(SessionWriteKey, const SessionId &, const SessionArchiveOptions &, const ShotArchiveCommandSet &,
                                  const SessionArchiveProgress &) override
     {
         return {};
     }
-    SessionArchiveResult restore(const SessionId &, const ShotArchiveCommandSet &, const SessionArchiveProgress &) override
+    SessionArchiveResult restore(SessionWriteKey, const SessionId &, const ShotArchiveCommandSet &, const SessionArchiveProgress &) override
     {
         return {};
     }
-    WriteResult          trash(const SessionId &, QString *) override { return {}; }
-    WriteResult          trashShot(const ShotRef &, QString *) override { return {}; }
-    WriteResult          withdrawSwing(const ShotRef &) override { return {}; }
+    WriteResult          trash(AthleteWriteKey, const SessionId &, QString *) override { return {}; }
+    WriteResult          trashShot(SessionWriteKey, const ShotRef &, QString *) override { return {}; }
+    WriteResult          withdrawSwing(SessionWriteKey, const ShotRef &) override { return {}; }
     DiagnosticsRead  readDiagnostics(const SessionId &) override { return {}; }
-    WriteResult      writeDiagnostics(const SessionId &, const QJsonObject &, const QJsonObject &, const QJsonObject &,
+    WriteResult      writeDiagnostics(SessionDiagnosticsWriteKey, const SessionId &, const QJsonObject &, const QJsonObject &, const QJsonObject &,
                                       DiagnosticsRead::State *) override { return {}; }
-    WriteResult      backupDiagnostics(const SessionId &, const QString &, QString *) override { return {}; }
-    WriteResult      setAsideDiagnostics(const SessionId &, QString *) override { return {}; }
+    WriteResult      backupDiagnostics(SessionWriteKey, const SessionId &, const QString &, QString *) override { return {}; }
+    WriteResult      setAsideDiagnostics(SessionDiagnosticsWriteKey, const SessionId &, QString *) override { return {}; }
     SessionInputRead readSessionInput(const SessionId &) override { return {}; }
-    WriteResult      writeSessionInput(const SessionId &, const SessionInput &) override { return {}; }
+    WriteResult      writeSessionInput(SessionWriteKey, const SessionId &, const SessionInput &) override { return {}; }
     JsonFileRead     readClubBaseline(const SessionId &) override { return {}; }
-    WriteResult      writeClubBaseline(const SessionId &, const QJsonObject &) override { return {}; }
+    WriteResult      writeClubBaseline(SessionWriteKey, const SessionId &, const QJsonObject &) override { return {}; }
     JsonFileRead     readWorkOns(const SessionId &) override { return {}; }
-    WriteResult      writeWorkOns(const SessionId &, const QJsonObject &) override { return {}; }
+    WriteResult      writeWorkOns(SessionDiagnosticsWriteKey, const SessionId &, const QJsonObject &) override { return {}; }
 
     ShotRef openSwingFolder(const QString &swingFolder, const AthleteId & = {}) override
     {
@@ -151,7 +152,7 @@ inline bool writeSwingJson(const QString &swingDir, const QJsonObject &rawManife
     // shot's first write and refuses a document already there (R-REC-1; #379 step 15), so the stage removes the
     // earlier one first. Scratch folders only (a QTemporaryDir, or the suite's own /tmp folder).
     QFile::remove(swingDir + QStringLiteral("/swing.ppsw"));
-    return report(repo().create(ref(swingDir), rec, o), error);
+    return report(repo().create(pinpoint::WriteKeysForTests::shot(), ref(swingDir), rec, o), error);
 }
 
 inline bool updateReview(const QString &swingDir, int rating, const QString &note,
@@ -161,7 +162,7 @@ inline bool updateReview(const QString &swingDir, int rating, const QString &not
     e.rating = rating;
     e.note   = note;
     e.club   = club;
-    return report(repo().editReview(ref(swingDir), e), error);
+    return report(repo().editReview(pinpoint::WriteKeysForTests::shot(), ref(swingDir), e), error);
 }
 
 inline bool updateShotAnnotations(const QString &swingDir, bool excluded, const QString &clubOverride,
@@ -170,14 +171,14 @@ inline bool updateShotAnnotations(const QString &swingDir, bool excluded, const 
     ReviewEdit e;
     e.excluded     = excluded;
     e.clubOverride = clubOverride;
-    return report(repo().editReview(ref(swingDir), e), error);
+    return report(repo().editReview(pinpoint::WriteKeysForTests::shot(), ref(swingDir), e), error);
 }
 
 inline bool updateLaunchMonitor(const QString &swingDir, const lm::LaunchMonitorReading &reading,
                                 QString *error = nullptr, const QJsonObject &captureClub = {},
                                 bool *clubReplaced = nullptr)
 {
-    return report(repo().completeCapture(ref(swingDir), reading, captureClub, clubReplaced), error);
+    return report(repo().completeCapture(pinpoint::WriteKeysForTests::shot(), ref(swingDir), reading, captureClub, clubReplaced), error);
 }
 
 inline bool refreshLaunchMonitorRows(const QString &swingDir, bool *changed = nullptr,
@@ -185,7 +186,7 @@ inline bool refreshLaunchMonitorRows(const QString &swingDir, bool *changed = nu
 {
     PersistOptions o;
     o.dryRun = dryRun;
-    const WriteResult w = repo().writeAnalysis(ref(swingDir), AnalysisOutcome{}, o);
+    const WriteResult w = repo().writeAnalysis(pinpoint::WriteKeysForTests::shot(), ref(swingDir), AnalysisOutcome{}, o);
     if (changed)
         *changed = w.changed();
     return report(w, error);
@@ -203,13 +204,13 @@ inline bool updateStreamOrigin(const QString &swingDir, const QString &alias, co
     a.frameTUs    = frameTUs;
     a.playbackFps = playbackFps;
     a.framesClock = framesClock;
-    return report(repo().completeCapture(ref(swingDir), a), error);
+    return report(repo().completeCapture(pinpoint::WriteKeysForTests::shot(), ref(swingDir), a), error);
 }
 
 inline bool writeDeviceOnlySwing(const QString &swingDir, const lm::LaunchMonitorReading &reading,
                                  const DeviceOnlyMeta &meta, QString *error = nullptr)
 {
-    return report(repo().create(ref(swingDir), reading, meta), error);
+    return report(repo().create(pinpoint::WriteKeysForTests::shot(), ref(swingDir), reading, meta), error);
 }
 
 } // namespace pinpoint::testdoc

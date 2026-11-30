@@ -95,10 +95,10 @@ public:
 
     QList<AthleteId>    list() override;
     Athlete            *load(const AthleteId &id) override;
-    AthleteCreateResult create(const AthleteRecord &record) override;
-    WriteResult         save(Athlete &athlete, const AthleteRecord &record) override;
-    AthleteRemoval      trash(const AthleteId &id) override;
-    Athlete            *unassigned(bool create, WriteResult *result = nullptr) override;
+    AthleteCreateResult create(AthleteWriteKey, const AthleteRecord &record) override;
+    WriteResult         save(AthleteWriteKey, Athlete &athlete, const AthleteRecord &record) override;
+    AthleteRemoval      trash(AthleteWriteKey, const AthleteId &id) override;
+    Athlete            *unassigned(AthleteWriteKey, bool create, WriteResult *result = nullptr) override;
     AthleteActivity     readActivity(const SessionOwner &owner) const override;
     // THE LIBRARY CENSUS (athlete_repository.h; the shot-ownership plan's phase 5).
     LibraryCensusInput     censusInput() override;
@@ -112,10 +112,10 @@ public:
     // store, so this store's other users link no swing reader. Set once, before any read.
     void setSummaryReads(std::function<SessionIndexSummary(const QString &sessionDir)> reads) { m_summaryReads = std::move(reads); }
     // The Athlete's own append (refactor step 3.4b-i): appendTuningLog() on its folder's log (FILE-ATH-04).
-    WriteResult         appendTuningLine(const Athlete &athlete, const QByteArray &line) override;
+    WriteResult         appendTuningLine(AthleteWriteKey, const Athlete &athlete, const QByteArray &line) override;
     // FILE-ATH-02 / FILE-ATH-03 (every club's), for their one writer AthleteDiagnostics (refactor 3.7-f).
     JsonFileRead        readCache(const Athlete &athlete, Cache which, const QStringList &keys = {}) override;
-    WriteResult         writeCache(const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys = {}) override;
+    WriteResult         writeCache(AthleteDiagnosticsWriteKey, const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys = {}) override;
     // The path each cache is kept at, in `athleteDir` (AthleteFiles' names).
     static QString      cachePath(const QString &athleteDir, Cache which, const QStringList &keys = {});
 
@@ -148,7 +148,7 @@ public:
     // cache) refuses. The app never sets it.
     void setReadOnly(bool on) { m_readOnly = on; m_isTool = true; }
     // Tools only (Athlete::copyRecordTo): refused for a store that is not a tool's.
-    WriteResult copyRecordTo(const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
+    WriteResult copyRecordTo(AthleteWriteKey, const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
                              QStringList *copied = nullptr) override;
     void setLockWaitForTest(int ms) { m_lockWaitMs = ms; }
 

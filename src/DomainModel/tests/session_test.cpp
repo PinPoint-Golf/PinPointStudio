@@ -97,6 +97,7 @@
 #include <memory>
 #include <type_traits>
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
+#include "write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 
@@ -371,7 +372,7 @@ static void testAddShot()
     meta.athleteName = kName;
     meta.club        = QStringLiteral("7 IRON");
     meta.wallclockMs = QDateTime::currentMSecsSinceEpoch();
-    check(QStringLiteral("S4g the document written into its folder"), rig.recordings->create(shot->ref(), reading(), meta).ok());
+    check(QStringLiteral("S4g the document written into its folder"), rig.recordings->create(pinpoint::WriteKeysForTests::shot(), shot->ref(), reading(), meta).ok());
     check(QStringLiteral("S4h the landing reported: EVT-01 once"),
           pinpoint::SessionTestAccess::announce(*s, shot->ref()) && rig.events == QStringList{ ev("EVT-01", shot->ref()) });
     check(QStringLiteral("S4i a second report emits nothing"), !pinpoint::SessionTestAccess::announce(*s, shot->ref()) && rig.events.size() == 1);
@@ -554,7 +555,7 @@ static void testRecordingSource()
     meta.athleteName = kName;
     meta.wallclockMs = QDateTime::currentMSecsSinceEpoch();
     meta.standalone  = true;
-    rig.recordings->create(shot->ref(), reading(), meta);
+    rig.recordings->create(pinpoint::WriteKeysForTests::shot(), shot->ref(), reading(), meta);
     const RecordingSource source = shot->recordingSource();
     check(QStringLiteral("S8a the source names the shot and has a reader"), source.shot() == shot->ref() && !source.isNull());
     const LoadedRecording before = source.read();
@@ -619,7 +620,7 @@ static void testDiagnosticsById()
     check(QStringLiteral("S10a nothing written yet: Missing"), rig.store.readDiagnostics(id).state == DiagnosticsRead::State::Missing);
     const QJsonObject block{ { QStringLiteral("stage"), QStringLiteral("final") } };
     const QJsonObject ledger{ { QStringLiteral("schemaVersion"), 1 } };
-    check(QStringLiteral("S10b diagnostics.json written by id"), rig.store.writeDiagnostics(id, block, ledger, {}).ok());
+    check(QStringLiteral("S10b diagnostics.json written by id"), rig.store.writeDiagnostics(pinpoint::WriteKeysForTests::sessionDiagnostics(), id, block, ledger, {}).ok());
     const QJsonObject onDisk = readJson(SessionFiles::diagnosticsFile(folder));
     check(QStringLiteral("S10c at SessionFiles' name, in the envelope's shape"),
           onDisk.value(QStringLiteral("session")).toObject() == block
@@ -632,23 +633,23 @@ static void testDiagnosticsById()
     SessionInput in;
     in.declaredMiss = QStringLiteral("slice");
     check(QStringLiteral("S10e session_input.json written and read back by id"),
-          rig.store.writeSessionInput(id, in).ok() && rig.store.readSessionInput(id).input.declaredMiss == in.declaredMiss
+          rig.store.writeSessionInput(pinpoint::WriteKeysForTests::session(), id, in).ok() && rig.store.readSessionInput(id).input.declaredMiss == in.declaredMiss
               && QFileInfo::exists(SessionFiles::sessionInputFile(folder)));
     const QJsonObject small{ { QStringLiteral("k"), 2 } };
     check(QStringLiteral("S10f club_baseline.json and work_ons.json by id"),
-          rig.store.writeClubBaseline(id, small).ok() && rig.store.readClubBaseline(id).root == small
-              && rig.store.writeWorkOns(id, small).ok() && rig.store.readWorkOns(id).root == small
+          rig.store.writeClubBaseline(pinpoint::WriteKeysForTests::session(), id, small).ok() && rig.store.readClubBaseline(id).root == small
+              && rig.store.writeWorkOns(pinpoint::WriteKeysForTests::sessionDiagnostics(), id, small).ok() && rig.store.readWorkOns(id).root == small
               && QFileInfo::exists(SessionFiles::clubBaselineFile(folder)) && QFileInfo::exists(SessionFiles::workOnsFile(folder)));
     QString backup;
     check(QStringLiteral("S10g a backup by id"),
-          rig.store.backupDiagnostics(id, QStringLiteral("t1"), &backup).ok() && QFileInfo::exists(backup));
+          rig.store.backupDiagnostics(pinpoint::WriteKeysForTests::session(), id, QStringLiteral("t1"), &backup).ok() && QFileInfo::exists(backup));
 
     const SessionId stranger = SessionId::create();
     check(QStringLiteral("S10h an id not held: reads empty, writes refused"),
           rig.store.readDiagnostics(stranger).state == DiagnosticsRead::State::Missing
               && !rig.store.readDiagnostics(stranger).error.isEmpty()
-              && rig.store.writeDiagnostics(stranger, block, ledger, {}).status == WriteResult::Status::Failed
-              && rig.store.writeSessionInput(stranger, in).status == WriteResult::Status::Failed
+              && rig.store.writeDiagnostics(pinpoint::WriteKeysForTests::sessionDiagnostics(), stranger, block, ledger, {}).status == WriteResult::Status::Failed
+              && rig.store.writeSessionInput(pinpoint::WriteKeysForTests::session(), stranger, in).status == WriteResult::Status::Failed
               && !rig.store.readWorkOns(stranger).exists);
 }
 
@@ -685,9 +686,9 @@ static void testOnDemandNeverDiscarded()
           s->status() == SessionStatus::Ended && !QFileInfo::exists(rig.trashDir()));
 
     // The repository's End never discards, whatever the session: only Session::end makes the discard.
-    const SessionStartResult direct = rig.store.start(rig.athlete->sessionOwner(), kSwing, kPat);
+    const SessionStartResult direct = rig.store.start(pinpoint::WriteKeysForTests::athlete(), rig.athlete->sessionOwner(), kSwing, kPat);
     check(QStringLiteral("S12d the repository's End of an empty session it started keeps it"),
-          direct.ok() && rig.store.end(direct.id).ok() && QFileInfo::exists(direct.folder)
+          direct.ok() && rig.store.end(pinpoint::WriteKeysForTests::session(), direct.id).ok() && QFileInfo::exists(direct.folder)
               && !QFileInfo::exists(rig.trashDir()));
 }
 

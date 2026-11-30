@@ -72,6 +72,7 @@
 #include "../../../src/Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
 #include "../../../src/Core/tests/dir_link.h"          // pinpoint::test::linkDirectory: a real link on every platform (#243)
 #include "../../../src/Core/tests/refused_file.h"      // pinpoint::test::RefusedFile: a save made to fail on every platform (#244)
+#include "../../../src/DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 using namespace pinpoint::migrate;
@@ -797,7 +798,7 @@ int main(int argc, char **argv)
             {
                 SessionStore st;
                 SwingStoreRecordingRepository door(st);
-                converted = door.convert(door.shotOfFolder(swingDir), /*deleteJson=*/true).outcome == ConversionResult::Outcome::Converted
+                converted = door.convert(pinpoint::WriteKeysForTests::shot(), door.shotOfFolder(swingDir), /*deleteJson=*/true).outcome == ConversionResult::Outcome::Converted
                             && !QFileInfo::exists(SwingStore::jsonPath(swingDir));
             }
             const QByteArray docWas = bytesOf(SwingStore::ppswPath(swingDir));

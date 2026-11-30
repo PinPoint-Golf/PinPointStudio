@@ -860,22 +860,22 @@ static SessionArchiveResult inOwnRun(const QString &sessionDir, const SessionId 
     return act(run.sessions(), id);
 }
 
-SessionArchiveResult SessionArchiveRun::archiveInOwnRun(const QString &sessionDir, const SessionArchiveOptions &options,
+SessionArchiveResult SessionArchiveRun::archiveInOwnRun(SessionWriteKey key, const QString &sessionDir, const SessionArchiveOptions &options,
                                                         const ShotArchiveCommandSet &shots,
                                                         const SessionArchiveProgress &progress, const SessionId &as,
                                                         const AthleteId &owner)
 {
     return inOwnRun(sessionDir, as, owner, [&](SessionRepository &repo, const SessionId &id) {
-        return repo.archive(id, options, shots, progress);
+        return repo.archive(key, id, options, shots, progress);
     });
 }
 
-SessionArchiveResult SessionArchiveRun::restoreInOwnRun(const QString &sessionDir, const ShotArchiveCommandSet &shots,
+SessionArchiveResult SessionArchiveRun::restoreInOwnRun(SessionWriteKey key, const QString &sessionDir, const ShotArchiveCommandSet &shots,
                                                         const SessionArchiveProgress &progress, const SessionId &as,
                                                         const AthleteId &owner)
 {
     return inOwnRun(sessionDir, as, owner, [&](SessionRepository &repo, const SessionId &id) {
-        return repo.restore(id, shots, progress);
+        return repo.restore(key, id, shots, progress);
     });
 }
 

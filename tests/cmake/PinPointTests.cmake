@@ -410,6 +410,9 @@ function(pp_add_test name)
 
     add_executable(${name} ${T_SOURCES})
     target_include_directories(${name} PRIVATE ${PP_BUFFER} ${T_INCLUDE})
+    # THE TESTS' WRITE KEYS (src/DomainModel/tests/write_keys_for_tests.h; the shot-ownership plan's phase 3b): every test
+    # executable, and nothing else (no ring library, no app, no tool), may make an owner's write key.
+    target_compile_definitions(${name} PRIVATE PP_WRITE_KEYS_FOR_TESTS)
 
     if(NOT T_NO_QT)
         target_link_libraries(${name} PRIVATE Qt6::Core Qt6::Gui)

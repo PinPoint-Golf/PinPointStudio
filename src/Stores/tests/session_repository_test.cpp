@@ -59,6 +59,7 @@
 #include <cstdio>
 #include <thread>
 #include "../../Core/tests/isolated_stores.h"   // #187: the suite links pp_stores, whose stores read the settings
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 using namespace pinpoint::test;
@@ -153,7 +154,7 @@ static void testStartWritesTheFile()
     store.setClockForTest([t0] { return t0; });
     store.setTimeZoneForTest(QTimeZone::UTC);
 
-    const SessionStartResult s = store.start(owner(lib), QStringLiteral("wrist"), kPat);
+    const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QStringLiteral("wrist"), kPat);
     check(QStringLiteral("F1 the session started"), s.ok());
     checkEq(QStringLiteral("F2 its folder is named by SET-04 with the start's day"), QFileInfo(s.folder).fileName(),
             QStringLiteral("2026-11-15_Mark-Liversedge_Wrist_01"));
@@ -173,7 +174,7 @@ static void testStartWritesTheFile()
           !TempLibrary::exists(s.folder + QLatin1Char('/') + SessionFiles::lockFileName()));
 
     store.setClockForTest([t0] { return t0.addSecs(3600); });
-    const WriteResult e = store.end(s.id);
+    const WriteResult e = store.end(pinpoint::WriteKeysForTests::session(), s.id);
     const QJsonObject g = sessionFile(s.folder);
     check(QStringLiteral("F13 End writes"), e.changed());
     checkEq(QStringLiteral("F14 status ended"), g.value("status").toString(), QStringLiteral("ended"));
@@ -190,7 +191,7 @@ static void testStartWritesTheFile()
     fresh.setTimeZoneForTest(QTimeZone::UTC);
     const SessionId again = fresh.todaysSession(owner(lib), QStringLiteral("wrist"));
     checkEq(QStringLiteral("F17 a new store finds the session by its file's id"), again.toString(), s.id.toString());
-    fresh.resume(again, QStringLiteral("wrist"));
+    fresh.resume(pinpoint::WriteKeysForTests::athlete(), again, QStringLiteral("wrist"));
     checkEqInt(QStringLiteral("F18 an unknown key is kept on rewrite"),
                sessionFile(s.folder).value("futureKey").toInt(), 42);
 
@@ -203,9 +204,9 @@ static void testStartWritesTheFile()
     const SessionId id3 = third.openFolder(s.folder);
     check(QStringLiteral("F19 a newer file is read (its id)"), id3 == s.id && third.open(id3)->readOnly);
     check(QStringLiteral("F20 End refuses it (ReadOnly)"),
-          third.end(id3).status == WriteResult::Status::ReadOnly);
-    check(QStringLiteral("F21 resume refuses it"), !third.resume(id3, QStringLiteral("wrist")).ok());
-    check(QStringLiteral("F22 allocate refuses it"), !third.allocateSwing(id3).ok());
+          third.end(pinpoint::WriteKeysForTests::session(), id3).status == WriteResult::Status::ReadOnly);
+    check(QStringLiteral("F21 resume refuses it"), !third.resume(pinpoint::WriteKeysForTests::athlete(), id3, QStringLiteral("wrist")).ok());
+    check(QStringLiteral("F22 allocate refuses it"), !third.allocateSwing(pinpoint::WriteKeysForTests::session(), id3).ok());
     check(QStringLiteral("F23 and the file is byte-identical"), bytesOf(SessionFiles::sessionFile(s.folder)) == newerBytes);
 }
 
@@ -227,7 +228,7 @@ static void testNamingPatterns()
         if (!lib.valid()) { skip(QStringLiteral("N %1").arg(c.pattern), QStringLiteral("no temp dir")); continue; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult s = store.start(owner(lib), kType, QString::fromLatin1(c.pattern));
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, QString::fromLatin1(c.pattern));
         checkEq(QStringLiteral("N %1 folder name").arg(c.pattern), QFileInfo(s.folder).fileName(),
                 c.want + QStringLiteral("_01"));
     }
@@ -236,7 +237,7 @@ static void testNamingPatterns()
         if (lib.valid()) {
             SessionStore store;
             store.setOsTrashForTest(false);   // every trash into the library's own
-            const QString name = QFileInfo(store.start(owner(lib), QString(), kPat).folder).fileName();
+            const QString name = QFileInfo(store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QString(), kPat).folder).fileName();
             check(QStringLiteral("N5 an untyped session leaves no dangling separator (\"%1\")").arg(name),
                   !name.contains(QStringLiteral("__")) && !name.endsWith(QLatin1Char('_')));
         }
@@ -259,13 +260,13 @@ static void testAllocate()
         if (!lib.valid()) { skip(QStringLiteral("A1"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult s = store.start(owner(lib), kType, kPat);
-        const SwingAllocation a1 = store.allocateSwing(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
+        const SwingAllocation a1 = store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         checkEq(QStringLiteral("A1 the first swing is swing_0001"), a1.swingName, QStringLiteral("swing_0001"));
         check(QStringLiteral("A2 its folder is created on disk"), TempLibrary::exists(a1.swingFolder));
         checkEqInt(QStringLiteral("A3 its ShotRef's number matches its name"), a1.shot.swingNumber(), 1);
         check(QStringLiteral("A3b and its ShotRef names the session"), a1.shot.session() == s.id);
-        const SwingAllocation a2 = store.allocateSwing(s.id);
+        const SwingAllocation a2 = store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         checkEq(QStringLiteral("A4 the second is swing_0002"), a2.swingName, QStringLiteral("swing_0002"));
         checkEq(QStringLiteral("A5 both are in the session's folder"), QFileInfo(a2.swingFolder).absolutePath(),
                 QFileInfo(s.folder).absoluteFilePath());
@@ -276,7 +277,7 @@ static void testAllocate()
         check(QStringLiteral("A8 shots() lists both, by number"),
               shots.size() == 2 && shots.at(0) == a1.shot && shots.at(1) == a2.shot);
         check(QStringLiteral("A9 an unknown session allocates nothing"),
-              !store.allocateSwing(SessionId::create()).ok());
+              !store.allocateSwing(pinpoint::WriteKeysForTests::session(), SessionId::create()).ok());
     }
     // The unwritable library: Start reports it; nothing is half made.
     {
@@ -287,7 +288,7 @@ static void testAllocate()
         } else {
             SessionStore store;
             store.setOsTrashForTest(false);   // every trash into the library's own
-            const SessionStartResult s = store.start(owner(lib), kType, kPat);
+            const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
             check(QStringLiteral("A10 an unwritable library starts no session"), !s.ok() && s.id.isNull());
             makeWritable(lib.root());
         }
@@ -298,8 +299,8 @@ static void testAllocate()
         if (!lib.valid()) { skip(QStringLiteral("A11"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult a = store.start(owner(lib), kType, kPat);
-        const SessionStartResult b = store.start(
+        const SessionStartResult a = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
+        const SessionStartResult b = store.start(pinpoint::WriteKeysForTests::athlete(), 
             { AthleteId::fromString(u"a1b2c3d4-0000-4000-8000-000000000002"), QStringLiteral("Other Golfer"), lib.root() },
             kType, kPat);
         check(QStringLiteral("A11 another athlete's session is in another athlete folder"),
@@ -320,24 +321,24 @@ static void testNumberingAfterDelete()
         if (!lib.valid()) { skip(QStringLiteral("R1"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionId id = store.start(owner(lib), kType, kPat).id;
+        const SessionId id = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat).id;
         SwingAllocation a;
-        for (int i = 0; i < 3; ++i) a = store.allocateSwing(id);
+        for (int i = 0; i < 3; ++i) a = store.allocateSwing(pinpoint::WriteKeysForTests::session(), id);
         QDir(a.swingFolder).removeRecursively();
         checkEq(QStringLiteral("R1 deleting the newest swing does not hand its number on"),
-                store.allocateSwing(id).swingName, QStringLiteral("swing_0004"));
+                store.allocateSwing(pinpoint::WriteKeysForTests::session(), id).swingName, QStringLiteral("swing_0004"));
     }
     {
         TempLibrary lib;
         if (!lib.valid()) { skip(QStringLiteral("R2"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionId id = store.start(owner(lib), kType, kPat).id;
+        const SessionId id = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat).id;
         QStringList dirs;
-        for (int i = 0; i < 5; ++i) dirs << store.allocateSwing(id).swingFolder;
+        for (int i = 0; i < 5; ++i) dirs << store.allocateSwing(pinpoint::WriteKeysForTests::session(), id).swingFolder;
         QDir(dirs[2]).removeRecursively();
         QDir(dirs[3]).removeRecursively();
-        const SwingAllocation next = store.allocateSwing(id);
+        const SwingAllocation next = store.allocateSwing(pinpoint::WriteKeysForTests::session(), id);
         checkEq(QStringLiteral("R2 deleting 3 and 4 of 1-5: the next is 6, not 4"), next.swingName, QStringLiteral("swing_0006"));
         checkEqInt(QStringLiteral("R3 and its ShotRef says the same"), next.shot.swingNumber(), 6);
         checkEqInt(QStringLiteral("R3b the high-water records it"), SessionFiles::recordedSwingHighWater(QFileInfo(next.swingFolder).path()), 6);
@@ -350,17 +351,17 @@ static void testNumberingAfterDelete()
         {
             SessionStore store;
             store.setOsTrashForTest(false);   // every trash into the library's own
-            const SessionId id = store.start(owner(lib), kType, kPat).id;
-            for (int i = 0; i < 2; ++i) newest = store.allocateSwing(id).swingFolder;
-            store.end(id);
+            const SessionId id = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat).id;
+            for (int i = 0; i < 2; ++i) newest = store.allocateSwing(pinpoint::WriteKeysForTests::session(), id).swingFolder;
+            store.end(pinpoint::WriteKeysForTests::session(), id);
         }
         QDir(newest).removeRecursively();
         SessionStore again;
         again.setOsTrashForTest(false);   // every trash into the library's own
         const SessionId id = again.todaysSession(owner(lib), kType);
-        check(QStringLiteral("R4a today's session is found again"), !id.isNull() && again.resume(id, kType).ok());
+        check(QStringLiteral("R4a today's session is found again"), !id.isNull() && again.resume(pinpoint::WriteKeysForTests::athlete(), id, kType).ok());
         checkEq(QStringLiteral("R4 a resumed session after a restart does not reuse it either"),
-                again.allocateSwing(id).swingName, QStringLiteral("swing_0003"));
+                again.allocateSwing(pinpoint::WriteKeysForTests::session(), id).swingName, QStringLiteral("swing_0003"));
     }
     // A session from before the record existed: the swing that goes to the trash records the number.
     {
@@ -373,9 +374,9 @@ static void testNumberingAfterDelete()
             SessionStore store;
             store.setOsTrashForTest(false);   // every trash into the library's own
             const SessionId id = store.todaysSession(owner(lib), kType);
-            store.resume(id, kType);
+            store.resume(pinpoint::WriteKeysForTests::athlete(), id, kType);
             checkEq(QStringLiteral("R5 an older session's trashed newest swing keeps its number"),
-                    store.allocateSwing(id).swingName, QStringLiteral("swing_0004"));
+                    store.allocateSwing(pinpoint::WriteKeysForTests::session(), id).swingName, QStringLiteral("swing_0004"));
             check(QStringLiteral("R5b the swing is in the library's own trash, named for its session"),
                   trashedAs(lib, QFileInfo(session).fileName() + QStringLiteral("_swing_0003")));
         }
@@ -394,19 +395,19 @@ static void testStartAndResume()
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
         check(QStringLiteral("B1 no session today before the first Start"), store.todaysSession(owner(lib), kType).isNull());
-        const SessionStartResult s1 = store.start(owner(lib), kType, kPat);
+        const SessionStartResult s1 = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
         checkEq(QStringLiteral("B2 the first session is _01"), QFileInfo(s1.folder).fileName(), baseDefault() + QStringLiteral("_01"));
         check(QStringLiteral("B3 it is on disk"), TempLibrary::exists(s1.folder));
-        store.end(s1.id);
-        const SessionStartResult s2 = store.start(owner(lib), kType, kPat);
+        store.end(pinpoint::WriteKeysForTests::session(), s1.id);
+        const SessionStartResult s2 = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
         checkEq(QStringLiteral("B4 a second new session is _02"), QFileInfo(s2.folder).fileName(), baseDefault() + QStringLiteral("_02"));
         check(QStringLiteral("B5 a new session has a new id"), s1.id != s2.id);
-        store.end(s2.id);
+        store.end(pinpoint::WriteKeysForTests::session(), s2.id);
 
         // Resume keeps the id (DEC-77).
         const SessionId latest = store.todaysSession(owner(lib), kType);
         checkEq(QStringLiteral("B6 today's latest session of the type is the second"), latest.toString(), s2.id.toString());
-        check(QStringLiteral("B7 resume succeeds"), store.resume(latest, kType).ok());
+        check(QStringLiteral("B7 resume succeeds"), store.resume(pinpoint::WriteKeysForTests::athlete(), latest, kType).ok());
         const QJsonObject f = sessionFile(s2.folder);
         checkEq(QStringLiteral("B8 it keeps its SessionId"), f.value("sessionId").toString(), s2.id.toString());
         checkEq(QStringLiteral("B9 and is in progress again"), f.value("status").toString(), QStringLiteral("inProgress"));
@@ -414,7 +415,7 @@ static void testStartAndResume()
         checkEqInt(QStringLiteral("B11 resume adds no session folder"), TempLibrary::countSessions(lib.athleteDir(kToken)), 2);
         // Of another type: not today's session for that type, and resume refuses it.
         check(QStringLiteral("B12 another type has no session today"), store.todaysSession(owner(lib), QStringLiteral("wrist")).isNull());
-        check(QStringLiteral("B13 resume of another type is refused"), !store.resume(s1.id, QStringLiteral("wrist")).ok());
+        check(QStringLiteral("B13 resume of another type is refused"), !store.resume(pinpoint::WriteKeysForTests::athlete(), s1.id, QStringLiteral("wrist")).ok());
     }
     // Only a session started TODAY.
     {
@@ -424,11 +425,11 @@ static void testStartAndResume()
         store.setOsTrashForTest(false);   // every trash into the library's own
         const QDateTime now = QDateTime::currentDateTimeUtc();
         store.setClockForTest([now] { return now.addDays(-1); });
-        const SessionStartResult y = store.start(owner(lib), kType, kPat);
-        store.end(y.id);
+        const SessionStartResult y = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
+        store.end(pinpoint::WriteKeysForTests::session(), y.id);
         store.setClockForTest([now] { return now; });
         check(QStringLiteral("B14 yesterday's session is not today's"), store.todaysSession(owner(lib), kType).isNull());
-        check(QStringLiteral("B15 and resume refuses it"), !store.resume(y.id, kType).ok());
+        check(QStringLiteral("B15 and resume refuses it"), !store.resume(pinpoint::WriteKeysForTests::athlete(), y.id, kType).ok());
         checkEq(QStringLiteral("B16 its file still says ended"), sessionFile(y.folder).value("status").toString(),
                 QStringLiteral("ended"));
     }
@@ -443,7 +444,7 @@ static void testStartAndResume()
         store.setOsTrashForTest(false);   // every trash into the library's own
         checkEq(QStringLiteral("B17 the most recent legacy session is today's"), folderOf(store, store.todaysSession(owner(lib), kType)), third);
         checkEq(QStringLiteral("B18 a new session continues the counter"),
-                QFileInfo(store.start(owner(lib), kType, kPat).folder).fileName(), baseDefault() + QStringLiteral("_04"));
+                QFileInfo(store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat).folder).fileName(), baseDefault() + QStringLiteral("_04"));
         // ...and with a session file, the new one is now today's latest.
         const SessionId latest = store.todaysSession(owner(lib), kType);
         checkEq(QStringLiteral("B19 a session-file session outranks the older legacy ones"),
@@ -477,14 +478,14 @@ static void testLegacy()
     check(QStringLiteral("L6 enumerate / todaysSession / openFolder / shots wrote nothing"),
           !TempLibrary::exists(SessionFiles::sessionFile(session)));
     check(QStringLiteral("L7 End of a session nothing resumed writes nothing"),
-          store.end(e.id()).status == WriteResult::Status::Unchanged && !TempLibrary::exists(SessionFiles::sessionFile(session))
+          store.end(pinpoint::WriteKeysForTests::session(), e.id()).status == WriteResult::Status::Unchanged && !TempLibrary::exists(SessionFiles::sessionFile(session))
               && TempLibrary::countSwings(session) == 2);
     checkEqInt(QStringLiteral("L8 its shots are its swing folders"), int(store.shots(e.id()).size()), 2);
     checkEq(QStringLiteral("L9 openFolder gives the same id"), store.openFolder(session, kAthlete).toString(), e.id().toString());
     check(QStringLiteral("L10 without an athlete a legacy folder has no id"), store.openFolder(session).isNull());
 
     // Its first write — a resume — writes its file, with D3's id and an inferred start, saying so.
-    check(QStringLiteral("L11 resume of today's legacy session"), store.resume(e.id(), kType).ok());
+    check(QStringLiteral("L11 resume of today's legacy session"), store.resume(pinpoint::WriteKeysForTests::athlete(), e.id(), kType).ok());
     const QJsonObject f = sessionFile(session);
     checkEq(QStringLiteral("L12 the file carries D3's id"), f.value("sessionId").toString(), e.id().toString());
     checkEq(QStringLiteral("L13 origin backfilled"), f.value("origin").toObject().value("kind").toString(), QStringLiteral("backfilled"));
@@ -497,8 +498,8 @@ static void testLegacy()
         SessionStore s2;
         const SessionId id = s2.openFolder(other, kAthlete);
         check(QStringLiteral("L16 a corrupt file is read as its folder (D3), read-only"), !id.isNull() && s2.open(id)->readOnly);
-        s2.end(id);
-        s2.resume(id, kType);
+        s2.end(pinpoint::WriteKeysForTests::session(), id);
+        s2.resume(pinpoint::WriteKeysForTests::athlete(), id, kType);
         check(QStringLiteral("L17 and no write replaces it"), bytesOf(SessionFiles::sessionFile(other)) == "{ not json");
     }
 }
@@ -514,11 +515,11 @@ static void testOneInProgress()
     QString crashed;
     {
         SessionStore store;   // a run that crashed: started, never ended
-        crashed = store.start(owner(lib), kType, kPat).folder;
+        crashed = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat).folder;
     }
     SessionStore store;
     store.setOsTrashForTest(false);   // every trash into the library's own
-    const SessionStartResult s = store.start(owner(lib), QStringLiteral("wrist"), kPat);
+    const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QStringLiteral("wrist"), kPat);
     const QJsonObject f = sessionFile(crashed);
     checkEq(QStringLiteral("I1 the athlete's next Start ends the crash-left session"), f.value("status").toString(), QStringLiteral("ended"));
     check(QStringLiteral("I2 no swing records a capture time: no made-up end time"), !f.contains("endedAt") && !f.contains("endInferred"));
@@ -527,9 +528,9 @@ static void testOneInProgress()
         inProgress += e.status == SessionStatus::InProgress ? 1 : 0;
     checkEqInt(QStringLiteral("I3 one session in progress"), inProgress, 1);
     // A resume ends the other one too.
-    store.end(s.id);
-    const SessionStartResult s3 = store.start(owner(lib), QStringLiteral("wrist"), kPat);
-    store.resume(store.openFolder(crashed), kType);
+    store.end(pinpoint::WriteKeysForTests::session(), s.id);
+    const SessionStartResult s3 = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QStringLiteral("wrist"), kPat);
+    store.resume(pinpoint::WriteKeysForTests::athlete(), store.openFolder(crashed), kType);
     checkEq(QStringLiteral("I4 resuming one session ends the other in progress"),
             sessionFile(s3.folder).value("status").toString(), QStringLiteral("ended"));
     checkEq(QStringLiteral("I5 and the resumed one is in progress"), sessionFile(crashed).value("status").toString(),
@@ -550,11 +551,11 @@ static void testCrashResidue()
     QString crashed;
     {
         SessionStore store;   // a run that crashed mid-shot: started, three swings allocated, never ended
-        crashed = store.start(owner(lib), kType, kPat).folder;
+        crashed = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat).folder;
         const SessionId id = store.openFolder(crashed);
-        const SwingAllocation a1 = store.allocateSwing(id);   // its media written
-        const SwingAllocation a2 = store.allocateSwing(id);   // only a hidden file
-        store.allocateSwing(id);                              // nothing: the crash's residue
+        const SwingAllocation a1 = store.allocateSwing(pinpoint::WriteKeysForTests::session(), id);   // its media written
+        const SwingAllocation a2 = store.allocateSwing(pinpoint::WriteKeysForTests::session(), id);   // only a hidden file
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), id);                              // nothing: the crash's residue
         QFile f(a1.swingFolder + QStringLiteral("/face-on.mp4"));
         f.open(QIODevice::WriteOnly); f.write("x"); f.close();
         QFile h(a2.swingFolder + QStringLiteral("/.hidden"));
@@ -563,18 +564,18 @@ static void testCrashResidue()
     SessionStore store;
     store.setOsTrashForTest(false);   // every trash into the library's own
     store.setEmptySwingMinAgeForTest(0);   // the crash's folders were made just now: take them as old enough
-    const SessionStartResult s = store.start(owner(lib), QStringLiteral("wrist"), kPat);
+    const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QStringLiteral("wrist"), kPat);
     check(QStringLiteral("X1 ending the crash-left session withdraws its empty swing folder"),
           !TempLibrary::exists(crashed + QStringLiteral("/swing_0003")));
     check(QStringLiteral("X2 a swing folder holding media is kept"), TempLibrary::exists(crashed + QStringLiteral("/swing_0001")));
     check(QStringLiteral("X3 one holding only a hidden file is kept"), TempLibrary::exists(crashed + QStringLiteral("/swing_0002")));
     // This run's own session, with an allocation still empty (a shot of ours in flight), is never swept: ended here by
     // continuing the other one, its folder stays.
-    const SwingAllocation mine = store.allocateSwing(s.id);
+    const SwingAllocation mine = store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
     const SessionId again = store.openFolder(crashed);
-    store.resume(again, kType);
+    store.resume(pinpoint::WriteKeysForTests::athlete(), again, kType);
     check(QStringLiteral("X4 this run's own session keeps its empty allocation"), TempLibrary::exists(mine.swingFolder));
-    const SwingAllocation next = store.allocateSwing(again);
+    const SwingAllocation next = store.allocateSwing(pinpoint::WriteKeysForTests::session(), again);
     checkEq(QStringLiteral("X5 the withdrawn number is never issued again"), next.swingName, QStringLiteral("swing_0004"));
 
     // Another computer on the same library, recording now: its session is in progress, and a shot of its own has an
@@ -583,11 +584,11 @@ static void testCrashResidue()
     TempLibrary shared;
     if (!shared.valid()) { skip(QStringLiteral("X6"), QStringLiteral("no temp dir")); return; }
     SessionStore cabin;   // the other computer, still running
-    const SessionStartResult live = cabin.start(owner(shared), kType, kPat);
-    const SwingAllocation inFlight = cabin.allocateSwing(live.id);
+    const SessionStartResult live = cabin.start(pinpoint::WriteKeysForTests::athlete(), owner(shared), kType, kPat);
+    const SwingAllocation inFlight = cabin.allocateSwing(pinpoint::WriteKeysForTests::session(), live.id);
     SessionStore mac;
     mac.setOsTrashForTest(false);
-    mac.start(owner(shared), QStringLiteral("wrist"), kPat);
+    mac.start(pinpoint::WriteKeysForTests::athlete(), owner(shared), QStringLiteral("wrist"), kPat);
     check(QStringLiteral("X6 another computer's shot, its folder empty and just made, is kept"),
           TempLibrary::exists(inFlight.swingFolder));
 }
@@ -603,8 +604,8 @@ static void testToolGuard()
     if (!lib.valid()) { skip(QStringLiteral("G"), QStringLiteral("no temp dir")); return; }
     SessionStore store;
     store.setOsTrashForTest(false);   // every trash into the library's own
-    const SessionStartResult s = store.start(owner(lib), kType, kPat);
-    const SwingAllocation a = store.allocateSwing(s.id);
+    const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
+    const SwingAllocation a = store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
     check(QStringLiteral("G1 a session being recorded: in progress"), SessionStore::fileSaysInProgress(s.folder));
     check(QStringLiteral("G2 its swing's session folder is the session"),
           QDir::cleanPath(SessionStore::sessionFolderOfSwing(a.swingFolder)) == QDir::cleanPath(s.folder));
@@ -615,7 +616,7 @@ static void testToolGuard()
     const QString refusal = SessionStore::inProgressRefusal(s.folder);
     check(QStringLiteral("G4 the refusal names the session and the override"),
           refusal.contains(QDir::cleanPath(s.folder)) && refusal.contains(QStringLiteral("--allow-in-progress")));
-    store.end(s.id);
+    store.end(pinpoint::WriteKeysForTests::session(), s.id);
     check(QStringLiteral("G5 ended: not in progress"), !SessionStore::fileSaysInProgress(s.folder));
     const QString legacy = lib.makeSession(kToken, baseDefault() + QStringLiteral("_09"), 1);
     check(QStringLiteral("G6 a session older than step 2 (no file): not in progress"), !SessionStore::fileSaysInProgress(legacy));
@@ -646,14 +647,14 @@ static void testInferredEnd()
     QString crashed;
     {
         SessionStore store;   // a run that crashed: started, three swings, never ended
-        const SessionStartResult s = store.start(owner(lib), kType, kPat);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
         crashed = s.folder;
-        for (int i = 0; i < 3; ++i) store.allocateSwing(s.id);
+        for (int i = 0; i < 3; ++i) store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
     }
     SessionStore store;
     store.setOsTrashForTest(false);   // every trash into the library's own
     store.setCaptureEndReader(reader);
-    const SessionStartResult next = store.start(owner(lib), QStringLiteral("wrist"), kPat);
+    const SessionStartResult next = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QStringLiteral("wrist"), kPat);
     const QJsonObject f = sessionFile(crashed);
     checkEq(QStringLiteral("J1 the next Start ends it"), f.value("status").toString(), QStringLiteral("ended"));
     checkEq(QStringLiteral("J2 endedAt = the latest swing capture end (swing 3; swing 2 records none)"),
@@ -663,25 +664,25 @@ static void testInferredEnd()
     const auto e = reader2.open(reader2.openFolder(crashed));
     check(QStringLiteral("J4 read back: endInferred, the end time"), e && e->endInferred && e->endedAtUtc == t3);
     // An observed End is never marked inferred, even over a file that was.
-    store.end(next.id);
-    store.resume(store.openFolder(crashed), kType);
+    store.end(pinpoint::WriteKeysForTests::session(), next.id);
+    store.resume(pinpoint::WriteKeysForTests::athlete(), store.openFolder(crashed), kType);
     check(QStringLiteral("J5 resumed: in progress, no end, no mark"),
           sessionFile(crashed).value("status").toString() == QLatin1String("inProgress") && !sessionFile(crashed).contains("endedAt")
               && !sessionFile(crashed).contains("endInferred"));
-    store.end(store.openFolder(crashed));
+    store.end(pinpoint::WriteKeysForTests::session(), store.openFolder(crashed));
     check(QStringLiteral("J6 ended by End: endedAt observed, no endInferred"),
           sessionFile(crashed).contains("endedAt") && !sessionFile(crashed).contains("endInferred"));
     // A crash-left session none of whose swings records a capture time: no end, no mark (as I2, with a reader).
     QString bare;
     {
         SessionStore s0;
-        const SessionStartResult s = s0.start(owner(lib), QStringLiteral("grf"), kPat);
+        const SessionStartResult s = s0.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QStringLiteral("grf"), kPat);
         bare = s.folder;
-        s0.allocateSwing(s.id);   // a swing folder whose document (if any) records no capture time
+        s0.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);   // a swing folder whose document (if any) records no capture time
     }
     SessionStore store2;
     store2.setCaptureEndReader([](const QString &) { return QDateTime(); });
-    store2.start(owner(lib), QStringLiteral("grf"), kPat);
+    store2.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QStringLiteral("grf"), kPat);
     check(QStringLiteral("J7 no capture time anywhere: ended, end not known, not marked"),
           sessionFile(bare).value("status").toString() == QLatin1String("ended") && !sessionFile(bare).contains("endedAt")
               && !sessionFile(bare).contains("endInferred"));
@@ -699,10 +700,10 @@ static void testEnumerate()
     store.setOsTrashForTest(false);   // every trash into the library's own
     const QDateTime t = QDateTime::currentDateTimeUtc();
     store.setClockForTest([t] { return t; });
-    const SessionStartResult a = store.start(owner(lib), kType, QStringLiteral("name-date-type"));
-    store.end(a.id);
+    const SessionStartResult a = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, QStringLiteral("name-date-type"));
+    store.end(pinpoint::WriteKeysForTests::session(), a.id);
     store.setClockForTest([t] { return t.addSecs(60); });
-    const SessionStartResult b = store.start(owner(lib), QStringLiteral("wrist"), QStringLiteral("name-date-type"));
+    const SessionStartResult b = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), QStringLiteral("wrist"), QStringLiteral("name-date-type"));
     QDir().mkpath(lib.athleteDir(kToken) + QStringLiteral("/not-a-session"));   // no name, no swing, no file
 
     const QList<SessionIndexEntry> all = store.enumerate(owner(lib));
@@ -732,9 +733,9 @@ static void testEnd()
         if (!lib.valid()) { skip(QStringLiteral("E1"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);
-        const SessionStartResult s = store.start(owner(lib), kType, kPat);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
         check(QStringLiteral("E1 the store's End of an empty new session keeps it (the discard is Session::end's)"),
-              store.end(s.id).ok() && TempLibrary::exists(s.folder));
+              store.end(pinpoint::WriteKeysForTests::session(), s.id).ok() && TempLibrary::exists(s.folder));
         checkEq(QStringLiteral("E1b it is ended"), sessionFile(s.folder).value("status").toString(), QStringLiteral("ended"));
         check(QStringLiteral("E2 and still held, with nothing in the library's trash"),
               store.open(s.id).has_value() && !TempLibrary::exists(lib.root() + QStringLiteral("/.pinpoint-trash")));
@@ -744,9 +745,9 @@ static void testEnd()
         if (!lib.valid()) { skip(QStringLiteral("E3"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult s = store.start(owner(lib), kType, kPat);
-        store.allocateSwing(s.id);
-        store.end(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
+        store.end(pinpoint::WriteKeysForTests::session(), s.id);
         check(QStringLiteral("E3 a new session with a swing survives"), TempLibrary::exists(s.folder));
         checkEqInt(QStringLiteral("E4 with its swing"), TempLibrary::countSwings(s.folder), 1);
     }
@@ -759,8 +760,8 @@ static void testEnd()
         store.setOsTrashForTest(false);   // every trash into the library's own
         const SessionId id = store.todaysSession(owner(lib), kType);
         checkEq(QStringLiteral("E5 today's session is this morning's folder"), folderOf(store, id), existing);
-        store.resume(id, kType);
-        store.end(id);
+        store.resume(pinpoint::WriteKeysForTests::athlete(), id, kType);
+        store.end(pinpoint::WriteKeysForTests::session(), id);
         check(QStringLiteral("E6 a resumed session that captured nothing is NOT discarded"), TempLibrary::exists(existing));
         checkEqInt(QStringLiteral("E7 and this morning's 20 swings survive"), TempLibrary::countSwings(existing), 20);
         checkEq(QStringLiteral("E7b it is ended"), sessionFile(existing).value("status").toString(), QStringLiteral("ended"));
@@ -772,11 +773,11 @@ static void testEnd()
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
         const SessionId id = store.todaysSession(owner(lib), kType);
-        store.resume(id, kType);
-        const SwingAllocation a = store.allocateSwing(id);
+        store.resume(pinpoint::WriteKeysForTests::athlete(), id, kType);
+        const SwingAllocation a = store.allocateSwing(pinpoint::WriteKeysForTests::session(), id);
         check(QStringLiteral("E8 the new swing landed in the resumed session"), a.ok() && QFileInfo(a.swingFolder).path() == existing);
         QDir(existing + QStringLiteral("/swing_0001")).removeRecursively();
-        store.end(id);
+        store.end(pinpoint::WriteKeysForTests::session(), id);
         check(QStringLiteral("E9 a session that captured a swing is never discarded"), TempLibrary::exists(existing));
         check(QStringLiteral("E10 and its swing is still there"), TempLibrary::exists(a.swingFolder));
     }
@@ -785,13 +786,13 @@ static void testEnd()
         if (!lib.valid()) { skip(QStringLiteral("E11"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult s = store.start(owner(lib), kType, kPat);
-        store.end(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
+        store.end(pinpoint::WriteKeysForTests::session(), s.id);
         check(QStringLiteral("E11 End keeps an empty session"), TempLibrary::exists(s.folder));
         check(QStringLiteral("E12 a second End keeps it too"),
-              store.end(s.id).ok() && TempLibrary::exists(s.folder));
+              store.end(pinpoint::WriteKeysForTests::session(), s.id).ok() && TempLibrary::exists(s.folder));
         check(QStringLiteral("E13 End of an unknown session touches nothing"),
-              store.end(SessionId::create()).status == WriteResult::Status::Unchanged);
+              store.end(pinpoint::WriteKeysForTests::session(), SessionId::create()).status == WriteResult::Status::Unchanged);
     }
 }
 
@@ -809,17 +810,17 @@ static void testFolderFixedAndD7()
         const QDateTime t = QDateTime(QDate(2026, 11, 15), QTime(23, 59), QTimeZone::UTC);
         store.setClockForTest([t] { return t; });
         store.setTimeZoneForTest(QTimeZone::UTC);
-        const SessionStartResult s = store.start(owner(lib), kType, kPat);
-        store.allocateSwing(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         store.setClockForTest([t] { return t.addSecs(120); });   // past midnight
-        const SwingAllocation b = store.allocateSwing(s.id);
+        const SwingAllocation b = store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         checkEq(QStringLiteral("K1 a swing after midnight is in the session's folder"), QFileInfo(b.swingFolder).path(), s.folder);
         checkEq(QStringLiteral("K2 …and is the next number"), b.swingName, QStringLiteral("swing_0002"));
         // A rename: the session keeps its folder (allocation takes no name); the next Start uses the new name.
-        const SwingAllocation c = store.allocateSwing(s.id);
+        const SwingAllocation c = store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         checkEq(QStringLiteral("K3 the session keeps its folder"), QFileInfo(c.swingFolder).path(), s.folder);
-        store.end(s.id);
-        const SessionStartResult n = store.start({ kAthlete, QStringLiteral("Mark L"), lib.root() }, kType, kPat);
+        store.end(pinpoint::WriteKeysForTests::session(), s.id);
+        const SessionStartResult n = store.start(pinpoint::WriteKeysForTests::athlete(), { kAthlete, QStringLiteral("Mark L"), lib.root() }, kType, kPat);
         check(QStringLiteral("K4 the next session goes under the new name"), QFileInfo(n.folder).path() == lib.athleteDir(QStringLiteral("Mark-L")));
         checkEqInt(QStringLiteral("K5 one session folder under the old name"), TempLibrary::countSessions(lib.athleteDir(kToken)), 1);
     }
@@ -832,15 +833,15 @@ static void testFolderFixedAndD7()
         if (!oldLib.valid() || !newLib.valid()) { skip(QStringLiteral("K6"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult s = store.start(owner(oldLib), QStringLiteral("wrist"), kPat);
-        store.allocateSwing(s.id);
-        check(QStringLiteral("K6a the old one ends"), store.end(s.id).ok());
-        const SessionStartResult n = store.start(owner(newLib), store.open(s.id)->identity.type(), kPat);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(oldLib), QStringLiteral("wrist"), kPat);
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
+        check(QStringLiteral("K6a the old one ends"), store.end(pinpoint::WriteKeysForTests::session(), s.id).ok());
+        const SessionStartResult n = store.start(pinpoint::WriteKeysForTests::athlete(), owner(newLib), store.open(s.id)->identity.type(), kPat);
         check(QStringLiteral("K6 a new session started"), n.ok() && n.id != s.id);
         check(QStringLiteral("K7 under the new library"), QFileInfo(n.folder).path() == newLib.athleteDir(kToken));
         checkEq(QStringLiteral("K8 of the same type"), sessionFile(n.folder).value("type").toString(), QStringLiteral("wrist"));
         checkEq(QStringLiteral("K9 the old one ended"), sessionFile(s.folder).value("status").toString(), QStringLiteral("ended"));
-        const SwingAllocation a = store.allocateSwing(n.id);
+        const SwingAllocation a = store.allocateSwing(pinpoint::WriteKeysForTests::session(), n.id);
         check(QStringLiteral("K10 the next swing goes into the new session"), QFileInfo(a.swingFolder).path() == n.folder);
         checkEqInt(QStringLiteral("K11 the old session gained nothing"), TempLibrary::countSwings(s.folder), 1);
         checkEq(QStringLiteral("K12 and its folder never moved"), folderOf(store, s.id), s.folder);
@@ -852,14 +853,14 @@ static void testFolderFixedAndD7()
         if (!oldLib.valid() || !newLib.valid()) { skip(QStringLiteral("K13"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult s = store.start(owner(oldLib), kType, kPat);
-        store.allocateSwing(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(oldLib), kType, kPat);
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         if (!makeUnwritable(s.folder)) {
             skip(QStringLiteral("K13 unreachable old library"), QStringLiteral("the platform will not make a directory unwritable here"));
         } else {
-            const WriteResult ended = store.end(s.id);
+            const WriteResult ended = store.end(pinpoint::WriteKeysForTests::session(), s.id);
             const bool stillThere = store.folderPresent(s.id);
-            const SessionStartResult n = store.start(owner(newLib), kType, kPat);
+            const SessionStartResult n = store.start(pinpoint::WriteKeysForTests::athlete(), owner(newLib), kType, kPat);
             makeWritable(s.folder);
             check(QStringLiteral("K13 the new session still starts"), n.ok());
             check(QStringLiteral("K13b the old End fails and its folder is still there, so it is reported (%1)").arg(ended.error),
@@ -876,15 +877,15 @@ static void testFolderFixedAndD7()
         if (!oldLib.valid()) { skip(QStringLiteral("K13c"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);
-        const SessionStartResult s = store.start(owner(oldLib), kType, kPat);
-        store.allocateSwing(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(oldLib), kType, kPat);
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         const QString file = SessionFiles::sessionFile(s.folder);
         if (!QFile::setPermissions(file, QFileDevice::Permissions()) || QFile(file).open(QIODevice::ReadOnly)
             || !makeUnwritable(s.folder)) {
             QFile::setPermissions(file, QFile::ReadOwner | QFile::WriteOwner);
             skip(QStringLiteral("K13c unreadable session file"), QStringLiteral("the platform will not make a file unreadable here"));
         } else {
-            const WriteResult ended = store.end(s.id);
+            const WriteResult ended = store.end(pinpoint::WriteKeysForTests::session(), s.id);
             const bool reported = !ended.ok() && store.folderPresent(s.id);
             const bool fileReads = !store.openFolder(s.folder).isNull();
             makeWritable(s.folder);
@@ -902,12 +903,12 @@ static void testFolderFixedAndD7()
         if (!oldLib.valid() || !newLib.valid()) { skip(QStringLiteral("K16"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult s = store.start(owner(oldLib), kType, kPat);
-        store.allocateSwing(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(oldLib), kType, kPat);
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         const QString away = oldLib.root() + QStringLiteral("/away");
         QDir().rename(oldLib.athleteDir(kToken), away);
-        const WriteResult ended = store.end(s.id);
-        const SessionStartResult n = store.start(owner(newLib), kType, kPat);
+        const WriteResult ended = store.end(pinpoint::WriteKeysForTests::session(), s.id);
+        const SessionStartResult n = store.start(pinpoint::WriteKeysForTests::athlete(), owner(newLib), kType, kPat);
         check(QStringLiteral("K16 a gone library: the new session starts"), n.ok());
         check(QStringLiteral("K17 and the old session's folder is not there, so its end is not reported (%1)").arg(ended.error),
               !ended.ok() && !store.folderPresent(s.id));
@@ -919,12 +920,12 @@ static void testFolderFixedAndD7()
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
         store.setLockWaitForTest(200);
-        const SessionStartResult s = store.start(owner(oldLib), kType, kPat);
-        store.allocateSwing(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(oldLib), kType, kPat);
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         FolderLock other(s.folder);
         other.lock(0);
-        const WriteResult ended = store.end(s.id);
-        const SessionStartResult n = store.start(owner(newLib), kType, kPat);
+        const WriteResult ended = store.end(pinpoint::WriteKeysForTests::session(), s.id);
+        const SessionStartResult n = store.start(pinpoint::WriteKeysForTests::athlete(), owner(newLib), kType, kPat);
         check(QStringLiteral("K18 a locked old session: the new session starts"), n.ok());
         check(QStringLiteral("K19 and the old session's failed end is reported"),
               ended.status == WriteResult::Status::Locked && store.folderPresent(s.id));
@@ -937,8 +938,8 @@ static void testFolderFixedAndD7()
         if (!oldLib.valid() || !newLib.valid()) { skip(QStringLiteral("K15"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);
-        const SessionStartResult s = store.start(owner(oldLib), kType, kPat);
-        store.end(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(oldLib), kType, kPat);
+        store.end(pinpoint::WriteKeysForTests::session(), s.id);
         check(QStringLiteral("K15 the store's End of an empty session keeps it"), TempLibrary::exists(s.folder));
     }
 }
@@ -971,9 +972,9 @@ static void testCopiedSession()
         store.setOsTrashForTest(false);   // every trash into the library's own
         QString inA;
         if (withFile) {
-            const SessionStartResult s = store.start(owner(a), kType, kPat);
-            store.allocateSwing(s.id);
-            store.end(s.id);
+            const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(a), kType, kPat);
+            store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
+            store.end(pinpoint::WriteKeysForTests::session(), s.id);
             inA = s.folder;
         } else {
             inA = a.makeSession(kToken, baseDefault() + QStringLiteral("_01"), 2);
@@ -986,15 +987,15 @@ static void testCopiedSession()
         const SessionId idB = store.todaysSession(owner(b), kType);   // then the library is re-pointed to B
         check(QStringLiteral("C1 %1: the copy has the same id").arg(tag), !idA.isNull() && idA == idB);
         checkEq(QStringLiteral("C2 %1: its folder is the copy's, under B").arg(tag), folderOf(store, idB), inB);
-        check(QStringLiteral("C3 %1: resume succeeds").arg(tag), store.resume(idB, kType).ok());
+        check(QStringLiteral("C3 %1: resume succeeds").arg(tag), store.resume(pinpoint::WriteKeysForTests::athlete(), idB, kType).ok());
         checkEq(QStringLiteral("C4 %1: it is in progress under B").arg(tag), sessionFile(inB).value("status").toString(),
                 QStringLiteral("inProgress"));
         check(QStringLiteral("C5 %1: and nothing was written under A").arg(tag),
               bytesOf(SessionFiles::sessionFile(inA)) == fileInA);
-        const SwingAllocation next = store.allocateSwing(idB);
+        const SwingAllocation next = store.allocateSwing(pinpoint::WriteKeysForTests::session(), idB);
         check(QStringLiteral("C6 %1: the next swing goes under B").arg(tag), QFileInfo(next.swingFolder).path() == inB);
         // The discard can never take the copy: it is not the folder this run's start() made.
-        store.end(idB);
+        store.end(pinpoint::WriteKeysForTests::session(), idB);
         check(QStringLiteral("C7 %1: End keeps the copy").arg(tag), TempLibrary::exists(inB));
     }
     // The running session this run started keeps its folder, whatever else holds its id.
@@ -1003,13 +1004,13 @@ static void testCopiedSession()
         if (!a.valid() || !b.valid()) { skip(QStringLiteral("C8"), QStringLiteral("no temp dir")); return; }
         SessionStore store;
         store.setOsTrashForTest(false);   // every trash into the library's own
-        const SessionStartResult s = store.start(owner(a), kType, kPat);
-        store.allocateSwing(s.id);
+        const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(a), kType, kPat);
+        store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
         const QString inB = b.athleteDir(kToken) + QLatin1Char('/') + QFileInfo(s.folder).fileName();
         copyTree(s.folder, inB);
         store.enumerate(owner(b));
         checkEq(QStringLiteral("C8 the running session keeps the folder it was started in"), folderOf(store, s.id), s.folder);
-        check(QStringLiteral("C9 its swings still go there"), QFileInfo(store.allocateSwing(s.id).swingFolder).path() == s.folder);
+        check(QStringLiteral("C9 its swings still go there"), QFileInfo(store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id).swingFolder).path() == s.folder);
     }
 }
 
@@ -1026,8 +1027,8 @@ static void testSwingFolders()
     // A session with a file: the ref carries its file's id.
     SessionStore store;
     store.setOsTrashForTest(false);   // every trash into the library's own
-    const SessionStartResult s = store.start(owner(lib), kType, kPat);
-    const SwingAllocation    a = store.allocateSwing(s.id);
+    const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
+    const SwingAllocation    a = store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
     const ShotRef ref = store.openSwingFolder(a.swingFolder);
     check(QStringLiteral("S1 an allocated swing's folder translates to the allocation's ShotRef"), ref == a.shot);
     checkEq(QStringLiteral("S2 and back"), store.swingFolder(ref), a.swingFolder);
@@ -1073,12 +1074,12 @@ static void testSwingFolders()
 
     // A trashed session's folders are no longer published (the empty discard's path: Session::end ends it,
     // then its Athlete trashes it).
-    const SessionStartResult empty = store.start(owner(lib), kType, kPat);
+    const SessionStartResult empty = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
     const QString emptyFolder = store.swingFolder(ShotRef(empty.id, 1));
     check(QStringLiteral("S13 a started session's folder is published"), !emptyFolder.isEmpty());
     store.setOsTrashForTest(false);
-    store.end(empty.id);
-    store.trash(empty.id);
+    store.end(pinpoint::WriteKeysForTests::session(), empty.id);
+    store.trash(pinpoint::WriteKeysForTests::athlete(), empty.id);
     check(QStringLiteral("S14 once trashed, no folder"), store.swingFolder(ShotRef(empty.id, 1)).isEmpty());
     check(QStringLiteral("S14b into the library's own trash"), trashedAs(lib, QFileInfo(empty.folder).fileName()));
 }
@@ -1094,20 +1095,20 @@ static void testLock()
     SessionStore store;
     store.setOsTrashForTest(false);   // every trash into the library's own
     store.setLockWaitForTest(200);
-    const SessionStartResult s = store.start(owner(lib), kType, kPat);
+    const SessionStartResult s = store.start(pinpoint::WriteKeysForTests::athlete(), owner(lib), kType, kPat);
     FolderLock other(s.folder);
     check(QStringLiteral("D1 another writer holds the session folder"), other.lock(0) == FolderLock::Result::Acquired);
-    const WriteResult e = store.end(s.id);
+    const WriteResult e = store.end(pinpoint::WriteKeysForTests::session(), s.id);
     check(QStringLiteral("D2 End is refused"), !e.ok() && !e.error.isEmpty());
     check(QStringLiteral("D2b ... as Locked (J-22), in the lock's own words"),
           e.status == WriteResult::Status::Locked && e.error.contains(QStringLiteral("being changed by")));
     checkEq(QStringLiteral("D3 the file still says in progress"), sessionFile(s.folder).value("status").toString(), QStringLiteral("inProgress"));
-    const SwingAllocation a = store.allocateSwing(s.id);
+    const SwingAllocation a = store.allocateSwing(pinpoint::WriteKeysForTests::session(), s.id);
     check(QStringLiteral("D4 an allocation is refused"), !a.ok());
     check(QStringLiteral("D4b ... as Locked, naming the holder"),
           a.result.status == WriteResult::Status::Locked && a.result.error.contains(QStringLiteral("being changed by")));
     other.unlock();
-    check(QStringLiteral("D5 once let go, End writes"), store.end(s.id).ok());
+    check(QStringLiteral("D5 once let go, End writes"), store.end(pinpoint::WriteKeysForTests::session(), s.id).ok());
 }
 
 int main(int argc, char **argv)

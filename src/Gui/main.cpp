@@ -511,14 +511,14 @@ int main(int argc, char *argv[])
         [&athleteStore] { return athleteStore.list(); },
         [&athleteStore](const pinpoint::AthleteId &id) { return athleteStore.load(id); },
         [&athleteStore](const pinpoint::AthleteRecord &record, pinpoint::WriteResult *result) {
-            const pinpoint::AthleteCreateResult made = athleteStore.create(record);
+            const pinpoint::AthleteCreateResult made = pinpoint::Athlete::create(athleteStore, record);
             if (result)
                 *result = made.result;
             return made.athlete;
         },
         [&athleteStore](const pinpoint::SessionOwner &owner) { return athleteStore.readActivity(owner); },   // thread-safe
         // THE UNASSIGNED OWNER (step 5.1; §5.11; DEC-198; J-67): its record written at the first need when `create`.
-        [&athleteStore](bool create, pinpoint::WriteResult *result) { return athleteStore.unassigned(create, result); },
+        [&athleteStore](bool create, pinpoint::WriteResult *result) { return pinpoint::Athlete::unassigned(athleteStore, create, result); },
         // THE LIBRARY CENSUS (the shot-ownership plan's phase 5): the top level and the hand-over on this thread, the walk
         // on any (reads only); and each session's day for housekeeping's walk (any thread).
         [&athleteStore] { return athleteStore.censusInput(); },
@@ -572,7 +572,7 @@ int main(int argc, char *argv[])
             }
         // The Unassigned owner, held in memory while the library holds no record of it (§5.11): its sessions too — the
         // no-golfer ones and those no golfer holds (the census's: phase 5) — never made here (create false).
-        if (pinpoint::Athlete *u = athleteStore.unassigned(/*create=*/false); u && !ids.contains(u->id())) {
+        if (pinpoint::Athlete *u = pinpoint::Athlete::unassigned(athleteStore, /*writeRecord=*/false); u && !ids.contains(u->id())) {
             sessionList.follow(u);
             ids.append(u->id());
         }
@@ -1172,7 +1172,7 @@ int main(int argc, char *argv[])
         QList<pinpoint::Athlete *> athletes;
         for (const pinpoint::AthleteId &id : athleteStore.list())
             if (pinpoint::Athlete *a = athleteStore.load(id)) athletes.append(a);
-        if (pinpoint::Athlete *u = athleteStore.unassigned(/*create=*/false); u && !athletes.contains(u)) athletes.append(u);
+        if (pinpoint::Athlete *u = pinpoint::Athlete::unassigned(athleteStore, /*writeRecord=*/false); u && !athletes.contains(u)) athletes.append(u);
         const QList<pinpoint::SessionOwner> owners = pinpoint::diagmodel::gateCountOwnersOf(athletes);
         return pinpoint::diagmodel::GateCountSessionsRead([owners, &athleteStore] {
             QList<pinpoint::SessionIndexEntry> index;

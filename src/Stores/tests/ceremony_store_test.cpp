@@ -56,6 +56,7 @@
 #include "../../DomainModel/rig.h"
 #include "../../DomainModel/session.h"
 #include "../../IMU/trunk_ceremony_file.h"
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #include <QCoreApplication>
 #include <QDir>
@@ -147,7 +148,7 @@ class MemoryRig final : public RigRepository
 {
 public:
     RigLoad load() override { return {}; }
-    bool    save(const RigId &, const rig::RigParts &) override { ++saves; return true; }
+    bool    save(RigWriteKey, const RigId &, const rig::RigParts &) override { ++saves; return true; }
     int saves = 0;
 };
 
@@ -265,7 +266,7 @@ void testStore()
               "C4b no stray copy of the earlier one is left aside");
     }
     {
-        const TrunkCeremonyWrite x = b.store.writeTrunkCeremony(SessionId::create(), one);
+        const TrunkCeremonyWrite x = b.store.writeTrunkCeremony(pinpoint::WriteKeysForTests::session(), SessionId::create(), one);
         check(!x.ok() && x.fileName.isEmpty(), "C5 a session the store does not hold: refused");
     }
 }

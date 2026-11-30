@@ -56,6 +56,7 @@
 #include "../../Stores/tests/analysis_fixture.h"
 #include "../shot/disk_replay_source.h"
 #include "../../Core/tests/isolated_stores.h"   // #187: the suite links pp_stores, whose stores read the settings
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 using namespace pinpoint;
 using namespace pinpoint::analysis;
@@ -223,7 +224,7 @@ bool createSwing(const QString &dir, const QJsonObject &manifest, const SwingAna
     rec.header     = manifest;
     rec.analysis   = &a;
     rec.reviewClub = QStringLiteral("7i");
-    const WriteResult r = repo.create(testdoc::ref(dir), rec, PersistOptions{});
+    const WriteResult r = repo.create(pinpoint::WriteKeysForTests::shot(), testdoc::ref(dir), rec, PersistOptions{});
     if (err) *err = r.error;
     return r.status == WriteResult::Status::Written;
 }

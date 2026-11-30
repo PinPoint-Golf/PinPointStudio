@@ -45,13 +45,13 @@ inline pinpoint::AthleteCallables callablesOver(pinpoint::AthleteStore &store)
         [&store] { return store.list(); },
         [&store](const pinpoint::AthleteId &id) { return store.load(id); },
         [&store](const pinpoint::AthleteRecord &record, pinpoint::WriteResult *result) {
-            const pinpoint::AthleteCreateResult made = store.create(record);
+            const pinpoint::AthleteCreateResult made = pinpoint::Athlete::create(store, record);   // as main.cpp composes it
             if (result)
                 *result = made.result;
             return made.athlete;
         },
         [&store](const pinpoint::SessionOwner &owner) { return store.readActivity(owner); },
-        [&store](bool create, pinpoint::WriteResult *result) { return store.unassigned(create, result); },
+        [&store](bool create, pinpoint::WriteResult *result) { return pinpoint::Athlete::unassigned(store, create, result); },
         [&store] { return store.censusInput(); },
         [&store](const pinpoint::LibraryCensusInput &input) { return store.census(input); },
         [&store](const QVector<pinpoint::UnheldSession> &found) { store.holdUnheld(found); },

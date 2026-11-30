@@ -34,11 +34,11 @@ class AthleteCacheRepository final : public AthleteRepository
 public:
     QList<AthleteId>    list() override { return {}; }
     Athlete            *load(const AthleteId &) override { return nullptr; }
-    AthleteCreateResult create(const AthleteRecord &) override { return { nullptr, refuse() }; }
-    WriteResult         save(Athlete &, const AthleteRecord &) override { return refuse(); }
-    AthleteRemoval      trash(const AthleteId &) override { AthleteRemoval r; r.result = refuse(); return r; }
+    AthleteCreateResult create(AthleteWriteKey, const AthleteRecord &) override { return { nullptr, refuse() }; }
+    WriteResult         save(AthleteWriteKey, Athlete &, const AthleteRecord &) override { return refuse(); }
+    AthleteRemoval      trash(AthleteWriteKey, const AthleteId &) override { AthleteRemoval r; r.result = refuse(); return r; }
     AthleteActivity     readActivity(const SessionOwner &) const override { return {}; }
-    WriteResult         appendTuningLine(const Athlete &, const QByteArray &) override
+    WriteResult         appendTuningLine(AthleteWriteKey, const Athlete &, const QByteArray &) override
     {
         return { WriteResult::Status::Failed, QStringLiteral("no athlete repository") };
     }
@@ -56,7 +56,7 @@ public:
         ++reads;
         return out;
     }
-    WriteResult writeCache(const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys = {}) override
+    WriteResult writeCache(AthleteDiagnosticsWriteKey, const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys = {}) override
     {
         if (athlete.folder().isEmpty())
             return { WriteResult::Status::Failed, QStringLiteral("The athlete has no folder for its derived files.") };

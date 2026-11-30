@@ -83,6 +83,8 @@
 // THE WRITER CONTRACT (R-REC-1; DEC-86; #379 step 15): a shot's files, its first document and its media included,
 // are written only by its Shot, through this door. Capture and the phone filer hand the Shot what they captured and
 // hold no repository. The only other writes are one-off migrations the owner approves (backfillAnalysisContext).
+// THE WRITE KEY (write_keys.h; phase 3b): every write takes the Shot's key, which only the Shot (and the tests, and the
+// four migration files) can make, so a write round the Shot does not compile; an adapter forwards the key it was handed.
 //
 // A SHOT THAT CANNOT BE RESOLVED — a null ShotRef, or one whose session is not open in the session
 // repository — is never guessed at: every write answers Failed ("not found"), every read answers empty.
@@ -106,6 +108,7 @@
 // Domain model ring (src/DomainModel): names no store type. The analysis and the launch monitor
 // reading are passed by reference to their own (inner-ring) types, declared forward here.
 
+#include "write_keys.h"         // WriteKey<Shot>: every write below takes the Shot's key (phase 3b)
 #include "shot_write_values.h"   // WriteResult, ShotTriggerFacts, DeviceOnlyMeta, StreamArrival and the first write's values
 #include "../Vocabulary/Identity/identity.h"
 #include "../Vocabulary/Metrics/measurement.h"   // MeasurementSet (OBJ-MEASUREMENT; refactor 6.1a)
@@ -299,35 +302,35 @@ public:
     // The shot's folder; "" when its session is not open. Any thread.
     virtual QString swingFolder(const ShotRef &shot) const = 0;
 
-    virtual WriteResult create(const ShotRef &shot, const NewRecording &recording,
+    virtual WriteResult create(ShotWriteKey key, const ShotRef &shot, const NewRecording &recording,
                                const PersistOptions &options = {}) = 0;
     // A shot ONLY a launch monitor saw: no streams, the raw reading, its rows and one Impact phase.
-    virtual WriteResult create(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
+    virtual WriteResult create(ShotWriteKey key, const ShotRef &shot, const lm::LaunchMonitorReading &reading,
                                const DeviceOnlyMeta &meta) = 0;
     // A PHONE-ONLY shot's first document (#379 step 15): its Shot's facts and no stream; its clip is recorded on it next.
-    virtual WriteResult create(const ShotRef &shot, const DeviceOnlyMeta &facts) = 0;
+    virtual WriteResult create(ShotWriteKey key, const ShotRef &shot, const DeviceOnlyMeta &facts) = 0;
 
     // THE CAPTURED SHOT'S FIRST WRITE, in two halves, each from capture's worker (any thread): its media through the
     // video writer, then its first document (above). The window and the job are capture's, borrowed for the call.
-    virtual MediaWritten    writeMedia(const ShotRef &shot, const CapturedMedia &media) = 0;
-    virtual DocumentWritten createFromCapture(const ShotRef &shot, const FirstDocument &document,
+    virtual MediaWritten    writeMedia(ShotWriteKey key, const ShotRef &shot, const CapturedMedia &media) = 0;
+    virtual DocumentWritten createFromCapture(ShotWriteKey key, const ShotRef &shot, const FirstDocument &document,
                                               const PersistOptions &options = {}) = 0;
     // A phone clip's bytes, as `fileName` (relative, no folder) in the shot's folder. Any thread.
-    virtual WriteResult writeClipFile(const ShotRef &shot, const QString &fileName, const QByteArray &bytes) = 0;
+    virtual WriteResult writeClipFile(ShotWriteKey key, const ShotRef &shot, const QString &fileName, const QByteArray &bytes) = 0;
 
     // A launch monitor reading folded into the shot (idempotent). `followedClub`, when not empty,
     // is the club the device named (follow-club, in capture.club's shape): stored BESIDE the captured
     // club as the device club (capture.deviceClub; R-REC-2(a), R-CLUB-1, DEC-133), never over it, and
     // never touching the review. *clubReplaced says whether it changed the shot's one club (refactor 6.2).
-    virtual WriteResult completeCapture(const ShotRef &shot, const lm::LaunchMonitorReading &reading,
+    virtual WriteResult completeCapture(ShotWriteKey key, const ShotRef &shot, const lm::LaunchMonitorReading &reading,
                                         const QJsonObject &followedClub = {},
                                         bool *clubReplaced = nullptr) = 0;
-    virtual WriteResult completeCapture(const ShotRef &shot, const StreamArrival &arrival) = 0;
+    virtual WriteResult completeCapture(ShotWriteKey key, const ShotRef &shot, const StreamArrival &arrival) = 0;
 
-    virtual WriteResult writeAnalysis(const ShotRef &shot, const AnalysisOutcome &outcome,
+    virtual WriteResult writeAnalysis(ShotWriteKey key, const ShotRef &shot, const AnalysisOutcome &outcome,
                                       const PersistOptions &options = {}) = 0;
 
-    virtual WriteResult editReview(const ShotRef &shot, const ReviewEdit &edit) = 0;
+    virtual WriteResult editReview(ShotWriteKey key, const ShotRef &shot, const ReviewEdit &edit) = 0;
     virtual ShotReview  readReview(const ShotRef &shot) = 0;
     // The shot's summary (above); ok = false when there is no document. `parseIfUnindexed`: true — a document with no
     // current summary (a JSON-era swing without its sidecar, or a stale one) is parsed whole, as the carousel's session
@@ -340,7 +343,7 @@ public:
     // The shot's measurements (above). Any thread; the read is SwingStore's analysis read (6–9 ms a swing).
     virtual analysis::MeasurementSet readMeasurements(const ShotRef &shot) = 0;
 
-    virtual ConversionResult convert(const ShotRef &shot, bool deleteJson) = 0;
+    virtual ConversionResult convert(ShotWriteKey key, const ShotRef &shot, bool deleteJson) = 0;
 
     // THE SHOT'S CACHES (above; ShotCaches, recording_reader.h). Called only through the shot's Shot (its cacheKeeper),
     // from any thread. Written: Written; nothing to write, the session being archived, the document rewritten since
@@ -351,20 +354,20 @@ public:
     // (the GUI thread in the app) the lock is tried ONCE and never waited for, so a cache never stalls that thread: held
     // by another writer, nothing is kept and the next read keeps it (Locked).
     enum class CacheLockWait { Brief, None };
-    virtual WriteResult writeShotCaches(const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait) = 0;
+    virtual WriteResult writeShotCaches(ShotWriteKey key, const ShotRef &shot, const ShotCaches &caches, CacheLockWait wait) = 0;
 
     // The archive's stub over the shot's document (FILE-SHOT-10): `stub` is the whole stub document
     // (the archiver thins it, session_archiver.h). A read-only document is refused like every write.
-    virtual WriteResult writeArchiveStub(const ShotRef &shot, const QJsonObject &stub) = 0;
+    virtual WriteResult writeArchiveStub(ShotWriteKey key, const ShotRef &shot, const QJsonObject &stub) = 0;
     // The stub's review kept aside during a restore (KeptStubReview, above): written, read back (none when there is none,
     // or it cannot be read), let go (Unchanged when there was none). Called only through the shot's archive commands.
-    virtual WriteResult                   keepStubReview(const ShotRef &shot, const KeptStubReview &kept) = 0;
+    virtual WriteResult                   keepStubReview(ShotWriteKey key, const ShotRef &shot, const KeptStubReview &kept) = 0;
     virtual std::optional<KeptStubReview> keptStubReview(const ShotRef &shot) = 0;
-    virtual WriteResult                   releaseStubReview(const ShotRef &shot) = 0;
+    virtual WriteResult                   releaseStubReview(ShotWriteKey key, const ShotRef &shot) = 0;
 
     // The markup truth (FILE-SHOT-12), written whole and atomically; `truth` reads it back ({} when the
     // shot has none, or it cannot be read).
-    virtual WriteResult writeTruth(const ShotRef &shot, TruthView view, const QJsonObject &json,
+    virtual WriteResult writeTruth(ShotWriteKey key, const ShotRef &shot, TruthView view, const QJsonObject &json,
                                    const TruthReplaceRule &rule = {}, bool *keptExisting = nullptr) = 0;
     virtual QJsonObject truth(const ShotRef &shot, TruthView view) = 0;
 
@@ -375,7 +378,7 @@ public:
     // it: never rewritten), or the facts add nothing to what its legacy context already reads;
     // NoDocument / ReadOnly as every write. PersistOptions::dryRun is honoured
     // (no analysis is written).
-    virtual WriteResult backfillAnalysisContext(const ShotRef &shot, const AthleteRecordFacts &facts,
+    virtual WriteResult backfillAnalysisContext(ShotWriteKey key, const ShotRef &shot, const AthleteRecordFacts &facts,
                                                 const PersistOptions &options = {}) = 0;
 
     virtual bool isDeviceOnly(const ShotRef &shot) = 0;

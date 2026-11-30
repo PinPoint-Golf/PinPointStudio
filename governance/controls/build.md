@@ -73,6 +73,9 @@ A fake must be able to play the device's awkward cases too (for a motion sensor:
 (a block comment for C, C++, Objective-C, QML and GLSL; `#` lines for CMake); an existing file gains it when it is next touched. Vendored third-party code must keep its upstream licence text untouched, with its LICENSE beside it.
 *Why:* the licence needs it, and about 190 files under `src/` lack it today.[^om-10]
 
+**CODE-5.** A write through `RecordingRepository`, `SessionRepository`, `AthleteRepository` or `RigRepository` must take its writer's key (`WriteKey<Owner>`, `src/DomainModel/write_keys.h`): only that owner makes it, a store forwards a key it was handed and never makes one, a test takes keys only from `src/DomainModel/tests/write_keys_for_tests.h`, and no friend is ever added to the key. The compiler locks the four repository interfaces; the stores' own concrete entry points stay under lint A13 until step 3.0. *Check:* `write_key_lock_test`, `architecture_lint_test` A14.
+*Why:* an owner the information model names is only the one writer if a write round it fails to build; the ownership lint alone matches names, not types.
+
 **BT-19.** An export, an archive or any rare operation over a whole capture window must stream from and to disk, never holding the whole thing in memory;
 the memory model (what is buffered, peak RAM) is confirmed before it is built, and gigabyte-scale raw artefacts are left out of bundles.
 *Why:* a whole capture window doesn't fit in memory.[^om-13]

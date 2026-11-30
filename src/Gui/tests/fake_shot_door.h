@@ -30,6 +30,7 @@
 #include "../../Stores/swing_doc.h"
 #include "../../Stores/swing_paths.h"
 #include "../../Stores/tests/swing_doc_test_writes.h"
+#include "../../DomainModel/tests/write_keys_for_tests.h"   // the tests' write keys (phase 3b)
 
 #include <QDir>
 #include <QFileInfo>
@@ -68,17 +69,17 @@ public:
     {
         if (s.isNull()) return {};
         ++completeCaptures;
-        WriteResult w = repo().completeCapture(s, arrival);
-        if (w.status == WriteResult::Status::NoDocument && firstIfNone && repo().create(s, DeviceOnlyMeta{}).ok()) {
+        WriteResult w = repo().completeCapture(pinpoint::WriteKeysForTests::shot(), s, arrival);
+        if (w.status == WriteResult::Status::NoDocument && firstIfNone && repo().create(pinpoint::WriteKeysForTests::shot(), s, DeviceOnlyMeta{}).ok()) {
             ++firstDocuments;
-            w = repo().completeCapture(s, arrival);
+            w = repo().completeCapture(pinpoint::WriteKeysForTests::shot(), s, arrival);
         }
         return { true, w };
     }
     ForwardResult storeClip(const QString &, const ShotRef &s, const QString &fileName, const QByteArray &bytes) override
     {
         if (s.isNull()) return {};
-        return { true, repo().writeClipFile(s, fileName, bytes) };
+        return { true, repo().writeClipFile(pinpoint::WriteKeysForTests::shot(), s, fileName, bytes) };
     }
     int firstDocuments = 0;
     ForwardResult setMarkupTruth(const QString &, const ShotRef &, TruthView, const QJsonObject &) override { return {}; }
@@ -121,14 +122,14 @@ public:
     std::optional<RecordingSource> recordingSourceOf(const QString &, const ShotRef &) override { return std::nullopt; }
     ForwardResult applyAnalysis(const QString &, const ShotRef &s, const AnalysisOutcome &outcome,
                                 const PersistOptions &options) override
-    { return s.isNull() ? ForwardResult{} : ForwardResult{ true, repo().writeAnalysis(s, outcome, options) }; }
+    { return s.isNull() ? ForwardResult{} : ForwardResult{ true, repo().writeAnalysis(pinpoint::WriteKeysForTests::shot(), s, outcome, options) }; }
     ShotRef shotOfFolder(const QString &swingFolder) override { return repo().shotOfFolder(swingFolder); }
     std::optional<bool> isDeviceOnly(const QString &, const ShotRef &s) override
     { return s.isNull() ? std::nullopt : std::optional<bool>(repo().isDeviceOnly(s)); }
 
 private:
     static ForwardResult edit(const ShotRef &s, const ReviewEdit &e)
-    { return s.isNull() ? ForwardResult{} : ForwardResult{ true, repo().editReview(s, e) }; }
+    { return s.isNull() ? ForwardResult{} : ForwardResult{ true, repo().editReview(pinpoint::WriteKeysForTests::shot(), s, e) }; }
 };
 
 } // namespace pinpoint::testdoc

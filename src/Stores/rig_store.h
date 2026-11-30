@@ -115,7 +115,7 @@ public:
     explicit RigStore(QString folder, QList<Group> groupsTheRigWrites = {});
 
     pinpoint::RigLoad load() override;
-    bool              save(const pinpoint::RigId &id, const pinpoint::rig::RigParts &parts) override;
+    bool              save(pinpoint::RigWriteKey, const pinpoint::RigId &id, const pinpoint::rig::RigParts &parts) override;
 
     QString folder() const { return m_folder; }
     QString filePath() const;   // <folder>/rig.json

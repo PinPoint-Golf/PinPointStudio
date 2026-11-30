@@ -3374,6 +3374,8 @@ if(PINPOINT_BUILD_STORAGE_TOOLS)
     # The real log (pp_platform): swing_paths reports through ppWarn, and a line a conversion says on the way past
     # must reach whoever runs it.
     target_link_libraries(pps_convert_library PRIVATE pp_stores Qt6::Core Qt6::Gui)
+    # The migration write key (migration_write_keys.h; phase 3b): one of the four migration files. Goes with step 3.0.
+    target_compile_definitions(pps_convert_library PRIVATE PP_MIGRATION_WRITE_KEYS)
     message(STATUS "Storage tools: pps_convert_library enabled")
 
     # backfill_analysis_context: the step-1 backfill (D4; DEC-34) — records the analysis context of
@@ -3385,6 +3387,7 @@ if(PINPOINT_BUILD_STORAGE_TOOLS)
     target_include_directories(backfill_analysis_context PRIVATE
         src/Buffer src/Stores src/LaunchMonitor src/Core)
     target_link_libraries(backfill_analysis_context PRIVATE pp_stores Qt6::Core Qt6::Gui)
+    target_compile_definitions(backfill_analysis_context PRIVATE PP_MIGRATION_WRITE_KEYS)   # the migration key (phase 3b)
     message(STATUS "Storage tools: backfill_analysis_context enabled")
 
     # pps_migrate_step2: the step-2 data migrations M1-M4 (refactor step 2.8a; build/refactor/step-2/BRIEF.md
@@ -3397,6 +3400,7 @@ if(PINPOINT_BUILD_STORAGE_TOOLS)
     target_include_directories(pps_migrate_step2 PRIVATE
         src src/Buffer src/Stores src/LaunchMonitor src/Core src/Analysis)
     target_link_libraries(pps_migrate_step2 PRIVATE pp_stores Qt6::Core Qt6::Gui)
+    target_compile_definitions(pps_migrate_step2 PRIVATE PP_MIGRATION_WRITE_KEYS)   # the migration key (phase 3b)
     message(STATUS "Storage tools: pps_migrate_step2 enabled")
 endif()
 
@@ -3619,6 +3623,8 @@ if(PINPOINT_BUILD_TOOLS)
     )
     pinpoint_configure_offline_target(swing_window_parity_test)
     pinpoint_add_diagnostics_resources(swing_window_parity_test)
+    # A test: it makes its fixture's swings through the swing door, with the tests' write keys (phase 3b).
+    target_compile_definitions(swing_window_parity_test PRIVATE PP_WRITE_KEYS_FOR_TESTS)
     if(FFMPEG_FOUND)
         target_sources(swing_window_parity_test PRIVATE src/Stores/ffmpeg_video_encoder.cpp)
         target_compile_definitions(swing_window_parity_test PRIVATE HAVE_FFMPEG)

@@ -226,7 +226,7 @@ AthleteStore::Found AthleteStore::unassignedFound(const QJsonObject &file, bool 
     return fd;
 }
 
-Athlete *AthleteStore::unassigned(bool create, WriteResult *result)
+Athlete *AthleteStore::unassigned(AthleteWriteKey, bool create, WriteResult *result)
 {
     if (result)
         *result = written();
@@ -608,7 +608,7 @@ WriteResult AthleteStore::writeSettings(const QString &key, const AthleteRecord 
     return written();
 }
 
-AthleteCreateResult AthleteStore::create(const AthleteRecord &record)
+AthleteCreateResult AthleteStore::create(AthleteWriteKey, const AthleteRecord &record)
 {
     AthleteCreateResult out;
     if (m_readOnly) {
@@ -647,7 +647,7 @@ AthleteCreateResult AthleteStore::create(const AthleteRecord &record)
     return out;
 }
 
-WriteResult AthleteStore::save(Athlete &athlete, const AthleteRecord &record)
+WriteResult AthleteStore::save(AthleteWriteKey, Athlete &athlete, const AthleteRecord &record)
 {
     if (athlete.isUnassigned())   // R-UNASSIGNED-2/5: its record is its id and name only, never a golfer's facts
         return failed(QStringLiteral("The Unassigned sessions' record is not edited; move its sessions to a golfer."));
@@ -709,7 +709,7 @@ bool AthleteStore::trashPath(const QString &path, const QString &athleteDir, QSt
     return true;
 }
 
-AthleteRemoval AthleteStore::trash(const AthleteId &id)
+AthleteRemoval AthleteStore::trash(AthleteWriteKey, const AthleteId &id)
 {
     AthleteRemoval out;
     if (m_readOnly) {
@@ -828,7 +828,7 @@ WriteResult AthleteStore::appendTuningLog(const QString &logFile, const QByteArr
     return w.ok ? written() : failed(w.detail.isEmpty() ? w.error : w.error + QStringLiteral(" (") + w.detail + QLatin1Char(')'));
 }
 
-WriteResult AthleteStore::copyRecordTo(const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
+WriteResult AthleteStore::copyRecordTo(AthleteWriteKey, const Athlete &athlete, const QString &destAthleteFolder, bool allFiles,
                                        QStringList *copied)
 {
     if (!m_isTool) return failed(QStringLiteral("An athlete's record is copied only by a tool, into a scratch library."));
@@ -851,7 +851,7 @@ WriteResult AthleteStore::copyRecordTo(const Athlete &athlete, const QString &de
     return { WriteResult::Status::Written, {} };
 }
 
-WriteResult AthleteStore::appendTuningLine(const Athlete &athlete, const QByteArray &line)
+WriteResult AthleteStore::appendTuningLine(AthleteWriteKey, const Athlete &athlete, const QByteArray &line)
 {
     if (m_readOnly)
         return failed(QStringLiteral("this tool reads only: nothing is written"));
@@ -878,7 +878,7 @@ JsonFileRead AthleteStore::readCache(const Athlete &athlete, Cache which, const 
     return out;
 }
 
-WriteResult AthleteStore::writeCache(const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys)
+WriteResult AthleteStore::writeCache(AthleteDiagnosticsWriteKey, const Athlete &athlete, Cache which, const QJsonObject &root, const QStringList &keys)
 {
     if (m_readOnly)
         return failed(QStringLiteral("this tool reads only: nothing is written"));

@@ -1704,7 +1704,7 @@ WriteResult AthleteDiagnostics::writeScopedCache(const analysis::ClubScope &scop
     root[QStringLiteral("records")] = records;
     if (!filter.isAll()) root[QStringLiteral("outcome")] = outcomeToJson(m_scoped, filter);
     if (cacheFromNewerBuild(false, scopedFileKeys(scope, filter))) return w;
-    w = repo->writeCache(*m_athlete, AthleteRepository::Cache::Themes, root, scopedFileKeys(scope, filter));
+    w = repo->writeCache(AthleteDiagnosticsWriteKey(), *m_athlete, AthleteRepository::Cache::Themes, root, scopedFileKeys(scope, filter));
     if (w.ok()) ++m_counts.cacheWrites;
     else ppWarn() << "[SwingThemes] could not write the swing summary of" << m_scoped.key << ":" << w.error;
     return w;
@@ -1728,7 +1728,7 @@ WriteResult AthleteDiagnostics::writeTendenciesCache()
         { QStringLiteral("writtenAtMs"),  double(QDateTime::currentMSecsSinceEpoch()) },
     };
     if (cacheFromNewerBuild(true)) return w;
-    w = repo->writeCache(*m_athlete, AthleteRepository::Cache::Tendencies, root);
+    w = repo->writeCache(AthleteDiagnosticsWriteKey(), *m_athlete, AthleteRepository::Cache::Tendencies, root);
     if (w.ok()) {
         m_tendenciesWrittenFp = m_tendenciesFp;
         ++m_counts.cacheWrites;
@@ -1752,7 +1752,7 @@ WriteResult AthleteDiagnostics::writeThemesCache()
         { QStringLiteral("writtenAtMs"),  double(QDateTime::currentMSecsSinceEpoch()) },
     };
     if (cacheFromNewerBuild(false)) return w;
-    w = repo->writeCache(*m_athlete, AthleteRepository::Cache::Themes, root);
+    w = repo->writeCache(AthleteDiagnosticsWriteKey(), *m_athlete, AthleteRepository::Cache::Themes, root);
     if (w.ok()) {
         m_themesWrittenFp = m_themesFp;
         ++m_counts.cacheWrites;

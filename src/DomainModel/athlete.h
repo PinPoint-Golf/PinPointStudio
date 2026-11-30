@@ -100,6 +100,7 @@
 namespace pinpoint {
 
 class AthleteRepository;
+struct AthleteCreateResult;   // athlete_repository.h
 class FiringReader;
 class RecordingReader;
 class RuleData;
@@ -239,6 +240,12 @@ public:
     // Made by an AthleteRepository only.
     Athlete(AthleteRepository *repository, SessionRepository *sessions, const AthleteId &id,
             QObject *parent = nullptr);
+    // A NEW ATHLETE, AND THE UNASSIGNED OWNER (the shot-ownership plan's phase 3b; write_keys.h): the only way to the
+    // repository's create and unassigned, which take the Athlete's write key, so nothing else writes an athlete's record.
+    // `create`: AthleteRepository::create. `unassigned`: AthleteRepository::unassigned, its record written first when
+    // `writeRecord` and it is not there yet (capture's Start, a move); with `writeRecord` false it only reads.
+    static AthleteCreateResult create(AthleteRepository &repository, const AthleteRecord &record);
+    static Athlete            *unassigned(AthleteRepository &repository, bool writeRecord, WriteResult *result = nullptr);
 
     AthleteId            id() const { return m_id; }
     QString              folder() const { return m_folder; }
