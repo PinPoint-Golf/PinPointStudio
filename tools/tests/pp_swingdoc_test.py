@@ -267,11 +267,18 @@ def main():
               "S10 a backend speaking protocol 1 is refused at its hello with SwingDocError")
 
         print("S11 finding the backend")
+        real_bin = os.path.realpath(os.environ["PP_SWINGDOC_BIN"])
         rc, out, err = child("import pp_swingdoc\ntry:\n    pp_swingdoc.load_swing(%r)\n"
                              "except pp_swingdoc.SwingDocError as e:\n    print('REFUSED', e)\n" % swings[0],
                              {"PP_SWINGDOC_BIN": os.path.join(tmp, "no_such_backend")})
         check(out.startswith("REFUSED") and "names no executable file" in out,
               "S11a a PP_SWINGDOC_BIN that names no file: SwingDocError")
+        rc, out, err = child("import pp_swingdoc\nprint('READ', len(pp_swingdoc.load_swing(%r)))\n" % swings[0],
+                             {"PP_SWINGDOC_BIN": os.path.join(os.path.basename(os.path.dirname(real_bin)),
+                                                              os.path.basename(real_bin))},
+                             cwd=os.path.dirname(os.path.dirname(real_bin)))   # "Analysis/pps_swingdoc", as typed
+        check(out.startswith("READ"), "S11a2 a PP_SWINGDOC_BIN relative to the current folder starts (the backend runs in "
+                                      "its own folder)")
         bare = {"PATH": os.pathsep.join(["/usr/bin", "/bin"])}
         on_path = os.path.join(tmp, "path_dir")
         found_on_path = stand_in(on_path)

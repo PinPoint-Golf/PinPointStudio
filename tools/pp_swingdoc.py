@@ -78,7 +78,7 @@ def _find_binary(name):
     if env:
         if not (os.path.isfile(env) and os.access(env, os.X_OK)):
             raise SwingDocError(f"{var}={env} names no executable file")
-        return env
+        return os.path.abspath(env)   # it runs in its own folder (cwd), so a path relative to ours would not resolve
     on_path = _on_path(name + _EXE)
     if on_path:
         return on_path
