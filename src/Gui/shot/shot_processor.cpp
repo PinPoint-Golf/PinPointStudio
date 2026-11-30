@@ -72,7 +72,7 @@ namespace rec = pinpoint::recording;   // the one perspective type (perspective.
 
 namespace {
 
-// The post-roll per source (postRollMsFor) and the two deadlines (kHistoryDeadlineUs, kGatherDeadlineMs) are in
+// The post-roll per source (postRollMsFor) and the two deadlines (historyDeadlineUsFor, gatherDeadlineUsFor) are in
 // shot_source_map.h, where shot_source_map_test pins them (#394, step 81).
 
 // ── The impact camera's keep band (impact_camera_design.md §10.2) ───────────
@@ -276,8 +276,9 @@ void ShotProcessor::onShotDetected(ShotController::Source source,
     // instead of being added after it. Reserving does not block and issues no
     // radio traffic. A refusal is recorded by the source and changes nothing
     // here: a shot with no deferred data is the ordinary path, not an error.
+    m_historyDeadlineUs = pinpoint::historyDeadlineUsFor(timestampUs);   // the gather's deadline is taken from it
     for (pinpoint::DeferredSource *hm : deferredSources())
-        hm->reserveHistory(timestampUs, timestampUs + pinpoint::kHistoryDeadlineUs);
+        hm->reserveHistory(timestampUs, m_historyDeadlineUs);
 
     setAnalysisProgress(0.0);   // the ANALYSING bar starts empty for each shot
     setState(State::PostRoll);
@@ -457,7 +458,8 @@ void ShotProcessor::beginGather()
 
     ppInfo() << "[ShotProcessor] gathering —" << pending << "deferred source(s)";
     setState(State::Gathering);
-    m_gatherDeadlineMs = QDateTime::currentMSecsSinceEpoch() + pinpoint::kGatherDeadlineMs;
+    // ⚠ FROM THE RESERVATION'S DEADLINE, NOT FROM THE PAUSE (#423): past the library's for every source, on its clock.
+    m_gatherDeadlineUs = pinpoint::gatherDeadlineUsFor(m_historyDeadlineUs);
     m_gatherTimer.start(kGatherPollMs);
 }
 
@@ -470,7 +472,7 @@ void ShotProcessor::onGatherPoll()
     for (pinpoint::DeferredSource *hm : deferredSources())
         if (hm->historyPending()) ++stillPending;
 
-    const bool timedOut = QDateTime::currentMSecsSinceEpoch() >= m_gatherDeadlineMs;
+    const bool timedOut = pinpoint::EventBuffer::nowMicros() >= m_gatherDeadlineUs;
     if (stillPending > 0 && !timedOut)
         return;
 

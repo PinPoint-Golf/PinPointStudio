@@ -16,7 +16,7 @@ the x264 encode of a real clip, and QML.
 |---|---|---|
 | 1 | Post-roll per source: Manual 500 ms, the four detectors 1250 ms (`:79-83`, `postRollMsFor`) | `shot_source_map_test` (the values); rig T1 (the freeze lands that long after the trigger) |
 | 2 | ⚠ PPCP takes Manual's value, on purpose (`:142`) | `shot_source_map_test` |
-| 3 | ⚠ The two deadlines are ordered: the library's (7 s past impact) sits inside ours (6 s past the pause) (`:114`) | `shot_source_map_test` (the values and the order for every detector source); rig T4 (the wait ends at our deadline) |
+| 3 | ⚠ The two deadlines are ordered: the library's (7 s past impact) sits inside ours (250 ms past the library's, taken from the reservation's deadline: #423) (`:114`) | `shot_source_map_test` (the values and the order for every source, at several back-datings); rig T4 (the wait ends at our deadline, past the library's, for Imu and Manual) |
 | 4 | ⚠ Reserve at detection, collect at the gather (`:305`, `:439`) | rig T3 (reserve called at the trigger with impact and impact + 7 s; collect after the pause) |
 | 5 | A trigger while busy, or with the buffer not capturing, is ignored with a log line (`:290`, `:295`) | rig ONE1 (one shot at a time, by ruling: a swing while a shot is analysed, saved or replayed is refused, and nothing of it is taken; #281 closed as by design) |
 | 6 | The post-roll timer racing a teardown is a no-op (`:322`) | not pinned: a teardown pin is SD-8t's (#396) |

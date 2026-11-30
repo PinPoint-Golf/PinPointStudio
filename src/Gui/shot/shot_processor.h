@@ -237,7 +237,7 @@ public:
     // Before the freeze — the post-roll, and the gather (the window is not built yet, and a wrist sensor may still be
     // sending its history) — a camera or sensor change would cut the swing short, so it is HELD: the manager hands it
     // here (afterFreeze) and it runs, in order, as soon as the window is built (or the shot ends). Silent: it applies
-    // within the post-roll (≤ 1.25 s) or the gather's deadline (6 s).
+    // within the post-roll (≤ 1.25 s) or the gather's deadline (7.25 s past impact).
     bool holdsDeviceChanges() const { return m_state == State::PostRoll || m_state == State::Gathering; }
     void afterFreeze(std::function<void()> change);
     // After the freeze a change never touches the shot: the window pinned the rings (EventBuffer, RingPayloadSource)
@@ -440,7 +440,8 @@ private:
     QTimer        m_uiStallTimer;
     QElapsedTimer m_uiStallClock;
     qint64        m_uiStallLastTickMs = 0;
-    qint64  m_gatherDeadlineMs = 0; // QDateTime msecs; the wait is bounded
+    qint64  m_historyDeadlineUs = 0; // the reservation's deadline (buffer clock): the library gives up here
+    qint64  m_gatherDeadlineUs  = 0; // just past it (buffer clock): the wait is bounded (shot_source_map.h, #423)
     // ⚠ FROZEN AT THE PLANNED PAUSE (the trigger + the post-roll, from timestamps; #396 step 90),
     // NOT AT THE MOMENT THE TIMER FIRES AND NOT AFTER THE GATHER. A GUI stall in the post-roll
     // would slide a window taken at the handler's `now` later by the stall; and the window is a

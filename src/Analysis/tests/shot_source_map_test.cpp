@@ -178,21 +178,34 @@ static void testTimings()
     check("T6 Ppcp takes Manual's value, on purpose: its t0 is back-dated on arrival",
           postRollMsFor(S::Ppcp) == postRollMsFor(S::Manual));
     check("T7 the library gives up 7 s past impact", kHistoryDeadlineUs == 7'000'000);
-    check("T8 the gather gives up 6 s past the pause", kGatherDeadlineMs == 6'000);
+    check("T8 the gather gives up 250 ms past the library's deadline", kGatherGraceUs == 250'000);
+    check("T8 the reservation's deadline is the impact + 7 s", historyDeadlineUsFor(1'000'000) == 8'000'000);
+    check("T8 the grace covers at least one gather poll (50 ms), and is not seconds",
+          kGatherGraceUs >= 50'000 && kGatherGraceUs <= 1'000'000);
 
-    // ⚠ THE ORDER. The pause comes a post-roll after the trigger, and a detector's impact is never after its trigger,
-    // so the gather's deadline lies at least postRoll + 6 s past impact. For it to sit outside the library's (7 s past
-    // impact), the post-roll must pass 1 s: true of every detector. Manual and Ppcp (500 ms) are ordered only by their
-    // back-dating, which this table cannot see: their instant must lie more than 0.5 s before the trigger.
-    for (S s : { S::Imu, S::Pose, S::Ball, S::Acoustic }) {
-        char label[160];
-        std::snprintf(label, sizeof label,
-                      "T9 %s: the library's deadline sits inside ours (post-roll %d ms + %d ms > %lld ms)",
-                      srcName(s), postRollMsFor(s), kGatherDeadlineMs, (long long)(kHistoryDeadlineUs / 1000));
-        check(label, qint64(postRollMsFor(s)) + kGatherDeadlineMs > kHistoryDeadlineUs / 1000);
+    // ⚠ THE ORDER, FOR EVERY SOURCE (#423). The library's deadline must sit inside the gather's, so a slow pull
+    // materialises its own block rather than being cancelled by our timeout. The gather's deadline used to be 6 s past
+    // the pause (a post-roll after the trigger): ordered only for a post-roll past 1 s, so a manual press (500 ms, its
+    // impact the press itself) gave up at impact + 6.5 s. It is now taken from the reservation's deadline, so neither
+    // the post-roll nor the back-dating can reorder them: swept here over each source and an impact at the trigger, a
+    // little before it, and well before it.
+    for (S s : { S::Manual, S::Imu, S::Pose, S::Ball, S::Acoustic, S::Ppcp }) {
+        for (qint64 backUs : { qint64(0), qint64(300'000), qint64(1'500'000) }) {
+            const qint64 triggerUs = 10'000'000, impactUs = triggerUs - backUs;
+            const qint64 pauseUs   = triggerUs + qint64(postRollMsFor(s)) * 1000;
+            const qint64 libraryUs = historyDeadlineUsFor(impactUs);
+            const qint64 oursUs    = gatherDeadlineUsFor(libraryUs);
+            char label[200];
+            std::snprintf(label, sizeof label,
+                          "T9 %s, impact %lld ms before the trigger: the library's deadline (%lld ms past impact) sits "
+                          "inside ours (%lld ms), and ours lies past the pause",
+                          srcName(s), (long long)(backUs / 1000), (long long)((libraryUs - impactUs) / 1000),
+                          (long long)((oursUs - impactUs) / 1000));
+            check(label, oursUs > libraryUs && oursUs > pauseUs);
+        }
     }
-    static_assert(postRollMsFor(S::Imu) + kGatherDeadlineMs > kHistoryDeadlineUs / 1000,
-                  "the deadlines are ordered for a detector source at compile time too");
+    static_assert(gatherDeadlineUsFor(historyDeadlineUsFor(0)) > historyDeadlineUsFor(0),
+                  "the deadlines are ordered at compile time too");
 }
 
 int main()

@@ -469,7 +469,9 @@ folded in at all:
    mechanism has not answered it.
 3. ~~**Gather deadline and request width**~~ — **DONE, from the library's measured behaviour.**
    Request: §7.6's 3 s pre / 1.5 s post (the library's own default, taken by passing NULL rather
-   than restating it). Gather deadline: **6 s past the pause**. ⚠ **The two deadlines are ordered
+   than restating it). Gather deadline: **250 ms past the library's own** (the reservation's: impact + 7 s),
+   taken from it rather than from the pause, so it is ordered for every source, a manual press
+   included (#423; it was 6 s past the pause, impact + 6.5 s for a manual press). ⚠ **The two deadlines are ordered
    deliberately** — the library's own deadline sits just INSIDE ours, so a slow pull materialises
    its block carrying whatever arrived, instead of being cancelled by our timeout and recording
    `CANCELLED` where the honest answer was `TIMED_OUT` with partial coverage.

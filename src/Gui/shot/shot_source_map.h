@@ -70,7 +70,8 @@ inline ShotController::Source fromArbSource(ArbSource a)
 //
 // ⚠ LIFTED WORD FOR WORD out of shot_processor.cpp's anonymous namespace (#394, step 81), where no test could reach
 // them, as the join's decisions were lifted into shot_outcome.h. The values and their comments are unchanged; the
-// processor reads them from here. Tested by shot_source_map_test.
+// processor reads them from here. Tested by shot_source_map_test. The gather's deadline
+// was changed since (#423): see below.
 
 // Post-trigger capture continuation, per source — the buffer keeps capturing
 // for this long after the trigger so the follow-through lands in the ring
@@ -97,8 +98,21 @@ inline constexpr int kPostRollAcousticMs = 1250;
 // arrived plus its coverage — rather than being cancelled by our timeout. A
 // cancelled request still produces a block, but one that says CANCELLED where
 // the honest answer was TIMED_OUT with 60 % coverage.
-inline constexpr qint64 kHistoryDeadlineUs = 7'000'000;   // past impact: library gives up here
-inline constexpr int    kGatherDeadlineMs  = 6'000;       // past pause:  we give up here
+//
+// ⚠ SO OURS IS TAKEN FROM THE LIBRARY'S, NOT FROM THE PAUSE (#423). It used to be 6 s past the pause, which is ordered
+// only when the post-roll passes 1 s: a manual press (500 ms, and its impact is the press itself) gave up at impact +
+// 6.5 s, before the library. Now the gather gives up a grace after the reservation's own deadline, for every source,
+// whatever its post-roll or back-dating. The grace covers the library materialising its block at its deadline (it arms
+// a due-timer there, so the worker collects at it), the hop to this thread and one gather poll (50 ms); 250 ms is the
+// least a detector source (1250 ms post-roll) had before.
+// Both are on the buffer's clock, the impact's.
+inline constexpr qint64 kHistoryDeadlineUs = 7'000'000;   // past impact:               the library gives up here
+inline constexpr qint64 kGatherGraceUs     =   250'000;   // past the library's deadline: we give up here
+
+// The deadline a reservation gives the library, from the swing's impact (buffer clock, µs).
+inline constexpr qint64 historyDeadlineUsFor(qint64 impactUs) { return impactUs + kHistoryDeadlineUs; }
+// The gather's deadline, from that reservation's deadline: past it by construction.
+inline constexpr qint64 gatherDeadlineUsFor(qint64 historyDeadlineUs) { return historyDeadlineUs + kGatherGraceUs; }
 
 inline constexpr int postRollMsFor(ShotController::Source s)
 {

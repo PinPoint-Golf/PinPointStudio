@@ -36,7 +36,7 @@
 //   D1  a stand-in deferred source is reserved, polled and collected (the gather is reachable);
 //   T1  the post-roll per source; T2 the window's bounds frozen at the planned pause (the trigger + the post-roll), and
 //       the resume guard during the gather;
-//   T3  reserve at detection, collect at the gather; T4 the gather's own deadline, and its order against the library's;
+//   T3  reserve at detection, collect at the gather; T4 the gather's own deadline, past the library's, Imu and Manual;
 //   T5  a GUI stall in the post-roll longer than the post-roll: the window stays anchored to the planned pause;
 //   T6  a teardown with the shot's session gone (its Shot with it) while its media are written: the teardown waits;
 //   X1  a video writer that throws: a failed media write, the app goes on, the shot still saved with its sensors;
@@ -856,17 +856,17 @@ void caseTimingStalledPostRoll(const pinpoint::test::IsolatedStores &iso)
     r.processor->endSessionFolder();
 }
 
-// T4: the gather's own deadline. A late sensor that never reports: the gather gives up 6 s after the pause and the
-// shot goes on to its end (not an error, not a cancel). For a detector source (post-roll 1250 ms) the gather's deadline
-// lies past the library's (the reservation's impact + 7 s), as the two are ordered on purpose.
-// ⚠ AND FOR A MANUAL TRIGGER: its impact is the press itself (ShotController::commitShot: -1 is now), not back-dated, so
-// the gather gives up at about impact + 6.5 s, before the library's deadline. Measured and printed here; not pinned
-// either way, and reported.
+// T4: the gather's own deadline. A late sensor that never reports: the gather gives up just past the library's own
+// deadline (the reservation's: impact + 7 s) and the shot goes on to its end (not an error, not a cancel). The two are
+// ordered on purpose, for every source (#423): the gather's deadline is taken from the reservation's, not from the
+// pause, so a manual press (500 ms post-roll, its impact the press itself, ShotController::commitShot: -1 is now) is
+// ordered as a detector source (1250 ms) is. Both pinned here, each against its impact.
 void caseTimingDeadline(const pinpoint::test::IsolatedStores &iso)
 {
-    std::printf("T4 the gather's deadline, 6 s past the pause\n");
+    std::printf("T4 the gather's deadline, just past the library's (impact + 7 s)\n");
     for (const auto source : { ShotController::Source::Imu, ShotController::Source::Manual }) {
         const bool detector = source == ShotController::Source::Imu;
+        const QString name = detector ? QStringLiteral("Imu") : QStringLiteral("Manual");
         Rig r(iso, detector ? QStringLiteral("t4imu") : QStringLiteral("t4manual"));
         StandInDeferredSource never(-1);
         r.standInSources << &never;
@@ -876,19 +876,14 @@ void caseTimingDeadline(const pinpoint::test::IsolatedStores &iso)
         const qint64 waitedMs = (processUs - gatherUs) / 1000;
         const qint64 oursPastImpactMs   = (processUs - never.reservedImpactUs) / 1000;
         const qint64 libraryPastImpactMs = (never.reservedDeadlineUs - never.reservedImpactUs) / 1000;
-        if (detector) {
-            check(idle && r.outcomes == 1, "Imu: the shot goes on to its end, with one terminal statement");
-            check(waitedMs >= 6000 && waitedMs < 6300, QStringLiteral("Imu: the gather gives up %1 ms after the pause").arg(waitedMs));
-            check(oursPastImpactMs > libraryPastImpactMs,
-                  QStringLiteral("Imu: our deadline (%1 ms past impact) lies past the library's (%2 ms)")
-                      .arg(oursPastImpactMs).arg(libraryPastImpactMs));
-        } else {
-            check(idle && waitedMs >= 6000 && waitedMs < 6300,
-                  QStringLiteral("Manual: the gather gives up %1 ms after the pause").arg(waitedMs));
-            std::printf("    NOTE Manual: our deadline lies %lld ms past impact, the library's %lld ms: %s\n",
-                        (long long)oursPastImpactMs, (long long)libraryPastImpactMs,
-                        oursPastImpactMs > libraryPastImpactMs ? "ordered" : "NOT ordered (ours first)");
-        }
+        check(idle && r.outcomes == 1, name + QStringLiteral(": the shot goes on to its end, with one terminal statement"));
+        // ⚠ 300 ms of slack above the 250 ms grace: one 50 ms gather poll, and the GUI thread's own scheduling.
+        check(oursPastImpactMs >= 7250 && oursPastImpactMs < 7550,
+              QStringLiteral("%1: the gather gives up %2 ms past impact (%3 ms after the pause)")
+                  .arg(name).arg(oursPastImpactMs).arg(waitedMs));
+        check(oursPastImpactMs > libraryPastImpactMs,
+              QStringLiteral("%1: our deadline (%2 ms past impact) lies past the library's (%3 ms)")
+                  .arg(name).arg(oursPastImpactMs).arg(libraryPastImpactMs));
         r.processor->endSessionFolder();
     }
 }
