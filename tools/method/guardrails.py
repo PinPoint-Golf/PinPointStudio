@@ -1306,12 +1306,32 @@ def run_self_test() -> int:
                f"blast radius must warn on 4 subsystems: {blast}")
         subprocess.run(["git", "reset", "-q", "--hard", "HEAD"], cwd=td, check=True)
 
+        # 15. agent-hook works even when invoked from outside any git repo (e.g. /tmp)
+        script_path = pathlib.Path(__file__).resolve()
+        outside = pathlib.Path(tempfile.gettempdir())
+        p_deny = subprocess.run(
+            [sys.executable, str(script_path), "agent-hook"],
+            cwd=outside,
+            input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(script_path)}}),
+            capture_output=True,
+            text=True,
+        )
+        expect(p_deny.returncode == 2, f"agent-hook from /tmp must deny editing guardrails.py, got {p_deny.returncode}")
+        p_ok = subprocess.run(
+            [sys.executable, str(script_path), "agent-hook"],
+            cwd=outside,
+            input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(outside / "notes.md")}}),
+            capture_output=True,
+            text=True,
+        )
+        expect(p_ok.returncode == 0, f"agent-hook from /tmp must allow unrelated file without crashing, got {p_ok.returncode}")
+
     if failures:
         print("SELF-TEST FAILED:", file=sys.stderr)
         for f in failures:
             print(f"  - {f}", file=sys.stderr)
         return 1
-    print("guardrails.py self-test: all 14 checks passed.")
+    print("guardrails.py self-test: all 15 checks passed.")
     return 0
 
 
@@ -1346,11 +1366,20 @@ def main(argv: Sequence[str]) -> int:
         ap.print_help()
         return 2
 
+    if ns.cmd == "agent-hook":
+        # Always anchor to this script's own repository, never the caller's CWD — an agent
+        # that cd's outside the repo (e.g. ~/.claude/.../memory, /tmp, or a sibling repo)
+        # must never crash the hook or fail open on this repository.
+        script_dir = pathlib.Path(__file__).resolve().parent
+        try:
+            root = git_root(script_dir)
+        except Exception:
+            root = script_dir.parent.parent
+        return cmd_agent_hook(root)
+
     root = git_root()
     if ns.cmd == "pre-commit":
         return cmd_pre_commit(root)
-    if ns.cmd == "agent-hook":
-        return cmd_agent_hook(root)
     if ns.cmd == "install-hook":
         return cmd_install_hook(root)
     if ns.cmd == "allowlist-check":
