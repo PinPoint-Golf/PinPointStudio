@@ -48,7 +48,8 @@
 //     PERSISTED as one key in diagnostics.json (DEC-191) — and re-asked at the next load; one line in the app log.
 //     EVERY RESULT, KEPT OR DROPPED, SETTLES ITS BATCH (batchSettled()).
 //   • WRITES WHAT IT KEPT (§4.4 step 8) through SessionRepository's id-keyed diagnostics methods, on its own
-//     thread: debounced after a batch settles; at once when its Session is released (Athlete::releaseSession,
+//     thread: when what it kept is complete — after a batch settles with no reduction out, or when the reduction
+//     asked at the settle lands — debounced only to coalesce a burst (#261); at once when its Session is released (Athlete::releaseSession,
 //     Session::releasing); and when it is destroyed with its Athlete (the app's quit). A failed write is said
 //     (writeFailed) and logged (DEC-126). A newer build's file, or one that cannot be opened, is read and never
 //     written (R-PERS-3). ⚠ RUN 3.5-i: ONLY WITH DiagnosticsDoors::persist — the old model stays diagnostics.json's

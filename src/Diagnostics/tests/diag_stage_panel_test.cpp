@@ -1133,6 +1133,31 @@ static QMap<int, QByteArray> rowsOf(const QString &file, int except)
     return out;
 }
 
+// ONCE (#261): a settle is written once, with its diagnosis, however long the session's reduction takes against the
+// write's debounce. A session loaded with stale stamps is judged again (every shot kept: one settle), its reduction asked
+// at that settle, and its file written when the reduction has landed. With no debounce at all (Rig's default, 0 ms) the
+// debounce would always end before the reduction lands; the file used to be written twice, the first time with the old
+// diagnosis.
+static void testOneWritePerSettle()
+{
+    std::printf("\nONCE — a settle is written once, with its reduction, however slow the lane\n");
+    Rig rig;   // 0 ms: a write armed at the settle would always beat the reduction
+    check(QStringLiteral("ONCE setup: an ended session reduced by the old model (its stamps are stale for the owner)"),
+          earlierSession(rig));
+    const QString folder = rig.athleteFolder() + QStringLiteral("/2026-09-01_%1_Swing_01").arg(kToken);
+    Session *s = rig.athlete->sessionAt(folder);
+    SessionDiagnostics *d = s ? s->diagnostics() : nullptr;
+    if (!d) { check(QStringLiteral("ONCE a held session with its owner"), false); return; }
+    s->addUse();
+    pump([&] { return d->idle() && !d->writePending() && d->counts().reductions > 0 && d->counts().writes > 0; }, 60000);
+    spin(300);
+    std::printf("    kept %lld, reductions %lld, writes %lld (the reduction ran %lld ms)\n", (long long)d->counts().kept,
+                (long long)d->counts().reductions, (long long)d->counts().writes, (long long)d->lastReductionMs());
+    check(QStringLiteral("ONCEa one settle: one reduction, and the file written once, after it"),
+          d->counts().kept == 12 && d->counts().reductions == 1 && d->counts().writes == 1);
+    s->dropUse();
+}
+
 // ARCHIVEh (review R2-B1): a golfer's command reaches one shot WHILE its session's archive is out. After the archive lands
 // (made): that shot alone is judged again and the session written once; the command is in the file; every other shot's
 // rows are the ledger's as before the archive (none judged again from its stub). ARCHIVEi: a FAILED archive asks what the
@@ -1892,6 +1917,7 @@ int main(int argc, char **argv)
     testNormEditRefires();
     testArchive();
     testArchiveEvents();
+    testOneWritePerSettle();
     testArchiveStub();
     testNoGolfer();
     testUnassigned();

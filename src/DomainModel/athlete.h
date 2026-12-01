@@ -130,7 +130,7 @@ struct ShotDoors {
 // it for every Session it makes, so every loaded session's diagnostics run (DEC-02) — and with no `attach` (the app in
 // run 3.5-i, every tool and test that sets none) no Session has one. `persist`: it writes diagnostics.json — false in
 // the app until the cut-over (step 3.7: the old model is the file's one writer until then). `synchronous`: headless
-// (R-HL-2: the jobs run on the calling thread). `writeDebounceMs`: how long after a batch settles the write waits.
+// (R-HL-2: the jobs run on the calling thread). `writeDebounceMs`: how long the write waits once what was kept is complete (a settle with no reduction out, or the reduction's landing; #261), to coalesce a burst.
 // `rebuild` (refactor step 3.5-ii; regrade_ledger --engine=new): a regrade — the file's rows, derived data and
 // diagnosis state are not kept, so every shot fires and the stage ratchet replays from Cold; the older golfer keys
 // are still read and carried (J-33), as the old model's setRebuildCache did until refactor 5.4b. With `persist` the session summary

@@ -533,7 +533,9 @@ The analysis pipeline never fires findings.
 - *The diagnosis.* When a batch settles it posts `reduceSession()` (`Diagnostics/engine/session_reduction.h`, pure) to the
   same lane; the latest reduction is kept. It reads each shot as the golfer annotated it on the launch-monitor board
   (`Diagnostics/derived/board_annotations.h`; Stage 0.5's follow-up). The session's status is read from the `Session`, its one writer.
-- *Its files.* It writes what it kept, debounced after a batch, at once on a release, and on quit, through
+- *Its files.* It writes what it kept when it is complete — after a batch settles with no reduction out, or when the
+  reduction asked at the settle lands, so the file is never written with the old diagnosis and then again (#261) — with a
+  debounce only to coalesce a burst, at once on a release, and on quit, through
   `SessionRepository`'s id-keyed diagnostics methods: `diagnostics.json` (each shot's findings, its derived data under
   `derived`, the unread marks) and the summary `work_ons.json`, which carries the session's gate counts (`gates`,
   `Diagnostics/derived/session_gates.h`: the swings counted, those with nothing recorded, per `gatesVersion`, per gate the swings it

@@ -937,9 +937,11 @@ void SessionDiagnostics::settleIfDone()
     // §4.4 step 7: the batch settled, so the session is diagnosed on its lane — once per settle that moved what is kept.
     if (m_reductionOwed && !m_reductionInFlight)
         askReduction();
-    // What is kept is written, debounced (§4.4 step 8; again when the reduction is applied). Headless: the tool
-    // flushes when it is done, and the release and the destructor write anyway.
-    if (m_dirty && m_doors.persist && !m_doors.synchronous && !m_readOnly)
+    // What is kept is written WHEN IT IS COMPLETE (§4.4 step 8; #261): with the session's diagnosis. While a reduction
+    // is out, its landing arms the write (deliverReduction), so the file is never written with the old diagnosis and
+    // then again a moment later; the debounce only coalesces a burst of settles. Headless: the tool flushes when it is
+    // done, and the release and the destructor write anyway.
+    if (m_dirty && m_doors.persist && !m_doors.synchronous && !m_readOnly && !m_reductionInFlight)
         m_writeTimer.start(std::max(0, m_doors.writeDebounceMs));
 }
 
@@ -1451,6 +1453,7 @@ void SessionDiagnostics::askReduction()
     m_reductionOwed     = false;
     m_reductionLatest   = nextWorkNumber();   // the one counter (§4.4 step 7): latest wins
     m_reductionInFlight = true;
+    m_writeTimer.stop();   // the write waits for this reduction: its landing arms it again (#261)
     ++m_counts.reductionsAsked;
     auto input = std::make_shared<const analysis::SessionReductionInput>(reductionInput());   // values only
     m_askedInput = input;   // a kept reduction is the latest asked (§4.4 step 6), so this is what it was reduced from
@@ -1474,6 +1477,9 @@ void SessionDiagnostics::deliverReduction(WorkVerdict verdict, WorkResult &&resu
         m_reductionInFlight = false;
     if (verdict != WorkVerdict::Kept) {
         ++m_counts.reductionsSuperseded;   // a newer reduction is in the lane: its own result is applied
+        // The latest came back unkept: no newer landing will arm the write it was holding (#261).
+        if (latest && m_dirty && m_doors.persist && !m_doors.synchronous && !m_readOnly)
+            m_writeTimer.start(std::max(0, m_doors.writeDebounceMs));
         return;
     }
     ReductionOutcome *r = std::any_cast<ReductionOutcome>(&result.value);
