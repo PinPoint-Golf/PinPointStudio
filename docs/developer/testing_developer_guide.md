@@ -305,6 +305,8 @@ The studio PC's test tree is `build\tests-vs18` (Debug, NMake JOM, the `tests/` 
 
 Both refuse while PinPoint Studio, Foresight, FSX or GSPro runs, take `patch <file>` and `jobs N` (1 to 24, default 16), and write `tests_cmake.log`, `tests_build.log` and `tests_summary.log` under `C:\PinPointStudio\scratch\studio-build\`.
 
+**The performance baseline, `tools/method/cabin_perf_baseline.sh`**, is run on demand from the Mac, on an idle studio PC, with the owner told first. It runs `build_times.sh`, then, under the cabin lock, the `release` and `build` modes and `tools/method/cabin_perf.py`: eight fixed corpus swings through `swinglab_run` with peak GPU memory, and `post_shot_bench`'s p50 and p95 (a Debug build). It appends one row per commit to `/mnt/swingdata/scratch/perf/history.csv`. `--dry-run` and `--self-test` touch neither the share nor the cabin; its header lists the columns.
+
 ### The QML UI suite — the `qml_ui` label
 
 Each `tst_*.qml` in `src/Gui/tests/qml/` is its own ctest test, `qml_ui.tst_<file>`: the one
