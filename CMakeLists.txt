@@ -770,7 +770,14 @@ unset(_ppsw_origin)
 include(cmake/PinPointSwingStore.cmake)
 pp_define_swingstore(${CMAKE_CURRENT_SOURCE_DIR})
 
-# EventBuffer library — lock-free ring-buffer capture store
+# ── libbuffer — the lock-free capture ring buffer ────────────────────────────
+# github.com/PinPoint-Golf/libbuffer, MIT, the fifth sister project, pinned to a TAG (not a branch: it is on the
+# capture path and stable). src/Buffer is Studio's golf layer over it (docs/design/libbuffer_split_design.md); the
+# resolution rules are in cmake/PinPointLibbuffer.cmake (a sibling ../libbuffer wins while PP_LIBBUFFER_LOCAL is ON).
+include(cmake/PinPointLibbuffer.cmake)
+pp_resolve_libbuffer(${CMAKE_CURRENT_SOURCE_DIR})
+
+# The golf layer over it: the formats, the SwingWindow, the IMU interpolation — pinpoint_buffer links libbuffer.
 add_subdirectory(src/Buffer)
 
 # The ring libraries (cmake/PinPointRings.cmake, cmake/rings/<name>/): defined below, once the app's debug level and
@@ -947,7 +954,7 @@ target_include_directories(PinPointStudio PRIVATE
     src/Gui/imu src/Gui/viz src/Gui/swing3d src/Gui/session src/Gui/shot src/Gui/review
     src/Gui/media src/Gui/diagnostics src/Gui/markup src/Gui/charts src/Gui/trust src/Gui/variability
     src/Gui/diagnosticmodel src/Gui/launchmonitor src/Gui/print
-    src/IMU src/LaunchMonitor src/Audio src/Video src/Pose src/STT src/TTS src/LLM src/Secrets src/Core src/Buffer
+    src/IMU src/LaunchMonitor src/Audio src/Video src/Pose src/STT src/TTS src/LLM src/Secrets src/Core src/Buffer ${PP_LIBBUFFER_INCLUDE_DIR}
     src/Update
     "${CMAKE_BINARY_DIR}/generated")
 
@@ -3356,8 +3363,9 @@ if(PINPOINT_BUILD_LM_REPAIR)
         # destructor, both defined here, so that object is never pulled in beside them.
     )
     target_include_directories(lm_repair PRIVATE
-        src/Buffer src/Stores src/LaunchMonitor src/Core ${OpenCV_INCLUDE_DIRS})
-    target_link_libraries(lm_repair PRIVATE pp_stores Qt6::Core Qt6::Gui ${OpenCV_LIBS})
+        src/Buffer ${PP_LIBBUFFER_INCLUDE_DIR} src/Stores src/LaunchMonitor src/Core ${OpenCV_INCLUDE_DIRS})
+    # libbuffer: swing_window.cpp, compiled here, is a libbuffer CaptureWindow.
+    target_link_libraries(lm_repair PRIVATE pp_stores Qt6::Core Qt6::Gui ${OpenCV_LIBS} libbuffer)
     message(STATUS "Launch monitor tools: lm_repair enabled")
 endif()
 
@@ -3370,7 +3378,7 @@ if(PINPOINT_BUILD_STORAGE_TOOLS)
     add_executable(pps_convert_library
         tools/storage/pps_convert_library.cpp)
     target_include_directories(pps_convert_library PRIVATE
-        src/Buffer src/Stores src/LaunchMonitor src/Core)
+        src/Buffer ${PP_LIBBUFFER_INCLUDE_DIR} src/Stores src/LaunchMonitor src/Core)
     # The real log (pp_platform): swing_paths reports through ppWarn, and a line a conversion says on the way past
     # must reach whoever runs it.
     target_link_libraries(pps_convert_library PRIVATE pp_stores Qt6::Core Qt6::Gui)
@@ -3385,7 +3393,7 @@ if(PINPOINT_BUILD_STORAGE_TOOLS)
     add_executable(backfill_analysis_context
         tools/migrate/backfill_analysis_context.cpp)
     target_include_directories(backfill_analysis_context PRIVATE
-        src/Buffer src/Stores src/LaunchMonitor src/Core)
+        src/Buffer ${PP_LIBBUFFER_INCLUDE_DIR} src/Stores src/LaunchMonitor src/Core)
     target_link_libraries(backfill_analysis_context PRIVATE pp_stores Qt6::Core Qt6::Gui)
     target_compile_definitions(backfill_analysis_context PRIVATE PP_MIGRATION_WRITE_KEYS)   # the migration key (phase 3b)
     message(STATUS "Storage tools: backfill_analysis_context enabled")
@@ -3398,7 +3406,7 @@ if(PINPOINT_BUILD_STORAGE_TOOLS)
         tools/migrate/pps_migrate_step2.cpp
         tools/migrate/migrate_step2.cpp tools/migrate/migrate_step2.h)
     target_include_directories(pps_migrate_step2 PRIVATE
-        src src/Buffer src/Stores src/LaunchMonitor src/Core src/Analysis)
+        src src/Buffer ${PP_LIBBUFFER_INCLUDE_DIR} src/Stores src/LaunchMonitor src/Core src/Analysis)
     target_link_libraries(pps_migrate_step2 PRIVATE pp_stores Qt6::Core Qt6::Gui)
     target_compile_definitions(pps_migrate_step2 PRIVATE PP_MIGRATION_WRITE_KEYS)   # the migration key (phase 3b)
     message(STATUS "Storage tools: pps_migrate_step2 enabled")
@@ -3485,7 +3493,7 @@ if(PINPOINT_BUILD_TOOLS)
     # Common include/define/link wiring for an offline tool target.
     function(pinpoint_configure_offline_target tgt)
         target_include_directories(${tgt} PRIVATE
-            src/Buffer src/Analysis src/Stores src/Pose src/Core src/IMU
+            src/Buffer ${PP_LIBBUFFER_INCLUDE_DIR} src/Analysis src/Stores src/Pose src/Core src/IMU
             src/Club src/Wrist src/Body src/Timeline src/Ball src/Kinematics src/Skeleton3d
             # src/Stores/swing_doc.h includes launch_monitor_reading.h, so every
             # consumer of it needs this — the app target got it when the reading
@@ -3605,8 +3613,9 @@ if(PINPOINT_BUILD_TOOLS)
     target_compile_definitions(pps_swingdoc PRIVATE PP_TOOL_ENTRY_PHASE_GRID)
     add_executable(pps_truth tools/swingdoc/pps_truth.cpp ${_pps_backend_sources})
     foreach(_pps pps_swingdoc pps_truth)
-        target_include_directories(${_pps} PRIVATE src src/Buffer src/Stores src/LaunchMonitor src/Core ${OpenCV_INCLUDE_DIRS})
-        target_link_libraries(${_pps} PRIVATE pp_stores Qt6::Core Qt6::Gui ${OpenCV_LIBS})
+        target_include_directories(${_pps} PRIVATE src src/Buffer ${PP_LIBBUFFER_INCLUDE_DIR} src/Stores src/LaunchMonitor src/Core ${OpenCV_INCLUDE_DIRS})
+        # libbuffer: swing_window.cpp, compiled here, is a libbuffer CaptureWindow.
+        target_link_libraries(${_pps} PRIVATE pp_stores Qt6::Core Qt6::Gui ${OpenCV_LIBS} libbuffer)
         set_target_properties(${_pps} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     endforeach()
     message(STATUS "SwingLab tools: pps_swingdoc and pps_truth enabled")

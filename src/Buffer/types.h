@@ -18,13 +18,19 @@
 
 #pragma once
 
+// The ids and index entries are the library's (libbuffer, docs/design/libbuffer_split_design.md §4.2); the device and
+// pixel-format vocabulary is Studio's and stays here.
+#include <libbuffer/types.h>
+
 #include <cstdint>
 #include <climits>
 
 namespace pinpoint {
 
-using SourceId = uint32_t;
-static constexpr SourceId kInvalidSourceId = UINT32_MAX;
+using libbuffer::SourceId;
+using libbuffer::kInvalidSourceId;
+using libbuffer::IndexEntry;
+namespace IndexEntryFlags = libbuffer::IndexEntryFlags;
 
 enum class DeviceKind {
     Camera_UVC,
@@ -54,19 +60,5 @@ enum class PixelFormat {
     BGR24, RGB24, BGRA32, RGBA32,
     MJPEG, H264_NAL,
 };
-
-namespace IndexEntryFlags {
-    static constexpr uint32_t None          = 0;
-    static constexpr uint32_t SourceStalled = 1u << 0;
-}
-
-struct IndexEntry {
-    int64_t  timestamp_us    = 0;
-    SourceId source_id       = kInvalidSourceId;
-    uint64_t source_sequence = 0;
-    uint64_t global_sequence = 0;
-    uint32_t flags           = 0;
-};
-static_assert(sizeof(IndexEntry) <= 40, "IndexEntry must not exceed 40 bytes");
 
 } // namespace pinpoint

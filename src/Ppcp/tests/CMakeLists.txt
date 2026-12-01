@@ -849,7 +849,7 @@ if(PP_PPCP_PLAINTEXT_HARNESS)
         ${PPCP}/ppcp_transport.cpp)
     set_target_properties(ppcp_conform_host PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON AUTOMOC ON)
-    target_include_directories(ppcp_conform_host PRIVATE ${PPCP} ${PP_BUFFER})
+    target_include_directories(ppcp_conform_host PRIVATE ${PPCP} ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR})
     target_link_libraries(ppcp_conform_host PRIVATE pp_platform
         ppcp Qt6::Core Qt6::Multimedia OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
     # THE ONLY TARGET IN THIS REPOSITORY THAT GETS THE MACRO.  See the banner

@@ -26,7 +26,8 @@
 #include "frame_timing.h"
 #include "camera_capabilities.h"
 
-namespace pinpoint { struct DeviceClockStats; }   // device_clock_mapper.h — by pointer, see clockStats()
+namespace libbuffer { struct DeviceClockStats; }   // device_clock_mapper.h — by pointer, see clockStats(); the type is
+namespace pinpoint { using libbuffer::DeviceClockStats; }   // libbuffer's since the split, so declared there
 
 // Abstract base for camera / video capture.
 //

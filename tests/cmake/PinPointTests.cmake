@@ -400,7 +400,11 @@ endfunction()
 #     [GTEST_NO_MAIN]               # link GTest::gtest (suite supplies its own main)
 #     [NO_QT])                      # do not auto-link Qt6::Core/Gui (e.g. OpenCV-only)
 #
-# Buffer's PP_BUFFER include dir is always on the path (types.h is ubiquitous).
+# Buffer's PP_BUFFER include dir is always on the path (types.h is ubiquitous), and libbuffer is always linked: Studio's
+# types.h includes <libbuffer/types.h>, and a test that compiles src/Buffer sources directly (swing_window.cpp, through
+# PP_RECORDING_STORE_SOURCES or on its own) needs the library's CaptureWindow and EventBuffer::nowMicros. A static
+# library a test does not use costs it nothing. (tests/CMakeLists.txt adds src/Buffer, which resolves libbuffer,
+# before any suite.)
 function(pp_add_test name)
     cmake_parse_arguments(T
         "AUTOMOC;GTEST;GTEST_NO_MAIN;NO_QT"
@@ -410,6 +414,7 @@ function(pp_add_test name)
 
     add_executable(${name} ${T_SOURCES})
     target_include_directories(${name} PRIVATE ${PP_BUFFER} ${T_INCLUDE})
+    target_link_libraries(${name} PRIVATE libbuffer)
     # THE TESTS' WRITE KEYS (src/DomainModel/tests/write_keys_for_tests.h; the shot-ownership plan's phase 3b): every test
     # executable, and nothing else (no ring library, no app, no tool), may make an owner's write key.
     target_compile_definitions(${name} PRIVATE PP_WRITE_KEYS_FOR_TESTS)

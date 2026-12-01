@@ -18,142 +18,69 @@
 
 #pragma once
 
+// Studio's EventBuffer: libbuffer's, plus the format table the library does not hold
+// (docs/design/libbuffer_split_design.md §4.2, §4.3, §4.4). Everything about the rings, the merger, the lifecycle,
+// subscriptions, the watchdog and diagnostics is the library's (libbuffer/event_buffer.h), inherited unchanged.
+
 #include "types.h"
+#include "format_descriptor.h"
 #include "source_descriptor.h"
 #include "source_ring.h"
-#include "source_stats.h"
-#include "timeline_index.h"
-#include "wait_flag.h"
-#include "event_buffer_config.h"
+#include "swing_payload_source.h"
 #include "swing_window.h"
 
+#include <libbuffer/event_buffer.h>
+
 #include <array>
-#include <atomic>
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
-#include <string>
-#include <thread>
-#include <unordered_map>
-#include <vector>
+#include <optional>
 
 namespace pinpoint {
 
-// The ring-backed SwingPayloadSource (defined in event_buffer.cpp). It owns the
-// swing_window_live_ resume guard and validates read handles against the live ring,
-// so it needs friend access to those private members.
-class RingPayloadSource;
+using libbuffer::BufferState;
+using libbuffer::LogSeverity;
+using libbuffer::LogCallback;
+using libbuffer::EventBufferConfig;
 
-enum class LogSeverity { Info, Warn, Error };
-using LogCallback = std::function<void(LogSeverity, const char *)>;
-
-enum class BufferState {
-    Idle,        // constructed, not started; no merger thread
-    Capturing,   // merger running, producers active
-    Paused,      // merger quiesced, rings frozen, safe for analysis
-    Stopping,    // teardown in progress (transient)
-};
-
-class EventBuffer {
+class EventBuffer : public libbuffer::EventBuffer {
 public:
-    static constexpr size_t MAX_SOURCES = 16;
+    using libbuffer::EventBuffer::EventBuffer;
 
-    explicit EventBuffer(EventBufferConfig cfg = {});
-    ~EventBuffer();
-
-    // Register a log callback before calling start(). If none is set, messages
-    // go to stderr. The callback may be invoked from the merger thread.
-    void setLogCallback(LogCallback cb);
-
-    // Optional hook invoked once from the merger thread at loop entry, so the app
-    // can register that thread with its resource profiler WITHOUT coupling this
-    // buffer library to it (the standalone Buffer tests never set it). Set before
-    // start(); the argument is a stable label for the thread.
-    void setThreadRegisterHook(std::function<void(const char *)> hook)
-    {
-        m_threadRegisterHook = std::move(hook);
-    }
-
-    EventBuffer(const EventBuffer&)            = delete;
-    EventBuffer& operator=(const EventBuffer&) = delete;
-
-    // --- Registration ---
-    // Callable while Idle or Paused. NOT callable while Capturing or Stopping.
+    // --- Registration (hides the library's SourceConfig overloads) ---
+    // Callable while Idle or Paused. Defaults the format's device_serial from the
+    // descriptor's identifier, sizes the ring from the format, registers it, and
+    // keeps the format by id. Returns kInvalidSourceId in the wrong state (asserts
+    // off); throws std::runtime_error past MAX_SOURCES.
     SourceId registerSource(SourceDescriptor desc);
 
-    // Deregister a source and release the buffer's hold on its ring.
-    // ONLY callable while Paused.
-    // ⚠ A LIVE SWING WINDOW KEEPS ITS DATA (#396 step 91): the window's ring backing pinned every ring registered at
-    // the pause, with a copy of its format, so the ring's memory is freed only when the last window holding it is
-    // destroyed; with no window it is freed here, at once. A source registered afterwards may reuse the id: the
-    // window still reads its own pinned ring under it, never the new one.
-    // After this call, 'id' is invalid. Any further calls with 'id' are no-ops.
+    // Deregister a source and release the buffer's hold on its ring. ONLY callable
+    // while Paused. Clears the source's format, so a source that later reuses the
+    // id never inherits it.
+    // ⚠ A LIVE SWING WINDOW KEEPS ITS DATA: the window's ring backing pinned every ring
+    // registered at the pause, with a copy of its format, so the ring's memory is
+    // freed only when the last window holding it is destroyed. A source registered
+    // afterwards may reuse the id: the window still reads its own pinned ring and
+    // answers its own copy of the format under it, never the new one's.
     void deregisterSource(SourceId id);
 
-    // Number of currently active (registered) sources.
-    size_t activeSourceCount() const noexcept;
-
-    // --- Producer API ---
-    // acquireWriteSlot returns valid=false when state != Capturing.
-    SourceRing::WriteSlot acquireWriteSlot(SourceId id) noexcept;
-    SourceRing::WriteSlot getSlotByIndex(SourceId id, size_t slot_idx) noexcept;
-    void                  publish(SourceId id, uint64_t sequence) noexcept;
-    // publish() calls since construction or the last resume() (which zeroes it): the
-    // merger's wake signal, read-only here for tests and diagnostics.
-    uint64_t              publishCount() const noexcept;
-
-    // DMA registration helpers
-    std::vector<std::byte*> getSlotPointers(SourceId id) const;
-    size_t                  getSlotCapacity(SourceId id)  const;
-    size_t                  getSlotCount(SourceId id)     const;
-
-    // --- Consumer API ---
-    class Subscription {
-    public:
-        bool     waitNext(IndexEntry& out, std::chrono::microseconds timeout);
-        bool     tryNext(IndexEntry& out);
-        void     resetToLatest();
-        uint64_t overrunsSinceLastRead() const noexcept { return overruns_; }
-
-    private:
-        friend class EventBuffer;
-        Subscription(EventBuffer* buf, uint64_t start_seq, uint64_t gen);
-
-        EventBuffer* buffer_;
-        uint64_t     next_seq_;
-        uint64_t     gen_;        // sub_gen_ snapshot; mismatch means timeline was reset
-        uint64_t     overruns_ = 0;
-    };
-
-    Subscription subscribe();
-
-    SourceRing::ReadHandle  acquireReadHandle(SourceId id, uint64_t source_seq) const noexcept;
+    // The registered format. Throws std::out_of_range for an unknown id.
     const FormatDescriptor& formatOf(SourceId id) const;
-    std::vector<IndexEntry> snapshot(int64_t t_start_us, int64_t t_end_us);
 
-    // --- Lifecycle ---
-    void        start();
-    void        pause();
-    void        resume();
-    void        stop();
-    BufferState state() const noexcept;
-    bool        isCapturing() const noexcept;
-    // True when the buffer is Paused solely because it has no registered
-    // sources. Cleared when resume() succeeds. Use this to distinguish the
-    // "waiting for first device" state from a deliberate swing-analysis pause.
-    bool        isWaitingForSources() const noexcept { return no_source_paused_; }
-    // True while a SwingWindow captured from this buffer is live anywhere in
-    // the app. Resume/deregister gating in the GUI layer keys off this —
-    // window ownership lives in ShotProcessor, not CameraManager.
-    bool        swingWindowLive() const noexcept { return swing_window_live_.load(std::memory_order_acquire); }
-
-    // Update the format metadata for an already-registered source.
+    // Update the format metadata for an already-registered source. A no-op for an
+    // unknown id; keeps the registered device_serial when the new one is empty.
     // Safe to call in any state — touches only the descriptor, not ring memory.
     void updateSourceFormat(SourceId id, const FormatDescriptor &fmt);
 
-    // SwingWindow — only callable in Paused state (asserts otherwise)
+    // True while a SwingWindow captured from this buffer (or a ring backing from
+    // makeRingPayloadSource()) is live anywhere in the app. Resume/deregister gating
+    // in the GUI layer keys off this — window ownership lives in ShotProcessor, not
+    // CameraManager.
+    bool swingWindowLive() const noexcept { return windowLive(); }
+
+    // SwingWindow — only callable in Paused state (asserts otherwise). Snapshots the
+    // index, then builds the ring backing (which raises the resume guard).
     SwingWindow captureSwingWindow(int64_t t_start_us, int64_t t_end_us);
     SwingWindow captureSwingWindow(std::chrono::milliseconds trailing_duration);
 
@@ -162,140 +89,22 @@ public:
     // deferred source to report before the window can be built.
     //
     // ⚠ THE RESUME GUARD GOES UP THE MOMENT THIS RETURNS, and that is the whole
-    // reason it exists. swing_window_live_ is set by the ring source's
-    // CONSTRUCTOR, which in the ordinary captureSwingWindow() path is the same
-    // instant as window construction. Splitting the freeze from the construction
-    // opens a gap where the rings are frozen but the guard is not set — and
-    // `resume_clear_rings` is true, so a resume landing in that gap does not
-    // merely restart capture, it CLEARS THE RINGS WE ARE ABOUT TO SNAPSHOT.
-    // That turns a race into silent, total data loss for the shot.
+    // reason it exists (libbuffer's makeRingSource() raises it). Splitting the freeze
+    // from the construction otherwise opens a gap where the rings are frozen but the
+    // guard is not set — and `resume_clear_rings` is true, so a resume landing in
+    // that gap CLEARS THE RINGS WE ARE ABOUT TO SNAPSHOT: silent, total data loss.
     //
-    // So: call this at PAUSE, hold the returned source across the gather, and
-    // move it into the composite when the window is finally constructed. The
-    // guard is released when the window (and hence the source) is destroyed,
-    // exactly as it is today.
+    // So: call this at PAUSE, hold the returned source across the gather, and move
+    // it into the composite when the window is finally constructed. The guard is
+    // released when the window (and hence the source) is destroyed.
+    //
+    // The formats are copied here, by id, straight after the library's backing has
+    // pinned the rings, and the backing never reads this buffer's table again (§4.4).
     std::unique_ptr<const SwingPayloadSource> makeRingPayloadSource();
 
-    // --- Observability ---
-    const SourceStats&    statsFor(SourceId id) const;
-    std::vector<SourceId> stalledSources() const;
-
-    struct DiagnosticsSnapshot {
-        struct SourceInfo {
-            SourceId    id;
-            std::string name;
-            std::string identifier;
-            uint64_t    events_written;
-            uint64_t    events_overwritten;
-            uint64_t    slot_count;
-            uint64_t    bytes_written_total;
-            int64_t     last_write_timestamp_us;
-            int64_t     max_inter_arrival_us;
-            uint64_t    bounds_violations;
-            uint64_t    monotonicity_violations;
-            bool        stalled;
-            // Session-lifetime totals (folded history + current ring counters).
-            // Unlike the *_total/written fields above, these survive ring resets
-            // (pause→resume clears) and source deregistration, keyed by identifier.
-            uint64_t    lifetime_bytes_written;
-            uint64_t    lifetime_events_written;
-            uint64_t    lifetime_events_overwritten;
-        };
-        // Session-lifetime totals for sources that have been folded down — i.e.
-        // every source seen this session, including ones since deregistered.
-        // Keyed by SourceDescriptor::identifier (stable per physical device).
-        struct LifetimeInfo {
-            std::string identifier;
-            uint64_t    bytes_written;
-            uint64_t    events_written;
-            uint64_t    events_overwritten;
-        };
-        std::vector<SourceInfo>   sources;
-        std::vector<LifetimeInfo> lifetime;
-        uint64_t                timeline_entries;
-        BufferState             state;
-        int64_t                 snapshot_timestamp_us;
-    };
-
-    DiagnosticsSnapshot diagnostics() const;
-
-    // --- Clock ---
-    static int64_t nowMicros() noexcept;
-
 private:
-    friend class RingPayloadSource;
-
-    struct SourceSlot {
-        SourceDescriptor        desc;
-        // SHARED, so a swing window can pin it (#396 step 91): RingPayloadSource keeps its own reference to every
-        // ring registered at the pause, and a deregistered ring's memory is freed when the last window holding it is.
-        std::shared_ptr<SourceRing> ring;
-        uint64_t                next_seq = 0; // next ring sequence to drain
-        std::atomic<bool>       stalled{false};
-    };
-
-    // Session-lifetime byte/event totals, keyed by SourceDescriptor::identifier.
-    // Survives ring resets (resume clears the rings) and source deregistration,
-    // so the resource monitor can show stats for a device's whole session rather
-    // than only since the last resume. Mutated only on the control plane
-    // (resume()/deregisterSource(), both serialized with the buffer Paused) and
-    // read in diagnostics(); never touched on the lock-free producer hot path.
-    struct LifetimeCounters {
-        uint64_t bytes_written      = 0;
-        uint64_t events_written     = 0;
-        uint64_t events_overwritten = 0;
-    };
-    std::unordered_map<std::string, LifetimeCounters> lifetime_;
-
-    // Fold a source's current ring counters into lifetime_ before the ring is
-    // reset or destroyed. No-op for sources with an empty identifier.
-    void foldLifetime(const SourceSlot &slot);
-
-    EventBufferConfig config_;
-
-    std::array<std::unique_ptr<SourceSlot>, MAX_SOURCES> sources_;
-    size_t slot_hwm_       = 0;   // highest index ever assigned + 1; merger iterates 0..slot_hwm_
-    size_t active_sources_ = 0;   // count of non-null slots
-    // True while the buffer is Paused solely because there are no registered
-    // sources. Set by start(), resume() (blocked), and deregisterSource() when
-    // the last source is removed.
-    // ⚠ registerSource() does NOT clear it or resume the buffer: a started
-    // buffer stays Paused until something calls resume() — in the app,
-    // cameraManager.applyCaptureIntent() in main.cpp.  (This comment used to
-    // say otherwise; shot_controller_decline_test asserts the real behaviour.)
-    bool   no_source_paused_ = false;
-
-    TimelineIndex index_;
-    WaitFlag      index_wait_;
-    alignas(64) WaitFlag source_published_; // signalled by every publish(); merger cold-path waits on this
-
-    // Generation counter bumped by resume()/stop() to wake the merger out of its
-    // paused block via an untimed wait() (no polling while paused). Deliberately
-    // NOT index_wait_: that flag's value means "last appended index seq", and
-    // overloading it would force a parked waiter onto a hot-path instance.
-    WaitFlag      control_wait_;
-
-    alignas(64) std::atomic<bool>        capturing_{false};
-    std::atomic<BufferState>             state_{BufferState::Idle};
-    std::atomic<bool>                    running_{false};
-    std::atomic<bool>                    draining_{false};
-    std::atomic<bool>                    drained_{false};
-    std::atomic<uint64_t>                sub_gen_{0};
-
-    std::thread merger_thread_;
-    std::chrono::steady_clock::time_point last_watchdog_tick_;
-
-    // Set to true while a SwingWindow is live. deregisterSource() asserts this
-    // is false. SwingWindow constructor sets it true; destructor sets it false.
-    std::atomic<bool> swing_window_live_{false};
-
-    LogCallback m_logCallback;
-    std::function<void(const char *)> m_threadRegisterHook;
-
-    void logMsg(LogSeverity sev, const char *msg) const;
-    int findSlotIndex(SourceId id) const noexcept;
-    void mergerLoop();
-    void maybeRunWatchdog();
+    // By SourceId (the slot index). Engaged exactly for the registered sources.
+    std::array<std::optional<FormatDescriptor>, MAX_SOURCES> formats_;
 };
 
 } // namespace pinpoint

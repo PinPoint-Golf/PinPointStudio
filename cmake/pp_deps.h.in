@@ -24,6 +24,8 @@
 #define PP_LIBPPCP_VERSION "@PP_LIBPPCP_VERSION@"
 // The swing file format library (.ppsw): same shape, same reason.
 #define PP_LIBPPSWING_VERSION "@PP_LIBPPSWING_VERSION@"
+// The capture ring buffer: pinned to a tag, plus the sha and "local" for a sibling build.
+#define PP_LIBBUFFER_VERSION "@PP_LIBBUFFER_VERSION@"
 #define PP_ARAVIS_VERSION     "@ARAVIS_VERSION@"
 #define PP_SPINNAKER_VERSION  "@PP_SPINNAKER_VERSION@"
 #define PP_CUDA_VERSION       "@CUDAToolkit_VERSION@"

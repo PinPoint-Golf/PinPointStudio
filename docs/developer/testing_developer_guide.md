@@ -184,11 +184,12 @@ Use a **separate build dir per sanitizer config** (the flags bake into objects).
 
 Two gotchas that have each cost an afternoon:
 
-- **The Buffer suite does not use this knob.** It predates `pp_add_test` and keeps
-  its own `-DPINPOINT_ENABLE_ASAN` / `_UBSAN` / `_TSAN` options (see
-  `src/Buffer/CMakeLists.txt`). `-DPP_SANITIZE` configures the umbrella without
-  touching Buffer's targets — which reads as "TSan found nothing" when TSan never
-  ran.
+- **The Buffer suite follows this knob through libbuffer.** `-DPP_SANITIZE` reaches
+  `pinpoint_buffer` and its three suites, and is passed to libbuffer as
+  `LIBBUFFER_SANITIZE` (`cmake/PinPointLibbuffer.cmake`), so the ring code a TSan run
+  exercises is instrumented. (Before the split the Buffer kept its own
+  `PINPOINT_ENABLE_*` options, and an umbrella TSan run never instrumented the ring.)
+  The library's own suites run under its `asan` and `tsan` presets.
 - **Never set `detect_leaks=1` on arm64 macOS.** LeakSanitizer is unsupported
   there, and every test aborts at exit — a whole suite reporting as failing, with
   nothing wrong. ASan itself is fine; it is only the leak detector.

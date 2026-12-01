@@ -93,7 +93,7 @@ add_executable(variability_calibrate variability_calibrate.cpp ${GUI}/charts/var
     ${GUI}/variability/variability_facade.cpp
     ${GUI}/charts/session_sequence_words.cpp
     ${CONSISTENCY_MATHS_SOURCES} ${CONSISTENCY_ENV_SOURCES})
-target_include_directories(variability_calibrate PRIVATE ${PP_BUFFER} ${CONSISTENCY_ENV_INCLUDE})
+target_include_directories(variability_calibrate PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${CONSISTENCY_ENV_INCLUDE})
 target_compile_definitions(variability_calibrate PRIVATE PP_DIAGNOSTICS_DIR="${SRC}/Resources/diagnostics")
 target_link_libraries(variability_calibrate PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore)
 set_target_properties(variability_calibrate PROPERTIES AUTOMOC ON)

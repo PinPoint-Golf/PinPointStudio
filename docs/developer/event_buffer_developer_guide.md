@@ -1,7 +1,9 @@
 # Pinpoint Event Buffer — Developer Guide
 
 **Audience**: Developers working on or integrating with the Pinpoint application  
-**Location**: `src/Buffer/`  
+**Location**: the buffer itself is libbuffer (`../libbuffer`, github.com/PinPoint-Golf/libbuffer, MIT, namespace
+`libbuffer`); Studio's golf layer over it is `src/Buffer/` (the formats, `SwingWindow`, the format table). See
+`docs/design/libbuffer_split_design.md` and §15.  
 **Language**: C++20  
 **Status**: Production — shipping on Linux, macOS and Windows; 8 test targets +
 a manual latency benchmark
@@ -971,7 +973,7 @@ There is a deliberate data race in the seqlock: the reader reads payload bytes a
 the same time a writer might be writing to them (if the ring wraps). ThreadSanitizer
 (TSAN) flags this race. This is benign — the generation check is the safety mechanism,
 not the absence of concurrent access. Narrow TSAN suppressions in
-`src/Buffer/tests/tsan_suppressions.txt` cover exactly and only this pattern.
+libbuffer's `tests/tsan_suppressions.txt` cover exactly and only this pattern.
 
 ### 12.2 Cache line alignment and false sharing
 
@@ -1122,7 +1124,7 @@ publishes. C++20 `std::atomic::wait` would be ideal, but it has two problems:
    rather than a native futex because `__ulock_wait` (Darwin's futex equivalent)
    is a private API that causes App Store rejection.
 
-**The solution**: `WaitFlag` in `src/Buffer/wait_flag.cpp` implements three paths:
+**The solution**: `WaitFlag` in libbuffer's `src/wait_flag.cpp` implements three paths:
 
 **Linux** (`PINPOINT_PLATFORM_LINUX`):
 Uses a spin loop with `PINPOINT_CPU_PAUSE()` (x86 `PAUSE` instruction or ARM
@@ -1383,59 +1385,51 @@ Qt's time classes are not guaranteed to be monotonic across all platforms and so
 
 ## 15. File Map
 
+Names in this guide are Studio's (`pinpoint::`); the buffer's own types are libbuffer's, brought into `pinpoint` by
+`using` declarations in the golf layer's headers. The macros are `LIBBUFFER_` in the library (`LIBBUFFER_CPU_PAUSE()`,
+`LIBBUFFER_PLATFORM_*`) where this guide says `PINPOINT_`.
+
 ```
-src/Buffer/
-├── CMakeLists.txt              pinpoint_buffer library; PINPOINT_ENABLE_{ASAN,
-│                               UBSAN,TSAN} options; tests added only when
-│                               PROJECT_IS_TOP_LEVEL
-├── platform.h                  Platform detection macros; PINPOINT_CPU_PAUSE()
-├── types.h                     SourceId, DeviceKind (incl. Marker_App),
-│                               PixelFormat, IndexEntry, IndexEntryFlags
-├── format_descriptor.h         FormatDescriptor, CameraFormat (strides,
-│                               exposure), ImuFormat, ExposureSource + names
-├── pixel_format_names.h        PixelFormat ↔ swing.json string, both directions
-│                               derived from one table. Qt-free.
+../libbuffer/                   the buffer (MIT): see its README.md and docs/design.md
+├── include/libbuffer/          types.h (SourceId, IndexEntry), platform.h, source_config.h, source_ring.h,
+│                               source_stats.h, timeline_index.h, wait_flag.h, thread_policy.h,
+│                               payload_source.h, capture_window.h (CaptureWindow, bracket()),
+│                               event_buffer.h, event_buffer_config.h, device_clock_mapper.h, version.h
+├── src/                        the rings (with the two seqlock fences, §12.1), the index, the waits,
+│                               the merger, lifecycle, watchdog, registration, the ring backing that
+│                               pins a window's rings, CaptureWindow, the clock mapper
+└── tests/                      the ring, fuzz, index, wait-flag, event-buffer, window, watchdog,
+                                thread-policy and clock-mapper suites; latency_benchmark;
+                                tsan_suppressions.txt; and the no_host_names check
+
+src/Buffer/                     Studio's golf layer (GPL)
+├── CMakeLists.txt              pinpoint_buffer: links libbuffer PUBLICLY; resolves it through
+│                               cmake/PinPointLibbuffer.cmake; tests only when PROJECT_IS_TOP_LEVEL
+├── types.h                     DeviceKind (incl. Marker_App), PixelFormat; the library's ids by `using`
+├── source_ring.h               forwarding header (SourceRing, SourceStats)
+├── device_clock_mapper.h       forwarding header (DeviceClockMapper, DeviceClockStats, ClockMapMethod)
+├── format_descriptor.h         FormatDescriptor, CameraFormat (strides, exposure), ImuFormat,
+│                               ExposureSource + names
+├── pixel_format_names.h        PixelFormat ↔ swing.json string, both directions, one table. Qt-free.
 ├── imu_sample.h                ImuSample (40B, "imu_sample_v2") + makeImuSample
 │                               — the single source of truth for the stored frame
-├── source_descriptor.h         SourceDescriptor, SyncSource, slot-count/size math
-├── source_stats.h              SourceStats (cache-line aligned, all atomic)
-├── event_buffer_config.h       EventBufferConfig — all tunable parameters
-│
-├── source_ring.h               SourceRing — seqlock SPSC ring, core primitive
-├── source_ring.cpp             …including the two seqlock fences (§12.1)
-│
-├── timeline_index.h            TimelineIndex — SPMC seqlock ring of IndexEntry
-├── timeline_index.cpp
-│
-├── wait_flag.h                 WaitFlag — platform-abstracted timed + untimed wait
-├── wait_flag.cpp               Three platform implementations in one file
-│
-├── thread_policy.h             ThreadPolicy — unprivileged priority elevation
-├── thread_policy.cpp           Per-platform implementations
-│
-├── event_buffer.h              EventBuffer, Subscription, DiagnosticsSnapshot
-├── event_buffer.cpp            Merger loop, lifecycle, watchdog, registration,
-│                               lifetime counters, RingPayloadSource
-│
-├── swing_payload_source.h      SwingPayloadSource — the pluggable window backing
-├── swing_window.h              SwingWindow — frozen analysis view
-├── swing_window.cpp
+├── source_descriptor.h/.cpp    SourceDescriptor, SyncSource, slot-count/size math
+├── event_buffer.h/.cpp         EventBuffer: libbuffer's, plus the format table by SourceId,
+│                               registerSource(SourceDescriptor), formatOf, updateSourceFormat,
+│                               captureSwingWindow, makeRingPayloadSource (RingSwingSource: the
+│                               library's ring backing plus the formats copied at the pause)
+├── swing_payload_source.h      SwingPayloadSource — the library's PayloadSource plus formatOf
+├── swing_window.h/.cpp         SwingWindow — a CaptureWindow plus formatOf and interpolateImu
+├── ram_payload_source.h, composite_payload_source.h, deferred_stitch.h
+│                               the RAM and composite backings, the deferred-lane stitch
 │
 └── tests/
-    ├── CMakeLists.txt              8 gtest targets + the benchmark
-    ├── source_ring_test.cpp        SPSC stress, overrun, seqlock correctness
-    ├── adversarial_fuzz_test.cpp   Producer/consumer race timing
-    ├── timeline_index_test.cpp     Append, read, snapshot, reset
-    ├── wait_flag_test.cpp          Timeout accuracy, wakeup latency; untimed
-    │                               wait() — immediate-return, wake-on-notify,
-    │                               and no-lost-wakeup-under-race (Apple handshake)
-    ├── event_buffer_test.cpp       End-to-end, lifecycle, multi-cycle;
-    │                               ResumeWakesParkedMerger (pause-gate park/wake)
-    ├── swing_window_test.cpp       Payload access, lifetime, freeze semantics
-    ├── watchdog_test.cpp           Stall detection, recovery
-    ├── thread_policy_test.cpp      Priority elevation, thread-local description
-    ├── latency_benchmark.cpp       Two-mode benchmark (see below)
-    └── tsan_suppressions.txt       Narrow seqlock race suppressions
+    ├── CMakeLists.txt              3 gtest targets
+    ├── source_descriptor_test.cpp  Slot count and size from a format
+    ├── swing_window_test.cpp       Payload access, lifetime, freeze semantics, IMU interpolation,
+    │                               the composite backing and the deferred stitch
+    └── event_buffer_format_test.cpp The format table: serial default and preservation, unknown ids,
+                                    the invalid-id path, id reuse, a live window's own formats
 ```
 
 One Buffer-related test lives **outside** this tree:
@@ -1446,39 +1440,16 @@ behaviour. It sits in the Analysis suite because it needs the reanalyzer.
 
 ### Running the tests
 
-The Buffer suite has **not** migrated to the shared `pp_add_test` helper — it
-predates it, keeps its own GoogleTest `FetchContent`, and uses its own
-`PINPOINT_ENABLE_*` sanitizer options rather than the repo-wide `PP_SANITIZE`.
-Both entry points below are current; see `testing_developer_guide.md` for the
-wider picture.
-
 ```bash
-# Standalone — Buffer as its own top-level project (this is what enables its tests)
-cmake -S src/Buffer -B build/buffer
-cmake --build build/buffer -j6
-ctest --test-dir build/buffer --output-on-failure
+# The library, in ../libbuffer: dev, ASan + UBSan, TSan (the presets set TSAN_OPTIONS)
+cmake --preset dev  && cmake --build build/dev  && ctest --preset dev
+cmake --preset asan && cmake --build build/asan && ctest --preset asan
+cmake --preset tsan && cmake --build build/tsan && ctest --preset tsan
 
-# Under the umbrella, alongside every other suite
+# The golf layer, under the umbrella alongside every other suite (-DPP_SANITIZE reaches it and the library)
 cmake -S tests -B build/tests
-cmake --build build/tests -j6
-ctest --test-dir build/tests --output-on-failure
-```
-
-Sanitizers use a separate build dir (the flags bake into objects), and for these
-targets the knob is `PINPOINT_ENABLE_*`, **not** `PP_SANITIZE`:
-
-```bash
-# ASAN + UBSAN (correctness)
-cmake -S src/Buffer -B build/buffer-asan \
-      -DPINPOINT_ENABLE_ASAN=ON -DPINPOINT_ENABLE_UBSAN=ON
-cmake --build build/buffer-asan -j6
-ctest --test-dir build/buffer-asan --output-on-failure
-
-# TSAN (threading) — the seqlock's deliberate benign race needs the suppressions
-cmake -S src/Buffer -B build/buffer-tsan -DPINPOINT_ENABLE_TSAN=ON
-cmake --build build/buffer-tsan -j6
-TSAN_OPTIONS="suppressions=$PWD/src/Buffer/tests/tsan_suppressions.txt" \
-    ctest --test-dir build/buffer-tsan --output-on-failure
+cmake --build build/tests -j6 --target source_descriptor_test swing_window_test event_buffer_format_test
+ctest --test-dir build/tests -R '^(source_descriptor|swing_window|event_buffer_format)_test$' --output-on-failure
 ```
 
 > On arm64 macOS, do not add `detect_leaks=1` — LSan is unsupported there and the
@@ -1491,19 +1462,20 @@ manual-run timing harness, and its targets are wall-clock assertions that would 
 flaky in CI.
 
 ```bash
-cmake -S src/Buffer -B build/buffer && cmake --build build/buffer -j6
+# in ../libbuffer, the Release build the split's G0/G6 measured
+cmake --preset release && cmake --build build/release --target latency_benchmark
 
 # Mode A: merger response latency (single source, direct ring read)
 # Target: p50 < 100µs, p99 < 500µs
-./build/buffer/tests/latency_benchmark --merger
+./build/release/tests/latency_benchmark --merger
 
 # Mode B: end-to-end latency (multi-source via Subscription)
 # Target: p50 ≈ reorder_window + 0.5 × slowest_source_interval
 # For 5ms reorder + 60Hz camera: p50 ≈ 13ms — this is by design, not a bug
-./build/buffer/tests/latency_benchmark --e2e
+./build/release/tests/latency_benchmark --e2e
 
 # Both modes
-./build/buffer/tests/latency_benchmark
+./build/release/tests/latency_benchmark
 ```
 
 ---

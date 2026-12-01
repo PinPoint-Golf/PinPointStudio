@@ -12,7 +12,9 @@
 # (cmake/PinPointQmlModule.cmake), and each target that needs its meta-object moc's it, as before.
 #
 # Qt Gui as well as Core: Analysis/swing_analysis.h holds QQuaternion. src/Buffer is exported because swing_analysis.h
-# includes the Buffer's "types.h" by name.
+# includes the Buffer's "types.h" by name, and libbuffer's include directory with it, because that types.h includes
+# <libbuffer/types.h>. It is read from the libbuffer target when the build is generated, so the order the build adds
+# this library and src/Buffer in does not matter; the library itself is not linked.
 
 if(NOT TARGET Qt6::Gui)
     find_package(Qt6 REQUIRED COMPONENTS Core Gui)
@@ -34,7 +36,8 @@ add_library(pp_vocabulary STATIC
     ${_voc}/Identity/identity.h                       # moc'd here (Q_GADGET)
 )
 set_target_properties(pp_vocabulary PROPERTIES AUTOMOC ON)
-target_include_directories(pp_vocabulary PUBLIC ${PP_RINGS_SRC}/Buffer)
+target_include_directories(pp_vocabulary PUBLIC ${PP_RINGS_SRC}/Buffer
+                           $<TARGET_PROPERTY:libbuffer,INTERFACE_INCLUDE_DIRECTORIES>)
 target_link_libraries(pp_vocabulary PUBLIC pp_platform Qt6::Core Qt6::Gui)
 
 pp_ring_settings(pp_vocabulary)

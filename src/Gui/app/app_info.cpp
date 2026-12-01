@@ -80,6 +80,8 @@ AppInfo::AppInfo(QObject *parent)
 #endif
     // Always linked: every swing document is read and written through it.
     addDep(m_dependencies, QStringLiteral("libppswing"), QStringLiteral(PP_LIBPPSWING_VERSION));
+    // Always linked: the capture ring buffer under src/Buffer.
+    addDep(m_dependencies, QStringLiteral("libbuffer"), QStringLiteral(PP_LIBBUFFER_VERSION));
 #ifdef HAVE_ESPEAK_NG
     addDep(m_dependencies, QStringLiteral("espeak-ng"), QStringLiteral(PP_ESPEAK_VERSION));
 #endif

@@ -22,21 +22,26 @@
 #include "source_ring.h"
 #include "format_descriptor.h"
 #include "swing_payload_source.h"
+
+#include <libbuffer/capture_window.h>
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <span>
 #include <vector>
 
 namespace pinpoint {
 
-// Frozen, bounded view of a time range, served by a pluggable SwingPayloadSource.
-// Backed either by a paused EventBuffer's ring (live capture/export — valid only
-// while Paused; destroy the window before resume()) or by a disk streamer (offline
-// re-analysis). The window owns its source for its whole lifetime.
-class SwingWindow {
+// Frozen, bounded view of a time range, served by a pluggable SwingPayloadSource. Backed either by a paused
+// EventBuffer's ring (live capture/export — the ring backing pins the rings and holds off resume() until the window
+// goes) or by a disk streamer (offline re-analysis). The window owns its source for its whole lifetime.
+//
+// The window itself is the library's CaptureWindow (libbuffer/capture_window.h: entries(), entriesFor(),
+// entryCount(), payloadOf() with its per-source fetch lock, validate(), bracket()). This layer adds what needs the
+// formats and the IMU sample layout (docs/design/libbuffer_split_design.md §4.2).
+class SwingWindow : public libbuffer::CaptureWindow {
 public:
     // Construct from a payload source + the frozen index slice. Public so both the
     // live factory (EventBuffer::captureSwingWindow) and the offline loader
@@ -49,74 +54,34 @@ public:
     SwingWindow(const SwingWindow&)            = delete;
     SwingWindow& operator=(const SwingWindow&) = delete;
 
+    // ⚠ formats_ points at the source the base owns, which lives on the heap, so it survives a move; the move
+    // operations carry it (trap 4 of the design note).
     SwingWindow(SwingWindow&&) noexcept;
     SwingWindow& operator=(SwingWindow&&) noexcept;
 
-    ~SwingWindow();
+    ~SwingWindow() override;
 
-    int64_t startTimestampUs() const noexcept { return start_us_; }
-    int64_t endTimestampUs()   const noexcept { return end_us_; }
-    std::chrono::microseconds duration() const noexcept {
-        return std::chrono::microseconds(end_us_ - start_us_);
-    }
-
-    std::span<const IndexEntry> entries() const noexcept {
-        return {entries_.data(), entries_.size()};
-    }
-
-    std::vector<IndexEntry> entriesFor(SourceId id) const;
-
+    // Both count a source's entries in this window (CaptureWindow::entryCount).
     size_t frameCount(SourceId camera_id) const noexcept;
     size_t imuSampleCount(SourceId imu_id) const noexcept;
 
-    // Zero-copy payload access. Valid for the window's lifetime (buffer is frozen).
-    // Returns a handle with data=nullptr if the entry is not in this window.
-    //
-    // ⚠ ONE FETCH AT A TIME PER SOURCE. A disk-backed source has one sequential reader per
-    // camera (one buffer; the MP4 decoder rewinds on a back-seek), so two threads fetching
-    // the same camera at once would corrupt its state. The fetch is serialised here, per
-    // source, so different cameras still fetch concurrently (analysis_dag_design.md §2).
-    // What the lock cannot do is keep the bytes alive: they stay valid only until the next
-    // payloadOf on that source by ANYONE — the analysis executor therefore never runs two
-    // stages that fetch the same camera at once, and each stage copies before it fans out.
-    SourceRing::ReadHandle payloadOf(const IndexEntry& e) const noexcept;
-
     const FormatDescriptor& formatOf(SourceId id) const noexcept;
 
-    // Interpolate between the two nearest ImuSample records for imu_id at target_us.
+    // Interpolate between the two nearest ImuSample records for imu_id at target_us
+    // (the pair CaptureWindow::bracket() finds: the FIRST of any entries sharing a timestamp).
     // Lerps accel/gyro linearly; slerps the quaternion along the shortest arc.
     // out_bytes must equal sizeof(ImuSample). Returns false if data is insufficient.
     bool interpolateImu(SourceId imu_id, int64_t target_us,
                         std::byte* out, size_t out_bytes) const noexcept;
 
 private:
-    // Per-source lookup index, built once at construction — deferred_sources_
-    // design.md §4.2. entriesFor(), frameCount() and interpolateImu() used to
-    // scan every entry in the window on every call, and ImuVisionFuser calls
-    // interpolateImu once per grid point per binding, so the cost was
-    // gridPoints × bindings × totalEntries. A deferred high-rate source inflates
-    // both of the terms that matter.
-    //
-    // Each lane holds this source's entries in the window's own order, which is
-    // ascending by timestamp — so a bracketing pair is a binary search rather
-    // than a scan. Held by value rather than as indices into entries_ so that
-    // entriesFor() is one copy and the search touches one contiguous run.
-    struct Lane {
-        SourceId                id;
-        std::vector<IndexEntry> entries;
-        // payloadOf's per-source fetch lock — heap-held so the lane (and the window) stay
-        // movable. Uncontended under the sequential analysis: ~20 ns a frame.
-        std::unique_ptr<std::mutex> fetch = std::make_unique<std::mutex>();
-    };
+    SwingWindow(const SwingPayloadSource* formats,
+                std::unique_ptr<const SwingPayloadSource>&& source,
+                std::vector<IndexEntry> entries,
+                int64_t start_us,
+                int64_t end_us);
 
-    // The lane for a source, or nullptr if it contributed nothing to this window.
-    const std::vector<IndexEntry>* laneFor(SourceId id) const noexcept;
-
-    std::unique_ptr<const SwingPayloadSource> source_;
-    std::vector<IndexEntry>                   entries_;
-    std::vector<Lane>                         lanes_;
-    int64_t                                   start_us_;
-    int64_t                                   end_us_;
+    const SwingPayloadSource* formats_ = nullptr;   // the object the base owns
 };
 
 } // namespace pinpoint

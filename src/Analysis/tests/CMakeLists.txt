@@ -264,10 +264,8 @@ pp_add_test(phase_segmenter_test
 # Phase segmenter + metric extractor over a synthetic swing. metric_extractor.cpp
 # carries resource-profiler instrumentation, so it pulls in the profiler core
 # (pp_profiler/pp_os_metrics/PpStatsLog) and the application log itself.
-# imu_test_stubs.cpp pulls event_buffer.h → swing_window.h (std::span) → C++20.
 pp_add_test(pipeline_test
     SOURCES pipeline_test.cpp
-            imu_test_stubs.cpp
     INCLUDE ${SRC}/Core   # pp_debug.h, and the log it now really carries
     STD 20 LINK pp_rules pp_platform)
 
@@ -310,12 +308,10 @@ pp_add_test(analysis_dag_test SOURCES analysis_dag_test.cpp)
 # Analysis → profiler bridge (analysis_profiling.{h,cpp}): feeds ctx.trace into
 # the resource-profiler scopes (Analysis.Stage.*) + the per-run AnalysisProfileLog
 # ring. Links the profiler core (pp_profiler/pp_os_metrics/PpStatsLog +
-# AnalysisProfileLog) and a PpLogStream (imu_test_stubs) — same provisioning as
-# pipeline_test; imu_test_stubs → event_buffer.h (std::span) forces C++20.
+# AnalysisProfileLog) — same provisioning as pipeline_test.
 pp_add_test(analysis_profiling_test
     SOURCES analysis_profiling_test.cpp
             ${ANALYSIS}/analysis_profiling.cpp
-            imu_test_stubs.cpp
     INCLUDE ${SRC}/Core
     STD 20 LINK pp_platform)
 
@@ -676,7 +672,8 @@ pp_add_test(orientation_refuse_test
 
 # The data-integrity check ON TOP of that refuser: which lanes may be asked the
 # parity question at all. Needs a real SwingWindow (built over RamPayloadSource,
-# no EventBuffer), so it compiles swing_window.cpp; std::span there → C++20.
+# no EventBuffer), so it compiles swing_window.cpp (its CaptureWindow base comes
+# with libbuffer, which pp_add_test links); std::span there → C++20.
 # Madgwick is header-only and no ESKF path is exercised, so no Eigen.
 pp_add_test(imu_refusion_check_test
     SOURCES imu_refusion_check_test.cpp ${SRC}/Buffer/swing_window.cpp
@@ -699,13 +696,13 @@ pp_add_test(capture_integrity_check_test
     STD 20)
 
 # --- IMU driver frame-parse + WT901BLE67 eulerToQuat override (Phase 0.3) -----
-# Exercises the REAL driver stack. imu_test_stubs.cpp supplies EventBuffer::nowMicros
-# and PpLogStream so we link neither the Buffer library nor pp_debug.cpp. The
+# Exercises the REAL driver stack: the one buffer call the driver makes
+# (EventBuffer::nowMicros, wt9011dcl_base.cpp) comes from libbuffer, which pp_add_test
+# links; pp_debug.cpp is not linked. The
 # Q_OBJECT driver classes need moc (AUTOMOC); std::span → C++20.
 find_package(Qt6 REQUIRED COMPONENTS Bluetooth)
 pp_add_test(imu_driver_frame_test
     SOURCES imu_driver_frame_test.cpp
-            imu_test_stubs.cpp
             ${SRC}/IMU/wt9011dcl_ble.cpp
             ${SRC}/IMU/ble_imu_transport.cpp
             ${SRC}/IMU/wt9011dcl_base.cpp
@@ -719,10 +716,9 @@ pp_add_test(imu_driver_frame_test
 # 0x61 frames → the REAL driver fusion (Madgwick and ESKF) → the ceremony tap → a lane → the
 # stand-tall solve → the turn check. The ESKF diverged to NaN when the sensors were handled, every
 # turn then read 0.0°; tests that hand the check a ready-made quaternion series could not see it.
-# Same driver sources and stubs as imu_driver_frame_test; the trunk headers are header-only.
+# Same driver sources as imu_driver_frame_test; the trunk headers are header-only.
 pp_add_test(trunk_turn_path_test
     SOURCES trunk_turn_path_test.cpp
-            imu_test_stubs.cpp
             ${SRC}/IMU/wt9011dcl_ble.cpp
             ${SRC}/IMU/ble_imu_transport.cpp
             ${SRC}/IMU/wt9011dcl_base.cpp
@@ -1428,7 +1424,7 @@ pp_add_test(characteristic_engine_test
 add_executable(rank_shift_report
     ${DIAG}/tests/rank_shift_report.cpp
     ${DIAG_PACK})
-target_include_directories(rank_shift_report PRIVATE ${PP_BUFFER} ${DIAG} ${SRC}/Vocabulary/Metrics ${ANALYSIS})
+target_include_directories(rank_shift_report PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${DIAG} ${SRC}/Vocabulary/Metrics ${ANALYSIS})
 target_link_libraries(rank_shift_report PRIVATE pp_rules Qt6::Core Qt6::Gui)
 target_compile_options(rank_shift_report PRIVATE -DPP_CORE_PACK_PATH="${DIAGRES}/core.json")
 pp_apply_sanitizers(rank_shift_report)
@@ -1699,7 +1695,7 @@ foreach(_wk RANGE 0 7)
     configure_file("${CMAKE_CURRENT_BINARY_DIR}/wk_case_${_wk}.cpp.in" "${CMAKE_CURRENT_BINARY_DIR}/wk_case_${_wk}.cpp" COPYONLY)
     add_library(wk_case_${_wk} OBJECT EXCLUDE_FROM_ALL "${CMAKE_CURRENT_BINARY_DIR}/wk_case_${_wk}.cpp")
     target_link_libraries(wk_case_${_wk} PRIVATE Qt6::Core Qt6::Gui)
-    target_include_directories(wk_case_${_wk} PRIVATE ${SRC} ${PP_BUFFER})
+    target_include_directories(wk_case_${_wk} PRIVATE ${SRC} ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR})
 endforeach()
 target_compile_definitions(wk_case_0 PRIVATE PP_WRITE_KEYS_FOR_TESTS PP_MIGRATION_WRITE_KEYS)   # the control: legal keys
 target_compile_definitions(wk_case_5 PRIVATE PP_WRITE_KEYS_FOR_TESTS)   # a test's key, of the wrong owner
@@ -1775,9 +1771,9 @@ add_executable(regrade_ledger
     ${SESSION_DIAG_MARKS_SOURCES}
     ${SESSION_DIAG_CATALOGUE_SOURCES}
     ${DIAG_NORM})
-target_include_directories(regrade_ledger PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
+target_include_directories(regrade_ledger PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
 pp_require_swingstore()
-target_link_libraries(regrade_ledger PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+target_link_libraries(regrade_ledger PRIVATE libbuffer pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(regrade_ledger PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_definitions(regrade_ledger PRIVATE PP_TOOL_ENTRY_DIAGNOSTICS)
 # The same file named on two lines (the swing door's sources are in both): one compile.
@@ -1835,8 +1831,8 @@ set_tests_properties(tool_entry_test PROPERTIES
 add_executable(pps_swingdoc ${PP_REPO_ROOT}/tools/swingdoc/pps_swingdoc.cpp ${PP_TOOL_ENTRY_SOURCES} ${_diag_parallel_live_sources}
     ${SRC}/Stores/recording_phase_grid.cpp)   # its entry reads a shot's phase grid (Shot::phaseGrid: PP_TOOL_ENTRY_PHASE_GRID)
 target_compile_definitions(pps_swingdoc PRIVATE PP_TOOL_ENTRY_PHASE_GRID)
-target_include_directories(pps_swingdoc PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(pps_swingdoc PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+target_include_directories(pps_swingdoc PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(pps_swingdoc PRIVATE libbuffer pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(pps_swingdoc PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 get_target_property(_pps_swingdoc_sources pps_swingdoc SOURCES)
 list(REMOVE_DUPLICATES _pps_swingdoc_sources)
@@ -1845,8 +1841,8 @@ set_property(TARGET pps_swingdoc PROPERTY SOURCES ${_pps_swingdoc_sources})
 # pps_truth — A SHOT'S MARKUP TRUTH WRITTEN THROUGH ITS SHOT (Shot::setMarkupTruth; the shot-ownership plan's phase 3,
 # audit N6): the lab scripts' one way to write truth.json / truth_dtl.json, through pp_swingdoc.set_truth.
 add_executable(pps_truth ${PP_REPO_ROOT}/tools/swingdoc/pps_truth.cpp ${PP_TOOL_ENTRY_SOURCES} ${_diag_parallel_live_sources})
-target_include_directories(pps_truth PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(pps_truth PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+target_include_directories(pps_truth PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(pps_truth PRIVATE libbuffer pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(pps_truth PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 get_target_property(_pps_truth_sources pps_truth SOURCES)
 list(REMOVE_DUPLICATES _pps_truth_sources)
@@ -1936,9 +1932,9 @@ add_executable(post_shot_bench
     ${SRC}/App/shot_source.h ${SRC}/App/session_shot_source.h ${SRC}/App/session_shot_source.cpp   # the carousel's port (5.2)
     ${SRC}/Gui/diagnostics/session_diagnostics_adapter.h ${SRC}/Gui/diagnostics/session_diagnostics_adapter.cpp
     ${SRC}/Core/post_shot_trace.h)
-target_include_directories(post_shot_bench PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${SRC}/Gui ${OpenCV_INCLUDE_DIRS})
+target_include_directories(post_shot_bench PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${SRC}/Gui ${OpenCV_INCLUDE_DIRS})
 target_compile_definitions(post_shot_bench PRIVATE PP_DIAGRES="${DIAGRES}" PP_TOOL_ENTRY_DIAGNOSTICS PP_TOOL_ENTRY_APP_DOORS)
-target_link_libraries(post_shot_bench PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml Qt6::Concurrent pinpoint_swingstore ${OpenCV_LIBS})
+target_link_libraries(post_shot_bench PRIVATE libbuffer pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml Qt6::Concurrent pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(post_shot_bench PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
 # THE VIEW TESTS OVER THE OWNERS (refactor 5.4a; build/refactor/step-5/DUTIES-5.4.md Q4, J-72): until 5.4a these made a
@@ -2042,9 +2038,9 @@ add_executable(athlete_dump
     ${SRC}/Gui/charts/session_wrist.cpp
     ${SRC}/Gui/charts/session_posture.cpp
     ${DIAG_NORM})
-target_include_directories(athlete_dump PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor
+target_include_directories(athlete_dump PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor
                                                 ${SRC}/Gui ${SRC}/Gui/charts ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(athlete_dump PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+target_link_libraries(athlete_dump PRIVATE libbuffer pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(athlete_dump PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_definitions(athlete_dump PRIVATE PP_TOOL_ENTRY_DIAGNOSTICS)
 get_target_property(_athlete_dump_sources athlete_dump SOURCES)
@@ -2068,7 +2064,7 @@ target_sources(work_ons_controller_test PRIVATE ${_woc_owner_sources})
 get_target_property(_woc_sources work_ons_controller_test SOURCES)
 list(REMOVE_DUPLICATES _woc_sources)
 set_property(TARGET work_ons_controller_test PROPERTY SOURCES ${_woc_sources})
-target_include_directories(work_ons_controller_test PRIVATE ${PP_BUFFER} ${OpenCV_INCLUDE_DIRS})
+target_include_directories(work_ons_controller_test PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(work_ons_controller_test PRIVATE Qt6::Gui pinpoint_swingstore ${OpenCV_LIBS})
 pp_add_test(parity_json_test SOURCES ${PP_REPO_ROOT}/tools/diagnostics/tests/parity_json_test.cpp ${PP_RECORDING_STORE_SOURCES}
     INCLUDE ${SRC}/LaunchMonitor ${SRC}/Core ${OpenCV_INCLUDE_DIRS}
@@ -2088,8 +2084,8 @@ set(MEASURE_DUMP_SRC
 # Recording's phase-grid reader (PP_TOOL_ENTRY_PHASE_GRID).
 set(_measure_dump_entry_sources ${PP_TOOL_ENTRY_SOURCES} ${_diag_parallel_live_sources} ${SRC}/Stores/recording_phase_grid.cpp)
 add_executable(measure_dump ${PP_REPO_ROOT}/tools/diagnostics/measure_dump.cpp ${MEASURE_DUMP_SRC} ${_measure_dump_entry_sources})
-target_include_directories(measure_dump PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(measure_dump PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+target_include_directories(measure_dump PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(measure_dump PRIVATE libbuffer pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
 target_compile_definitions(measure_dump PRIVATE PP_TOOL_ENTRY_DIAGNOSTICS PP_TOOL_ENTRY_PHASE_GRID)
 set_target_properties(measure_dump PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)   # RuleData is a QObject (step 3.2)
 get_target_property(_measure_dump_sources measure_dump SOURCES)
@@ -2241,8 +2237,8 @@ add_executable(diag_uncertainty_report
     ${PP_TOOL_ENTRY_SOURCES}   # the session's owner, through the tools' one entry (phase 3)
     ${_diag_parallel_live_sources}
     ${SRC}/Gui/diagnostics/session_diagnostics_adapter.h ${SRC}/Gui/diagnostics/session_diagnostics_adapter.cpp)
-target_include_directories(diag_uncertainty_report PRIVATE ${PP_BUFFER} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(diag_uncertainty_report PRIVATE pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
+target_include_directories(diag_uncertainty_report PRIVATE ${PP_BUFFER} ${PP_LIBBUFFER_INCLUDE_DIR} ${NORM_INC} ${SRC} ${SRC}/Core ${SRC}/LaunchMonitor ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(diag_uncertainty_report PRIVATE libbuffer pp_stores pp_domain pp_rules pp_vocabulary pp_platform Qt6::Core Qt6::Gui Qt6::Qml pinpoint_swingstore ${OpenCV_LIBS})
 set_target_properties(diag_uncertainty_report PROPERTIES AUTOMOC ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 # Optimised, because it MEASURES the re-rank cost (gate §A8.8) and an -O0 test build reads several
 # times slower than the studio's Release; the Mac Debug app's figure is quoted beside it in the report.

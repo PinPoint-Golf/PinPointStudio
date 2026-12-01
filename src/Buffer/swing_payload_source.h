@@ -22,37 +22,31 @@
 #include "source_ring.h"
 #include "format_descriptor.h"
 
+#include <libbuffer/payload_source.h>
+
 #include <cstdint>
 
 namespace pinpoint {
 
-// Pluggable backing for a SwingWindow's payload + format access. It decouples the
-// window from the live EventBuffer ring so the SAME concrete SwingWindow type can
-// be fed by either:
-//   - RingPayloadSource  — the in-RAM ring of a paused EventBuffer (live capture,
-//     export); zero-copy reads, seqlock generation validation.
-//   - SwingDiskSource    — an exported swing folder streamed from disk (offline
-//     re-analysis); one decoded frame per camera resident at a time, IMU in RAM.
+// Pluggable backing for a SwingWindow: the library's PayloadSource (payload bytes by source and sequence, and the
+// torn-read check) plus the source's format, which the library does not hold (docs/design/libbuffer_split_design.md
+// §4.2). It decouples the window from the live EventBuffer ring, so the SAME concrete SwingWindow type can be fed by
+// either:
+//   - RingSwingSource    — the paused EventBuffer's ring backing (live capture, export): zero-copy reads, seqlock
+//     generation validation, and the formats copied when it was built (event_buffer.cpp).
+//   - SwingDiskSource    — an exported swing folder streamed from disk (offline re-analysis); one decoded frame per
+//     camera resident at a time, IMU in RAM.
 //
-// The window owns its source for its whole lifetime (unique_ptr). Access is
-// read-only. The bytes returned by payloadOf() for a given source must stay valid
-// until the next payloadOf() call on that SAME source id — the analysis stages read
-// camera frames strictly one-at-a-time, so a single reusable buffer per source
-// satisfies this contract.
-class SwingPayloadSource {
+// The window owns its source for its whole lifetime (unique_ptr). Access is read-only. The bytes returned by
+// payloadOf() for a given source must stay valid until the next payloadOf() call on that SAME source id — the
+// analysis stages read camera frames strictly one-at-a-time, so a single reusable buffer per source satisfies this
+// contract.
+class SwingPayloadSource : public libbuffer::PayloadSource {
 public:
-    virtual ~SwingPayloadSource() = default;
-
-    // Payload bytes + length for (source, sequence). data == nullptr if absent.
-    virtual SourceRing::ReadHandle  payloadOf(SourceId id, uint64_t sequence) const noexcept = 0;
+    // payloadOf() and validate() are the library's (libbuffer/payload_source.h).
 
     // Format descriptor for a source (pixel format / dims / stride / rate).
     virtual const FormatDescriptor& formatOf(SourceId id) const noexcept = 0;
-
-    // Confirm a handle returned by payloadOf() was not clobbered mid-read. The ring
-    // backing checks the seqlock generation against the live ring; an on-disk /
-    // in-RAM backing is always valid (its bytes are stable).
-    virtual bool validate(SourceId id, const SourceRing::ReadHandle& h) const noexcept = 0;
 };
 
 } // namespace pinpoint

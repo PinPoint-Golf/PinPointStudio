@@ -25,55 +25,27 @@
 
 namespace pinpoint {
 
-// The resume/deregister guard (EventBuffer::swing_window_live_) is owned by the
-// ring backing (RingPayloadSource), set/cleared from its ctor/dtor — so a moved
-// window keeps the guard held until its source is finally destroyed, with no
-// special-casing here. A disk-backed source has no such guard.
+// The resume guard (EventBuffer::windowLive()) is owned by the ring backing, raised and lowered by its ctor and
+// dtor — so a moved window keeps the guard held until its source is finally destroyed, with no special-casing here.
+// A disk-backed source has no such guard.
 SwingWindow::SwingWindow(std::unique_ptr<const SwingPayloadSource> source,
                          std::vector<IndexEntry> entries,
                          int64_t start_us,
                          int64_t end_us)
-    : source_(std::move(source))
-    , entries_(std::move(entries))
-    , start_us_(start_us)
-    , end_us_(end_us)
+    : SwingWindow(source.get(), std::move(source), std::move(entries), start_us, end_us)
 {
-    // Build the per-source lookup index once (§4.2). Linear in the number of
-    // lanes, which is the device count — two cameras and a handful of IMUs —
-    // so this is cheaper than hashing and keeps each lane contiguous.
-    for (const IndexEntry& e : entries_) {
-        Lane* lane = nullptr;
-        for (Lane& l : lanes_) {
-            if (l.id == e.source_id) { lane = &l; break; }
-        }
-        if (!lane) {
-            lanes_.push_back(Lane{ e.source_id, {} });
-            lane = &lanes_.back();
-        }
-        lane->entries.push_back(e);
-    }
-
-    // ⚠ ASCENDING BY TIMESTAMP IS MADE TRUE HERE, NOT ASSUMED. Both production
-    // paths already hand us sorted entries (TimelineIndex::snapshot sorts;
-    // SwingDiskLoader stable_sorts), so this is normally a no-op over data that
-    // is already ordered — but the constructor is public, and a binary search
-    // over an unsorted lane fails silently and plausibly where the old linear
-    // scan simply worked. stable_sort because the tie order is load-bearing:
-    // interpolateImu resolves equal timestamps by first-encountered, and that
-    // is only meaningful if the encounter order is the window's own.
-    for (Lane& l : lanes_) {
-        std::stable_sort(l.entries.begin(), l.entries.end(),
-                         [](const IndexEntry& a, const IndexEntry& b) {
-                             return a.timestamp_us < b.timestamp_us;
-                         });
-    }
 }
 
-const std::vector<IndexEntry>* SwingWindow::laneFor(SourceId id) const noexcept {
-    for (const Lane& l : lanes_) {
-        if (l.id == id) return &l.entries;
-    }
-    return nullptr;
+// The raw pointer is taken before the base takes ownership (the unique_ptr is passed by reference, so no argument
+// evaluation order can move it first).
+SwingWindow::SwingWindow(const SwingPayloadSource* formats,
+                         std::unique_ptr<const SwingPayloadSource>&& source,
+                         std::vector<IndexEntry> entries,
+                         int64_t start_us,
+                         int64_t end_us)
+    : libbuffer::CaptureWindow(std::move(source), std::move(entries), start_us, end_us)
+    , formats_(formats)
+{
 }
 
 SwingWindow::~SwingWindow() = default;
@@ -82,70 +54,30 @@ SwingWindow::SwingWindow(SwingWindow&& o) noexcept = default;
 
 SwingWindow& SwingWindow::operator=(SwingWindow&& o) noexcept = default;
 
-std::vector<IndexEntry> SwingWindow::entriesFor(SourceId id) const {
-    const std::vector<IndexEntry>* lane = laneFor(id);
-    return lane ? *lane : std::vector<IndexEntry>{};
-}
-
 size_t SwingWindow::frameCount(SourceId camera_id) const noexcept {
-    const std::vector<IndexEntry>* lane = laneFor(camera_id);
-    return lane ? lane->size() : 0;
+    return entryCount(camera_id);
 }
 
 size_t SwingWindow::imuSampleCount(SourceId imu_id) const noexcept {
-    return frameCount(imu_id); // same logic — count by source
-}
-
-SourceRing::ReadHandle SwingWindow::payloadOf(const IndexEntry& e) const noexcept {
-    if (!source_) return {};
-    // Serialise the fetch per source (see the header). A source with no lane contributed
-    // nothing to this window and is passed through as before.
-    for (const Lane& l : lanes_) {
-        if (l.id == e.source_id) {
-            std::lock_guard<std::mutex> lk(*l.fetch);
-            return source_->payloadOf(e.source_id, e.source_sequence);
-        }
-    }
-    return source_->payloadOf(e.source_id, e.source_sequence);
+    return entryCount(imu_id); // same logic — count by source
 }
 
 const FormatDescriptor& SwingWindow::formatOf(SourceId id) const noexcept {
-    return source_->formatOf(id);
+    return formats_->formatOf(id);
 }
 
 bool SwingWindow::interpolateImu(SourceId imu_id, int64_t target_us,
                                   std::byte* out, size_t out_bytes) const noexcept {
     if (!out || out_bytes != sizeof(ImuSample)) return false;
 
-    // Find the nearest entry before and after target_us for this source, by
-    // binary search over that source's lane (§4.2) rather than by scanning the
-    // whole window. The lane is ascending by timestamp, guaranteed by the ctor.
-    const std::vector<IndexEntry>* lane = laneFor(imu_id);
-    if (!lane || lane->empty()) return false;
+    // The nearest entries before and after target_us in this source's lane (CaptureWindow::bracket: a binary search,
+    // and ⚠ `before` is the FIRST of any entries sharing the largest timestamp <= target, not `after - 1`, which
+    // is what the old linear scan selected and what the disk and stitched lanes' interpolation depends on).
+    const auto bracketed = bracket(imu_id, target_us);
+    if (!bracketed) return false;
 
-    // First entry strictly after the target. In a lane whose equal timestamps
-    // keep the window's own order this is also the FIRST of that timestamp's
-    // group, which is what the previous linear scan selected.
-    const auto after = std::upper_bound(
-        lane->begin(), lane->end(), target_us,
-        [](int64_t t, const IndexEntry& e) { return t < e.timestamp_us; });
-
-    // No sample after the target, or none at or before it — nothing to bracket.
-    if (after == lane->end() || after == lane->begin()) return false;
-
-    // ⚠ NOT simply `after - 1`. Among entries sharing the largest timestamp <=
-    // target the old scan kept the FIRST encountered, and `after - 1` is the
-    // LAST. Duplicate timestamps within one source should not occur on the live
-    // path (the merger enforces per-source monotonicity), but they are
-    // expressible on the disk and stitched paths, where picking the other one
-    // silently changes the interpolation.
-    const int64_t prev_ts = (after - 1)->timestamp_us;
-    const auto    at      = std::lower_bound(
-        lane->begin(), after, prev_ts,
-        [](const IndexEntry& e, int64_t t) { return e.timestamp_us < t; });
-
-    const IndexEntry* prev = &*at;
-    const IndexEntry* next = &*after;
+    const IndexEntry* prev = bracketed->before;
+    const IndexEntry* next = bracketed->after;
 
     SourceRing::ReadHandle prev_h = payloadOf(*prev);
     SourceRing::ReadHandle next_h = payloadOf(*next);
@@ -198,8 +130,8 @@ bool SwingWindow::interpolateImu(SourceId imu_id, int64_t target_us,
         o.quat_y = s0*py + s1*ny; o.quat_z = s0*pz + s1*nz;
     }
 
-    return source_->validate(imu_id, prev_h)
-        && source_->validate(imu_id, next_h);
+    return validate(imu_id, prev_h)
+        && validate(imu_id, next_h);
 }
 
 } // namespace pinpoint

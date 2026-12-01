@@ -9,7 +9,7 @@
 #  - the OpenCV files: Club/*, Ball/*, Pose/* (pp_rules_vision's ground, its own issue), Timeline/event_refine.cpp
 #    (Club/ball_anchor.h holds cv::Mat), Analysis/frame_store.cpp;
 #  - Analysis/recording_integrity.cpp and IMU/imu_vision_fuser.cpp: they call the Buffer's SwingWindow, and this
-#    library links no Buffer (tests compile Buffer files themselves, and imu_test_stubs.cpp stands in for one);
+#    library links no Buffer (tests compile Buffer files themselves, with libbuffer linked by pp_add_test);
 #  - Skeleton3d/skeleton3d_fit.cpp: compiled optimised and assert-free by a source property of the root
 #    CMakeLists.txt, and Qt-free with its own flags in skeleton3d_test, so each target keeps its own compile.
 # Resources: resource_norm_provider.cpp reads ":/diagnostics", which each executable embeds itself: a static library
