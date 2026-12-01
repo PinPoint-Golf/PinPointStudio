@@ -97,7 +97,15 @@ public:
     // After Locked or Failed: a sentence naming the folder, for the caller to report.
     QString errorString() const { return m_error; }
 
+    // TEST SEAM (shot_commands_test C24e): told, on the calling thread, of every lock() (and so every lockOrJoin() that
+    // did not join) — the folder, the wait its caller asked for, and the answer — so a test can check that a path TRIES
+    // the lock rather than waits for it, with no clock. Null in the app; a test sets it while no other lock() runs and
+    // clears it after.
+    using WaitObserver = void (*)(const QString &folder, int waitMs, Result result);
+    static void setWaitObserverForTest(WaitObserver observer);
+
 private:
+    Result  lockOnce(int waitMs);   // lock()'s body; lock() reports it to the test seam
     QString registryKey() const;
 
     QString                    m_folder;

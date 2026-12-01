@@ -153,6 +153,8 @@
 #include <cstdio>
 #include <memory>
 #include <thread>
+#include <utility>
+#include <vector>
 #include "../../Core/folder_lock.h"
 #include "../../Core/tests/isolated_stores.h"   // pinpoint::test::IsolatedStores (#187)
 #include "../../Core/tests/refused_file.h"      // pinpoint::test::RefusedFile: a save made to fail on every platform (#244)
@@ -1793,6 +1795,28 @@ static void aWriterThatThrowsIsAFailedWrite()
 // plan's phase 5, item 1; FILE-SHOT-09, R-PERS-6): reading a JSON-era shot's summary parses its document, and the summary
 // sidecar that read rebuilt is kept by the Shot — never by the repository's read itself, never while another writer
 // holds the session's lock, never once the session's archive marker is there (the archive thins it, keeping no cache).
+// C24e's record of the lock() calls this thread made on one folder (FolderLock's test seam): the wait asked, the answer.
+static std::vector<std::pair<int, FolderLock::Result>> &c24eAsked()
+{
+    static std::vector<std::pair<int, FolderLock::Result>> asked;
+    return asked;
+}
+static QString &c24eFolder()
+{
+    static QString folder;
+    return folder;
+}
+static std::thread::id &c24eThread()
+{
+    static std::thread::id id = std::this_thread::get_id();   // the test's own (GUI) thread
+    return id;
+}
+static void c24eObserve(const QString &folder, int waitMs, FolderLock::Result result)
+{
+    if (std::this_thread::get_id() == c24eThread() && QDir::cleanPath(folder) == QDir::cleanPath(c24eFolder()))
+        c24eAsked().emplace_back(waitMs, result);
+}
+
 static void sidecarsAreTheShots()
 {
     std::printf("\nC24: a JSON-era shot's summary sidecar is the Shot's, under the lock and outside the archive window\n");
@@ -1851,19 +1875,13 @@ static void sidecarsAreTheShots()
     }
     // (e) THE GUI THREAD NEVER WAITS FOR A CACHE: the Shot's own read, on its own thread, tries the session's lock once and
     // does not wait for another writer (the keep's short wait is for a worker's job only). The cache is left for the
-    // next read, which keeps it once the lock is free. Timed against the same read with the lock free (the parse costs
-    // the same both ways): a wait for the lock would add its 250 ms.
+    // next read, which keeps it once the lock is free. Checked by what the read ASKED the lock for (FolderLock's test
+    // seam), not by a clock: with another writer holding the session's lock, its one lock() on the session asks a 0 ms
+    // wait and is answered Locked.
     {
-        Shot *warm  = shotWithDocument(s, rig);
-        Shot *free_ = shotWithDocument(s, rig);
-        Shot *busy  = shotWithDocument(s, rig);
-        check(QStringLiteral("C24e three more JSON-era shots"), warm && free_ && busy);
-        if (!warm || !free_ || !busy) return;
-        (void)warm->rereadSummary();   // the parse's code and the file system warm
-        QElapsedTimer t;
-        t.start();
-        const bool freeOk = free_->rereadSummary().ok;
-        const qint64 freeMs = t.elapsed();
+        Shot *busy = shotWithDocument(s, rig);
+        check(QStringLiteral("C24e one more JSON-era shot"), busy != nullptr);
+        if (!busy) return;
         QSemaphore taken, letGo;
         std::thread other([&] {
             FolderLock lock(sessionDir);
@@ -1872,15 +1890,24 @@ static void sidecarsAreTheShots()
             letGo.acquire();
         });
         taken.acquire();
-        t.restart();
+        c24eAsked().clear();
+        c24eFolder() = sessionDir;
+        (void)c24eThread();   // fixed to this (the test's) thread before the seam is set
+        FolderLock::setWaitObserverForTest(&c24eObserve);
         const bool busyOk = busy->rereadSummary().ok;
-        const qint64 busyMs = t.elapsed();
+        FolderLock::setWaitObserverForTest(nullptr);
+        const std::vector<std::pair<int, FolderLock::Result>> asked = c24eAsked();
         const bool keptWhileHeld = QFile::exists(sidecarOf(busy));
         letGo.release();
         other.join();
-        check(QStringLiteral("C24e the Shot's read returns without waiting for another writer's lock (%1 ms held, %2 ms free)")
-                  .arg(busyMs).arg(freeMs),
-              freeOk && busyOk && busyMs < freeMs + 120);
+        QStringList askedText;
+        for (const auto &[waitMs, result] : asked)
+            askedText << QStringLiteral("%1 ms -> %2").arg(waitMs).arg(result == FolderLock::Result::Locked ? QStringLiteral("Locked")
+                                                                       : result == FolderLock::Result::Acquired ? QStringLiteral("Acquired")
+                                                                                                                 : QStringLiteral("Failed"));
+        check(QStringLiteral("C24e the Shot's read tries the held session lock once without waiting, and still reads (asked: %1)")
+                  .arg(askedText.isEmpty() ? QStringLiteral("nothing") : askedText.join(QStringLiteral(", "))),
+              busyOk && asked.size() == 1 && asked.front().first == 0 && asked.front().second == FolderLock::Result::Locked);
         check(QStringLiteral("C24e …and keeps no cache while the lock is held"), !keptWhileHeld);
         check(QStringLiteral("C24e …the next read, with the lock free, keeps it"),
               busy->rereadSummary().ok && QFile::exists(sidecarOf(busy)));

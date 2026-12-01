@@ -25,6 +25,8 @@
 #include <QMutex>
 #include <QThread>
 
+#include <atomic>
+
 namespace pinpoint {
 
 namespace {
@@ -105,7 +107,24 @@ FolderLock::Result FolderLock::lockOrJoin(int waitMs)
     return lock(waitMs);
 }
 
+namespace {
+std::atomic<FolderLock::WaitObserver> g_waitObserver{ nullptr };   // the test seam; null in the app
+}
+
+void FolderLock::setWaitObserverForTest(WaitObserver observer)
+{
+    g_waitObserver.store(observer);
+}
+
 FolderLock::Result FolderLock::lock(int waitMs)
+{
+    const Result result = lockOnce(waitMs);
+    if (const WaitObserver observe = g_waitObserver.load())
+        observe(m_folder, waitMs, result);
+    return result;
+}
+
+FolderLock::Result FolderLock::lockOnce(int waitMs)
 {
     m_holder.clear();
     m_error.clear();
