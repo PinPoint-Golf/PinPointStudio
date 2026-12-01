@@ -26,10 +26,10 @@ include(PinPointTests)   # Qt prefix, Eigen locate, sanitizers, gtest, pp_add_te
 enable_testing()
 
 # --- Buffer is special -------------------------------------------------------
-# Its tests live under src/Buffer/tests but are PROJECT_IS_TOP_LEVEL-gated and
-# need the real `pinpoint_buffer` library target. Build the library first, then
-# pull its tests in directly. (Post-migration, IMU/tests must reuse this target
+# Its tests live under src/Buffer/tests and need the real `pinpoint_buffer` library target, which links libbuffer.
+# Resolve libbuffer, build the golf layer, then pull its tests in directly. (IMU/tests must reuse this target
 # instead of add_subdirectory-ing Buffer again — see MIGRATION.md.)
+pp_require_libbuffer()
 add_subdirectory("${PP_SRC}/Buffer"       "${CMAKE_BINARY_DIR}/Buffer-lib")
 add_subdirectory("${PP_SRC}/Buffer/tests" "${CMAKE_BINARY_DIR}/Buffer")
 

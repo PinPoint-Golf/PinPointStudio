@@ -354,7 +354,7 @@ cache `FORCE`, and tests only when top-level. Three things differ from today's `
 **Studio CMake.** Resolve `libbuffer` before line 710's `add_subdirectory(src/Buffer)`, using the libwrist
 block as the pattern: `PP_LIBBUFFER_LOCAL`, sibling wins, otherwise FetchContent. Differences:
 
-- **Pin a tag (`v0.1.1` since 1 Dec 2026, §8.3), not `main`.** libwrist tracks `main` because bugs were expected during
+- **Pin a tag (`v0.1.2` since 1 Dec 2026, §8.3), not `main`.** libwrist tracks `main` because bugs were expected during
   integration. This code is stable, it sits on the capture path, and a release should be reproducible.
 - Publish `PP_LIBBUFFER_VERSION` to `app_info.cpp` so the About box shows it, as for the other sisters.
 - Add a `tests/cmake/PinPointTests.cmake` resolver matching the `PP_LIBWRIST_DIR` one, with the library's
@@ -663,11 +663,16 @@ Every build and run went through `one_at_a_time.sh` at `-j6`, with targets named
   unchanged. That last one is kept whole, not split: it tests the golf layer's `SwingWindow`, whose API did not
   change.
 - **CMake:**
-  - `cmake/PinPointLibbuffer.cmake` is the one resolver. Its order is `PP_LIBBUFFER_DIR`, then the sibling while
-    `PP_LIBBUFFER_LOCAL` is on, then GitHub at the pinned tag (`v0.1.1` since G2's second round). It passes `PP_SANITIZE` through
-    as `LIBBUFFER_SANITIZE`, and sets `PP_LIBBUFFER_VERSION` and `PP_LIBBUFFER_INCLUDE_DIR`.
-  - `src/Buffer` calls the resolver itself, so the app, the test umbrella and the G0 sweep driver all resolve the
-    library the same way.
+  - libbuffer is resolved as the other sister libraries are: inline in the root `CMakeLists.txt` (as libwrist's
+    block), and by `pp_require_libbuffer()` in `tests/cmake/PinPointTests.cmake` (as `pp_require_wrist()`), which
+    `tests/CMakeLists.txt` calls before it adds `src/Buffer`. The order is `PP_LIBBUFFER_DIR`, then the sibling
+    (while `PP_LIBBUFFER_LOCAL` is on, in the app), then GitHub at the pinned tag (`v0.1.2` since G2's third
+    round). The test umbrella turns `PP_SANITIZE`'s entries into the library's `LIBBUFFER_ENABLE_ASAN`, `_UBSAN` and `_TSAN`. Both set `PP_LIBBUFFER_VERSION`
+    and `PP_LIBBUFFER_INCLUDE_DIR`.
+  - `src/Buffer/CMakeLists.txt` is an ordinary Studio directory: it never resolves a dependency and is no longer a
+    standalone project. (The first Studio commit, `1e32af16`, had it resolve libbuffer itself through a
+    `cmake/PinPointLibbuffer.cmake` module; the owner ruled that an anomaly, and the follow-up commit made it like the
+    other sisters.) A driver that builds `src/Buffer` on its own, such as G0's sweep, must now add the library first.
   - `pinpoint_buffer` links `libbuffer` PUBLIC.
   - `pp_add_test` links `libbuffer` for every test. That covers the targets that compile `swing_window.cpp`
     directly, and the four that used the stub.
@@ -792,6 +797,25 @@ macOS, Windows and the latency job. `v0.1.1` was then tagged on `0a1f06c` and pu
   commit.
 - With all three changes together, `tests` mode passed: `cabin-PinPointStudio-20261201-140916`, pass 1 370 of 370,
   QML 44 of 44, stores unchanged.
+
+**`v0.1.2` (`e2facf8`), 1 Dec 2026: the library's CMake follows its siblings' pattern.** `v0.1.0` and `v0.1.1` stay
+as published.
+
+- **What changed.**
+  - CMake 3.16, with the `CMAKE_SOURCE_DIR` top-level test.
+  - One option per sanitizer, `LIBBUFFER_ENABLE_ASAN`, `_UBSAN` and `_TSAN`, plus `LIBBUFFER_ENABLE_COVERAGE`, in
+    place of the `LIBBUFFER_SANITIZE` list. All the instrumentation sits behind `libbuffer_build_flags`, which the
+    library and its tests link.
+  - The presets are named as libwrist's and libppcp's (`dev`, `san`, `cov`, `rel`, `release`), plus `tsan`. The
+    README and CI use the new options.
+  - The version is 0.1.2. No code in `src/` or `include/` changed except `version.h`.
+- **Checked on the Mac.** `dev`, `san` and `tsan` each passed 10 of 10.
+- **G2 for it.** CI run 46672934821 passed every job. Its macOS job was first cancelled unrun after 15 minutes in
+  GitHub's queue ("capacity constraints" on macOS arm64 runners); re-run, it passed. The tag was pushed after that.
+- **Studio.** It pins `v0.1.2` in the root `CMakeLists.txt`, `tests/cmake/PinPointTests.cmake` and
+  `LICENSEDEPS.md`. `pp_require_libbuffer()` turns `PP_SANITIZE`'s entries into the three options. The app tree
+  and the tests tree configure ("libbuffer: 0.1.2 (e2facf8, local)") and build `pinpoint_buffer`; no Studio test
+  was run.
 
 **G9** is at the owner's next bay visit, which waits for this split.
 

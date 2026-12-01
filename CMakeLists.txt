@@ -771,11 +771,61 @@ include(cmake/PinPointSwingStore.cmake)
 pp_define_swingstore(${CMAKE_CURRENT_SOURCE_DIR})
 
 # ── libbuffer — the lock-free capture ring buffer ────────────────────────────
-# github.com/PinPoint-Golf/libbuffer, MIT, the fifth sister project, pinned to a TAG (not a branch: it is on the
-# capture path and stable). src/Buffer is Studio's golf layer over it (docs/design/libbuffer_split_design.md); the
-# resolution rules are in cmake/PinPointLibbuffer.cmake (a sibling ../libbuffer wins while PP_LIBBUFFER_LOCAL is ON).
-include(cmake/PinPointLibbuffer.cmake)
-pp_resolve_libbuffer(${CMAKE_CURRENT_SOURCE_DIR})
+# github.com/PinPoint-Golf/libbuffer, MIT, a sister project. src/Buffer is Studio's golf layer over it (the formats,
+# the SwingWindow, the IMU interpolation: docs/design/libbuffer_split_design.md); pinpoint_buffer links it PUBLICLY.
+#
+# ⚠ SOURCE RESOLUTION, as libwrist's: -DPP_LIBBUFFER_DIR=<checkout>; a sibling ../libbuffer checkout while
+# PP_LIBBUFFER_LOCAL is ON (the default); otherwise GitHub at the pinned tag.
+# ⚠ PINNED TO A TAG, NOT `main`, unlike libwrist and libppswing: this code sits on the capture path and is stable, so
+# a release must be reproducible. Moving the pin is a deliberate commit. NEVER edit build/*/_deps/libbuffer-src.
+option(PP_LIBBUFFER_LOCAL "Prefer a sibling ../libbuffer checkout over GitHub" ON)
+set(PP_LIBBUFFER_DIR "" CACHE PATH "libbuffer source root to build against (overrides the sibling)")
+set(_lb_local "${CMAKE_CURRENT_SOURCE_DIR}/../libbuffer")
+if(PP_LIBBUFFER_DIR AND EXISTS "${PP_LIBBUFFER_DIR}/CMakeLists.txt")
+    get_filename_component(_lb_local "${PP_LIBBUFFER_DIR}" ABSOLUTE)
+    set(FETCHCONTENT_SOURCE_DIR_LIBBUFFER "${_lb_local}" CACHE PATH
+        "Local libbuffer checkout to build against instead of fetching" FORCE)
+    set(_lb_origin "local ${_lb_local}")
+elseif(PP_LIBBUFFER_LOCAL AND EXISTS "${_lb_local}/CMakeLists.txt")
+    get_filename_component(_lb_local "${_lb_local}" ABSOLUTE)
+    set(FETCHCONTENT_SOURCE_DIR_LIBBUFFER "${_lb_local}" CACHE PATH
+        "Local libbuffer checkout to build against instead of fetching" FORCE)
+    set(_lb_origin "local ${_lb_local}")
+else()
+    # Cleared, not merely unset: a stale cached path would make -DPP_LIBBUFFER_LOCAL=OFF a silent no-op.
+    unset(FETCHCONTENT_SOURCE_DIR_LIBBUFFER CACHE)
+    unset(_lb_local)
+    set(_lb_origin "github v0.1.2")
+endif()
+FetchContent_Declare(
+  libbuffer
+  GIT_REPOSITORY https://github.com/PinPoint-Golf/libbuffer.git
+  GIT_TAG        v0.1.2
+  GIT_SHALLOW    TRUE
+  EXCLUDE_FROM_ALL
+)
+FetchContent_MakeAvailable(libbuffer)
+# "Which libbuffer built this?" is answered in the About box, as for the other sisters.
+file(STRINGS "${libbuffer_SOURCE_DIR}/include/libbuffer/version.h" _lb_ver_line REGEX "#define LIBBUFFER_VERSION +\"")
+string(REGEX REPLACE ".*\"([^\"]+)\".*" "\\1" PP_LIBBUFFER_VERSION "${_lb_ver_line}")
+execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY "${libbuffer_SOURCE_DIR}"
+                OUTPUT_VARIABLE _lb_sha OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+execute_process(COMMAND git status --porcelain WORKING_DIRECTORY "${libbuffer_SOURCE_DIR}"
+                OUTPUT_VARIABLE _lb_dirty OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(_lb_sha)
+    if(_lb_dirty)
+        string(APPEND _lb_sha "-dirty")
+    endif()
+    if(_lb_local)
+        string(APPEND PP_LIBBUFFER_VERSION " (${_lb_sha}, local)")
+    else()
+        string(APPEND PP_LIBBUFFER_VERSION " (${_lb_sha})")
+    endif()
+endif()
+# The library's include/, for a target that sees src/Buffer's types.h (it includes <libbuffer/types.h>) without
+# linking pinpoint_buffer.
+set(PP_LIBBUFFER_INCLUDE_DIR "${libbuffer_SOURCE_DIR}/include")
+message(STATUS "libbuffer: ${PP_LIBBUFFER_VERSION} — ${_lb_origin}")
 
 # The golf layer over it: the formats, the SwingWindow, the IMU interpolation — pinpoint_buffer links libbuffer.
 add_subdirectory(src/Buffer)

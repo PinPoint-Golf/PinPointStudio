@@ -186,7 +186,7 @@ Two gotchas that have each cost an afternoon:
 
 - **The Buffer suite follows this knob through libbuffer.** `-DPP_SANITIZE` reaches
   `pinpoint_buffer` and its three suites, and is passed to libbuffer as
-  `LIBBUFFER_SANITIZE` (`cmake/PinPointLibbuffer.cmake`), so the ring code a TSan run
+  `LIBBUFFER_SANITIZE` (`pp_require_libbuffer()` in `tests/cmake/PinPointTests.cmake`), so the ring code a TSan run
   exercises is instrumented. (Before the split the Buffer kept its own
   `PINPOINT_ENABLE_*` options, and an umbrella TSan run never instrumented the ring.)
   The library's own suites run under its `asan` and `tsan` presets.

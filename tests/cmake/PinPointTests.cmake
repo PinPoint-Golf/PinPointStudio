@@ -160,6 +160,79 @@ function(pp_require_wrist)
     FetchContent_MakeAvailable(wrist)
 endfunction()
 
+# --- libbuffer (defines the `libbuffer` target) --------------------------------
+# The capture ring buffer under src/Buffer's golf layer (docs/design/libbuffer_split_design.md). Resolution order
+# mirrors the app's root CMakeLists.txt, as pp_require_wrist's does: explicit -DPP_LIBBUFFER_DIR; a sibling
+# ../libbuffer checkout; any app build's FetchContent copy (build/*/_deps/libbuffer-src); else GitHub at the app's
+# pinned tag. tests/CMakeLists.txt calls it before it adds src/Buffer. Leaves PP_LIBBUFFER_INCLUDE_DIR (for a target
+# that sees types.h without linking pinpoint_buffer) and PP_LIBBUFFER_VERSION (pp_deps.h), as CACHE INTERNAL.
+set(PP_LIBBUFFER_DIR "" CACHE PATH "libbuffer source root (dir containing CMakeLists.txt)")
+function(pp_require_libbuffer)
+    if(TARGET libbuffer)
+        return()
+    endif()
+
+    set(_lb_src "")
+    if(PP_LIBBUFFER_DIR AND EXISTS "${PP_LIBBUFFER_DIR}/CMakeLists.txt")
+        set(_lb_src "${PP_LIBBUFFER_DIR}")
+    elseif(EXISTS "${PP_REPO_ROOT}/../libbuffer/CMakeLists.txt")
+        get_filename_component(_lb_src "${PP_REPO_ROOT}/../libbuffer" ABSOLUTE)
+    else()
+        file(GLOB _cand "${PP_REPO_ROOT}/build/*/_deps/libbuffer-src")
+        foreach(_c ${_cand})
+            if(EXISTS "${_c}/CMakeLists.txt")
+                set(_lb_src "${_c}")
+                break()
+            endif()
+        endforeach()
+    endif()
+
+    if(_lb_src)
+        message(STATUS "PinPointTests: libbuffer from ${_lb_src}")
+        set(FETCHCONTENT_SOURCE_DIR_LIBBUFFER "${_lb_src}" CACHE PATH "" FORCE)
+    else()
+        # Cleared, as libwrist's: a build dir that once found a local source would keep using a moved path.
+        unset(FETCHCONTENT_SOURCE_DIR_LIBBUFFER CACHE)
+        message(STATUS "PinPointTests: libbuffer not found locally — fetching v0.1.2")
+    endif()
+
+    # Embedded, the library builds no tests, no -Werror and no install rules. Under PP_SANITIZE the ring code is
+    # instrumented too (trap 6 of the design note): each sanitizer in the list turns on the library's own option.
+    set(_lb_asan OFF)
+    set(_lb_ubsan OFF)
+    set(_lb_tsan OFF)
+    if("address" IN_LIST PP_SANITIZE)
+        set(_lb_asan ON)
+    endif()
+    if("undefined" IN_LIST PP_SANITIZE)
+        set(_lb_ubsan ON)
+    endif()
+    if("thread" IN_LIST PP_SANITIZE)
+        set(_lb_tsan ON)
+    endif()
+    set(LIBBUFFER_ENABLE_ASAN  ${_lb_asan}  CACHE BOOL "" FORCE)
+    set(LIBBUFFER_ENABLE_UBSAN ${_lb_ubsan} CACHE BOOL "" FORCE)
+    set(LIBBUFFER_ENABLE_TSAN  ${_lb_tsan}  CACHE BOOL "" FORCE)
+
+    include(FetchContent)
+    FetchContent_Declare(libbuffer
+        GIT_REPOSITORY https://github.com/PinPoint-Golf/libbuffer.git
+        GIT_TAG        v0.1.2
+        GIT_SHALLOW    TRUE
+        EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(libbuffer)
+
+    file(STRINGS "${libbuffer_SOURCE_DIR}/include/libbuffer/version.h" _lb_ver_line REGEX "#define LIBBUFFER_VERSION +\"")
+    string(REGEX REPLACE ".*\"([^\"]+)\".*" "\\1" _lb_version "${_lb_ver_line}")
+    execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY "${libbuffer_SOURCE_DIR}"
+                    OUTPUT_VARIABLE _lb_sha OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(_lb_sha)
+        string(APPEND _lb_version " (${_lb_sha})")
+    endif()
+    set(PP_LIBBUFFER_VERSION "${_lb_version}" CACHE INTERNAL "libbuffer version, for pp_deps.h")
+    set(PP_LIBBUFFER_INCLUDE_DIR "${libbuffer_SOURCE_DIR}/include" CACHE INTERNAL "libbuffer's include directory")
+endfunction()
+
 # --- libppswing + pinpoint_swingstore (lazy) -----------------------------------
 # The swing-document store (cmake/PinPointSwingStore.cmake): every suite that compiles a document
 # reader or writer — swing_doc_*.cpp, measure_sample.cpp, markup_truth.cpp, the replay and re-analysis

@@ -1403,8 +1403,8 @@ Names in this guide are Studio's (`pinpoint::`); the buffer's own types are libb
                                 tsan_suppressions.txt; and the no_host_names check
 
 src/Buffer/                     Studio's golf layer (GPL)
-├── CMakeLists.txt              pinpoint_buffer: links libbuffer PUBLICLY; resolves it through
-│                               cmake/PinPointLibbuffer.cmake; tests only when PROJECT_IS_TOP_LEVEL
+├── CMakeLists.txt              pinpoint_buffer: links libbuffer PUBLICLY (resolved by the root
+│                               CMakeLists.txt or the test umbrella, as the other sister libraries are)
 ├── types.h                     DeviceKind (incl. Marker_App), PixelFormat; the library's ids by `using`
 ├── source_ring.h               forwarding header (SourceRing, SourceStats)
 ├── device_clock_mapper.h       forwarding header (DeviceClockMapper, DeviceClockStats, ClockMapMethod)
