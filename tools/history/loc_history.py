@@ -167,7 +167,7 @@ def bug_counts(repos, days):
     for repo in repos:
         try:
             out = subprocess.run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "5000",
-                                  "--json", "createdAt,closedAt,labels"],
+                                  "--json", "createdAt,closedAt,issueType,labels"],
                                  capture_output=True, text=True, check=True).stdout
         except (OSError, subprocess.CalledProcessError) as e:
             print(f"open bugs left off: gh issue list -R {repo} failed ({getattr(e, 'stderr', '') or e})".strip(), file=sys.stderr)
@@ -176,7 +176,9 @@ def bug_counts(repos, days):
         for it in json.loads(out):
             opened = dt.date.fromisoformat(it["createdAt"][:10])
             closed = dt.date.fromisoformat(it["closedAt"][:10]) if it.get("closedAt") else None
-            if any(l["name"] == "bug" for l in it["labels"]):
+            itype = (it.get("issueType") or {}).get("name")
+            is_bug = (itype == "Bug") if itype else any(l["name"] == "bug" for l in it["labels"])
+            if is_bug:
                 rows.append((opened, closed))
     if not rows:
         return None, None

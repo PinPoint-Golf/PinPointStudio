@@ -75,7 +75,7 @@ def read_issues(repo=REPO):
     ids on the issue's `Requirement:` lines."""
     try:
         out = subprocess.run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "5000",
-                              "--json", "number,state,title,labels,body"],
+                              "--json", "number,state,title,issueType,labels,body"],
                              capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
@@ -86,8 +86,10 @@ def read_issues(repo=REPO):
             if re.match(r"^\W*Requirements?:", line):
                 reqs.update(REQ_ID.findall(line))
         labels = [l["name"] for l in it["labels"]]
-        issues[it["number"]] = dict(state=it["state"], title=it["title"], labels=labels, bug="bug" in labels,
-                                    reqs=reqs)
+        issue_type = (it.get("issueType") or {}).get("name")
+        is_bug = (issue_type == "Bug") if issue_type else ("bug" in labels)
+        issues[it["number"]] = dict(state=it["state"], title=it["title"], labels=labels, issue_type=issue_type,
+                                    bug=is_bug, reqs=reqs)
     return issues
 
 
