@@ -3,7 +3,7 @@
 
 Walks `git log --numstat` in every repo of a preset, keeps a running line count per
 category (product / tests / docs / tools), and draws the cumulative curves with a
-smoothed weekly growth rate underneath. Release tags are marked on the axis, so a
+weekly net product bar chart underneath. Release tags are marked on the axis, so a
 plateau before a release (or its absence) is easy to see.
 
     python3 tools/history/loc_history.py                           # PinPoint -> build/history/loc_history.png
@@ -11,7 +11,7 @@ plateau before a release (or its absence) is easy to see.
     python3 tools/history/loc_history.py --open                    # ... and open it
     python3 tools/history/loc_history.py --csv out.csv             # also dump the daily series
 
-Needs numpy, scipy and matplotlib. Repos are found next to the PinPointStudio
+Needs numpy and matplotlib. Repos are found next to the PinPointStudio
 checkout (override with --projects). A preset is a dict in PRESETS: add one to chart
 another project.
 
@@ -48,7 +48,6 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
 
 CODE_EXT = {".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".mm", ".m", ".qml", ".swift",
             ".metal", ".glsl", ".frag", ".vert", ".cmake"}
@@ -339,11 +338,14 @@ def main():
                 extra = [] if bugs is None else ["" if np.isnan(v[i]) else int(v[i]) for v in (bugs, closed_bugs)]
                 w.writerow([d.isoformat(), *(round(cum[c][i] * 1000) for c in cats), *extra])
 
-    # Growth rate: Gaussian-smoothed daily net product lines, normalised at the
-    # edges so the last days are not pulled toward zero.
-    rate = np.maximum(daily["product"], 0)
-    norm = gaussian_filter1d(np.ones(len(days)), sigma, mode="constant")
-    weekly = gaussian_filter1d(rate, sigma, mode="constant") / norm * 7 / 1000
+    # Growth rate: net product lines per calendar week (Monday–Sunday), in thousands.
+    week_totals = defaultdict(float)
+    for d, val in zip(days, daily["product"]):
+        mon = d - dt.timedelta(days=d.weekday())
+        week_totals[mon] += val / 1000.0
+    week_starts = sorted(week_totals)
+    week_vals = np.array([week_totals[w] for w in week_starts])
+    partial_last = bool(week_starts) and (end.weekday() < 6)
 
     # Release tags.
     tags = []
@@ -413,18 +415,32 @@ def main():
         if axl is not None:
             draw_bugs_by_label(axl, ready[2], ready[3])
 
-    ax2.fill_between(x, weekly, color="#d3dff7")
-    solid = len(days) - int(sigma)
-    ax2.plot(x[:solid + 1], weekly[:solid + 1], color="#3a52a8", lw=2.4)
-    ax2.plot(x[solid:], weekly[solid:], color="#3a52a8", lw=2.4, ls="--")
+    wx = np.array([mdates.date2num(w) + 3.5 for w in week_starts])
+    bar_w = 5.4 if len(week_starts) <= 80 else 6.4
+    edge_lw = 0.8 if len(week_starts) <= 80 else 0.0
+    for idx, (bx, bv) in enumerate(zip(wx, week_vals)):
+        is_partial = partial_last and idx == len(wx) - 1
+        if bv >= 0:
+            fc = "#e4ecfc" if is_partial else "#c6d5f5"
+            ec = "#7f9ee0"
+        else:
+            fc = "#f6e5df" if is_partial else "#ecd0c7"
+            ec = "#c8754a"
+        ax2.bar(bx, bv, width=bar_w, color=fc, edgecolor=ec, linewidth=edge_lw,
+                linestyle="--" if is_partial else "-", zorder=3)
     if cfg["since"]:
         since = days.index(dt.date.fromisoformat(cfg["since"]))
-        avg = np.maximum(daily["product"][since:], 0).sum() / ((len(days) - since) / 7) / 1000
-        ax2.axhline(avg, color="#777", ls="--", lw=1)
-        ax2.text(x[0] + 2, avg + 0.8, f"average since {cfg['since_label']}: {avg:.0f}k / week", color="#777", fontsize=9)
+        avg = daily["product"][since:].sum() / ((len(days) - since) / 7) / 1000
+        ax2.axhline(avg, color="#777", ls="--", lw=1, zorder=4)
+        ax2.text(x[0] + 2, avg + max(week_vals.max(), 1.0) * 0.04,
+                 f"average since {cfg['since_label']}: {avg:.0f}k / week", color="#777", fontsize=9)
+    if week_vals.min() < 0:
+        ax2.axhline(0, color="#aaa", lw=0.9, zorder=4)
+    ymin = min(0.0, float(week_vals.min()) * 1.15)
+    ymax = max(float(week_vals.max()) * 1.15, 5.0)
     ax2.set_ylabel("k lines / week")
-    ax2.set_ylim(0, weekly.max() * 1.1)
-    ax2.set_title("Product growth", loc="left", fontsize=11)
+    ax2.set_ylim(ymin, ymax)
+    ax2.set_title("Product growth (net lines per week)", loc="left", fontsize=11)
 
     # Bugs: open and the running total closed, on their own time axis because the record is
     # only weeks long. Each line is named at its last value.
@@ -453,8 +469,8 @@ def main():
             last_label_x = xd
             for a in (ax, ax2):
                 a.axvline(xd, color=RED, lw=0.9, ls=":", alpha=0.45)
-            ax2.plot(xd, 0, "D", color=RED, ms=7, clip_on=False, zorder=6)
-            ax2.annotate(re.sub(r"^v0\.1-", "", name.lower()), (xd, 0), xytext=(0, -26 - drop), textcoords="offset points",
+            ax2.plot(xd, ymin, "D", color=RED, ms=7, clip_on=False, zorder=6)
+            ax2.annotate(re.sub(r"^v0\.1-", "", name.lower()), (xd, ymin), xytext=(0, -26 - drop), textcoords="offset points",
                          ha="center", fontsize=8.5, fontweight="bold", color=RED)
             if axb is not None and xd >= first_bug:
                 axb.axvline(xd, color=RED, lw=0.9, ls=":", alpha=0.45)
@@ -463,9 +479,9 @@ def main():
         elif cfg["minor"] == "line":
             for a in (ax, ax2):
                 a.axvline(xd, color=RED, lw=0.9, ls=":", alpha=0.45)
-            ax2.plot(xd, 0, "D", color=RED, ms=7, clip_on=False, zorder=6)
+            ax2.plot(xd, ymin, "D", color=RED, ms=7, clip_on=False, zorder=6)
         else:
-            ax2.plot(xd, 0, "|", color=RED, ms=7, mew=1, clip_on=False, zorder=6)
+            ax2.plot(xd, ymin, "|", color=RED, ms=7, mew=1, clip_on=False, zorder=6)
     ax.plot([], [], ":", color=RED, label="Release (named); alphas / RCs ticked")
     ax.legend(loc="upper left", frameon=False, fontsize=10)
 
@@ -484,8 +500,8 @@ def main():
     fig.text(0.01, 0.005, f"Daily net lines on {', '.join(f'{r} ({ref})' for r, ref in cfg['repos'])}, {start:%-d %b %Y} – {end:%-d %b %Y}. "
              f"Excludes {', '.join(sorted(cfg['skip'] - {'node_modules'}))}/, test data and CSV/JSON.\n"
              f"Tests = anything under {'/, '.join(sorted(cfg['test_dirs'], key=str.lower))}/. "
-             f"Growth rate is a Gaussian-smoothed daily rate (σ = {sigma:g} days)."
-             + (f" Bugs: issues labelled bug on GitHub ({', '.join(cfg['issues'])}), counted at the end of each day." if bugs is not None else "")
+             f"Growth panel shows net product lines per calendar week (Monday–Sunday; current partial week dashed)."
+             + (f" Bugs: GitHub issues of type Bug ({', '.join(cfg['issues'])}), counted at the end of each day." if bugs is not None else "")
              + ("\nReadiness: governance/artefacts/requirements.md with the live issues; a row is blocked when an open bug cites it "
                 "(in its status or evidence, or by a Requirement: line). Detail: python3 tools/method/make_rtm.py." if ready is not None else ""),
              fontsize=8, color="#666")
