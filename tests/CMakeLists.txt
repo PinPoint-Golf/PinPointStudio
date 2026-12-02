@@ -30,7 +30,7 @@ enable_testing()
 # Resolve libbuffer, build the golf layer, then pull its tests in directly. (IMU/tests must reuse this target
 # instead of add_subdirectory-ing Buffer again — see MIGRATION.md.)
 pp_require_libbuffer()
-add_subdirectory("${PP_SRC}/Buffer"       "${CMAKE_BINARY_DIR}/Buffer-lib")
+add_subdirectory("${PP_REPO_ROOT}/cmake/buffer" "${CMAKE_BINARY_DIR}/Buffer-lib")
 add_subdirectory("${PP_SRC}/Buffer/tests" "${CMAKE_BINARY_DIR}/Buffer")
 
 # --- The remaining standalone suites -----------------------------------------

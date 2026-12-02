@@ -101,7 +101,7 @@ include(PinPointTests)        # Qt prefix, Eigen locate, sanitizers, gtest, pp_a
 enable_testing()
 
 # Buffer is special — see below.
-add_subdirectory("${PP_SRC}/Buffer"       "${CMAKE_BINARY_DIR}/Buffer-lib")
+add_subdirectory("${PP_REPO_ROOT}/cmake/buffer" "${CMAKE_BINARY_DIR}/Buffer-lib")
 add_subdirectory("${PP_SRC}/Buffer/tests" "${CMAKE_BINARY_DIR}/Buffer")
 
 foreach(suite Analysis Audio Core Gui IMU LaunchMonitor Pose Update)

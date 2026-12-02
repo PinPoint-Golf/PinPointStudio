@@ -790,7 +790,8 @@ endif()
 # there.  Lift both together.
 if(NOT MSVC)
     if(NOT TARGET pinpoint_buffer)
-        add_subdirectory(${PP_SRC}/Buffer ${CMAKE_BINARY_DIR}/Buffer-lib EXCLUDE_FROM_ALL)
+        pp_require_libbuffer()   # the golf layer links libbuffer; a standalone configure of this suite resolves it here
+        add_subdirectory(${PP_REPO_ROOT}/cmake/buffer ${CMAKE_BINARY_DIR}/Buffer-lib EXCLUDE_FROM_ALL)
     endif()
     find_package(Qt6 REQUIRED COMPONENTS Test)
 

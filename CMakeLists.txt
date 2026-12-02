@@ -828,7 +828,7 @@ set(PP_LIBBUFFER_INCLUDE_DIR "${libbuffer_SOURCE_DIR}/include")
 message(STATUS "libbuffer: ${PP_LIBBUFFER_VERSION} — ${_lb_origin}")
 
 # The golf layer over it: the formats, the SwingWindow, the IMU interpolation — pinpoint_buffer links libbuffer.
-add_subdirectory(src/Buffer)
+add_subdirectory(cmake/buffer)
 
 # The ring libraries (cmake/PinPointRings.cmake, cmake/rings/<name>/): defined below, once the app's debug level and
 # profiler tiers are known, since the libraries' sources are compiled with them (PP_RING_DEFINITIONS).

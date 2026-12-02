@@ -669,10 +669,12 @@ Every build and run went through `one_at_a_time.sh` at `-j6`, with targets named
     (while `PP_LIBBUFFER_LOCAL` is on, in the app), then GitHub at the pinned tag (`v0.1.2` since G2's third
     round). The test umbrella turns `PP_SANITIZE`'s entries into the library's `LIBBUFFER_ENABLE_ASAN`, `_UBSAN` and `_TSAN`. Both set `PP_LIBBUFFER_VERSION`
     and `PP_LIBBUFFER_INCLUDE_DIR`.
-  - `src/Buffer/CMakeLists.txt` is an ordinary Studio directory: it never resolves a dependency and is no longer a
-    standalone project. (The first Studio commit, `1e32af16`, had it resolve libbuffer itself through a
-    `cmake/PinPointLibbuffer.cmake` module; the owner ruled that an anomaly, and the follow-up commit made it like the
-    other sisters.) A driver that builds `src/Buffer` on its own, such as G0's sweep, must now add the library first.
+  - `pinpoint_buffer`'s build file is `cmake/buffer/CMakeLists.txt`, beside the other in-tree libraries
+    (`cmake/swingstore`, `cmake/rings/<name>`); its sources stay in `src/Buffer`. It never resolves a dependency and is
+    not a standalone project. (The first Studio commit, `1e32af16`, had `src/Buffer/CMakeLists.txt` resolve libbuffer
+    itself through a `cmake/PinPointLibbuffer.cmake` module; the owner ruled that an anomaly, and the follow-ups made it
+    like the other sisters and moved the file out of `src/`.) A driver that builds the golf layer on its own, such as
+    G0's sweep, must add the library first.
   - `pinpoint_buffer` links `libbuffer` PUBLIC.
   - `pp_add_test` links `libbuffer` for every test. That covers the targets that compile `swing_window.cpp`
     directly, and the four that used the stub.
