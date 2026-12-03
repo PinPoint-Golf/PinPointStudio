@@ -1,6 +1,6 @@
 # PinPoint Studio use cases
 
-**Version 1.2, 26 Nov 2026; version 1.0 approved by the Product Owner on 26 Nov 2026**[^approved]. It organises the requirements ([`requirements.md`](requirements.md), v1.2) into epics and use cases; it adds no requirement and changes none. The steps it found uncovered are now requirements of their own, named where they occur[^gaps].
+**Version 1.3, 3 Dec 2026; version 1.0 approved by the Product Owner on 26 Nov 2026**[^approved]. It organises the requirements ([`requirements.md`](requirements.md), v1.3) into epics and use cases; it adds no requirement and changes none. The steps it found uncovered are now requirements of their own, named where they occur[^gaps].
 
 | Document control | Value |
 |---|---|
@@ -10,7 +10,7 @@
 | **Traced by** | [`uc-map.csv`](uc-map.csv), beside this page: one row per requirement, with the use cases it is a step of, a path of, or a constraint on.[^home] |
 | **How it changes** | As the requirements do (`requirements.md`, "How a requirement changes"): proposed, approved by the Product Owner, and recorded in this page's change log. A use case that needs a step no requirement covers names the gap and its proposed requirement in the same change (proposed, for the Product Owner) |
 | **Ids** | `EP-n` for an epic and `UC-n` for a use case, numbered once and never reused; a use case keeps its id if it moves to another epic. `UCG-n` numbers a step no requirement covers, fixed once and never reused, so a gap keeps its id when others are added or struck |
-| **Status of this page** | v1.2, 26 Nov 2026: 9 epics, 45 use cases, 202 main-path steps, 69 alternative or failure paths (43 of them could lose a shot, a setting or other work, or misfile it). 278 of the 278 requirements map to a use case; 0 steps and paths have no requirement. Of the 19 gaps the use cases found, 18 are now requirements and 1 is struck |
+| **Status of this page** | v1.3, 3 Dec 2026: 9 epics, 45 use cases, 203 main-path steps, 69 alternative or failure paths (43 of them could lose a shot, a setting or other work, or misfile it). 279 of the 279 requirements map to a use case; 0 steps and paths have no requirement. Of the 19 gaps the use cases found, 18 are now requirements and 1 is struck |
 
 ## How to read a use case
 
@@ -37,7 +37,7 @@ Each step's sentence traces to the requirements in its row. A requirement marked
 | Epic | What the golfer or coach gets | Use cases | Requirements |
 |---|---|---|---|
 | [EP-1 Getting the app and keeping it current](#ep-1-getting-the-app-and-keeping-it-current) | The studio owner installs the app on the studio's computers and keeps it up to date, without ever losing a session or a golfer's history to an update. | UC-1, UC-2, UC-3 | 24 |
-| [EP-2 Setting up the studio and its devices](#ep-2-setting-up-the-studio-and-its-devices) | The studio owner connects the cameras, phones, sensors and launch monitor, calibrates them once for the bay, and sets the app up the way the studio works, so each session can start in minutes. | UC-4, UC-5, UC-6, UC-7, UC-8, UC-9, UC-10 | 51 |
+| [EP-2 Setting up the studio and its devices](#ep-2-setting-up-the-studio-and-its-devices) | The studio owner connects the cameras, phones, sensors and launch monitor, runs the Rig Setup Wizard and calibrates once for the bay, and sets the app up the way the studio works, so each session can start straight to Ready. | UC-4, UC-5, UC-6, UC-7, UC-8, UC-9, UC-10 | 52 |
 | [EP-3 Capturing a session of shots](#ep-3-capturing-a-session-of-shots) | The golfer hits balls at their own pace, hands on the club, and every swing is kept as one shot with everything every device saw, ready for the next swing at once. | UC-11, UC-12, UC-13, UC-14, UC-15, UC-16, UC-17, UC-18 | 68 |
 | [EP-4 Reviewing a shot](#ep-4-reviewing-a-shot) | The golfer or coach looks back at a shot: sees it from every camera, reads what the app measured and how far to trust it, and asks what happened on it and how it compares. | UC-19, UC-20, UC-21, UC-22, UC-23, UC-39 | 78 |
 | [EP-5 Seeing a session's diagnosis and what to work on](#ep-5-seeing-a-sessions-diagnosis-and-what-to-work-on) | After or during a session the golfer and coach see what the session showed: the faults and their likely causes, the evidence, what went well, and the few things to work on. | UC-24, UC-25, UC-26 | 35 |
@@ -132,9 +132,9 @@ Where it stands: 3 requirements: 2 partial; 1 planned.
 
 ## EP-2 Setting up the studio and its devices
 
-The studio owner connects the cameras, phones, sensors and launch monitor, calibrates them once for the bay, and sets the app up the way the studio works, so each session can start in minutes.
+The studio owner connects the cameras, phones, sensors and launch monitor, runs the Rig Setup Wizard and calibrates once for the bay, and sets the app up the way the studio works, so each session can start straight to Ready.
 
-Where it stands: 51 requirements: 9 done; 26 partial; 12 planned; 4 proposed.
+Where it stands: 52 requirements: 9 done; 26 partial; 13 planned; 4 proposed.
 
 ### UC-4 Connect and frame the cameras
 
@@ -234,22 +234,23 @@ Where it stands: 7 requirements: 6 partial; 1 proposed.
 | The calibration stops being valid (a lost link, a re-link, a move to another body segment)[^c5] | The app clears it and tells the golfer. | REQ-DEV-12 (proposed) | could lose a setting |
 | The evidence cannot be saved | The golfer is told. | REQ-REL-5 | could lose other work |
 
-### UC-8 Calibrate the cameras for the bay
+### UC-8 Set up and calibrate the bay rig
 
 | Actor | Goal | Trigger |
 |---|---|---|
-| Studio owner | Cameras calibrated once per bay, so 3-D readings are measured rather than estimated. | A new bay, or a camera moved. |
+| Studio owner | Fixed bay configured and cameras calibrated once per bay, remembered for every later session so 3-D readings are measured and session start skips fixed-bay steps. | A new bay, first set-up, or a camera/device moved. |
 
-Where it stands: 7 requirements: 1 done; 1 partial; 4 planned; 1 proposed.
+Where it stands: 8 requirements: 1 done; 1 partial; 5 planned; 1 proposed.
 
 **Main path**
 
 | # | Step | Covered by |
 |---|---|---|
-| 1 | The studio owner calibrates every camera in one routine with an alignment stick, a sheet of paper and a ball. | REQ-DEV-15 |
-| 2 | The app keeps the bay's calibration and set-up, and loads it for the next session. | REQ-DEV-17 |
-| 3 | Each session, the app checks quickly that the calibration still holds. | REQ-DEV-16 |
-| 4 | Every change to the bay's set-up is saved. | REQ-DEV-20 |
+| 1 | The studio owner runs the guided Rig Setup Wizard once for the bay (fixed cameras, crops and framing, hitting area, launch monitor and trigger) and saves it for every later session. | REQ-DEV-31 |
+| 2 | The studio owner calibrates every camera in one routine with an alignment stick, a sheet of paper and a ball. | REQ-DEV-15 |
+| 3 | The app keeps the bay's calibration and set-up, and loads it for the next session. | REQ-DEV-17 |
+| 4 | Each session, the app checks quickly that the calibration still holds. | REQ-DEV-16 |
+| 5 | Every change to the bay's set-up is saved. | REQ-DEV-20 |
 
 **Alternative and failure paths**
 
@@ -308,7 +309,7 @@ Where it stands: 2 requirements: 2 done.
 
 The golfer hits balls at their own pace, hands on the club, and every swing is kept as one shot with everything every device saw, ready for the next swing at once.
 
-Where it stands: 68 requirements: 11 done; 36 partial; 11 planned; 8 proposed; 2 won't have.
+Where it stands: 68 requirements: 11 done; 36 partial; 12 planned; 7 proposed; 2 won't have.
 
 ### UC-11 Start a session
 
@@ -316,7 +317,7 @@ Where it stands: 68 requirements: 11 done; 36 partial; 11 planned; 8 proposed; 2
 |---|---|---|
 | Golfer | Capturing, for the right golfer, with the right club, in under two minutes. | The golfer, or the coach for a pupil, starts a practice or a lesson. |
 
-Where it stands: 17 requirements: 6 done; 6 partial; 1 planned; 4 proposed.
+Where it stands: 17 requirements: 6 done; 6 partial; 2 planned; 3 proposed.
 
 **Main path**
 
@@ -324,7 +325,7 @@ Where it stands: 17 requirements: 6 done; 6 partial; 1 planned; 4 proposed.
 |---|---|---|
 | 1 | The coach picks the golfer, the most recent ones one click away. | REQ-LIB-4 |
 | 2 | Session set-up shows only the steps the connected hardware needs, explains each plainly with recommended defaults, and ends in a plain "Ready". | REQ-DEV-21, REQ-ACC-6 (proposed) |
-| 3 | A studio whose devices have not changed goes straight to Ready after a quick check. | REQ-DEV-22 (proposed), REQ-DEV-16 |
+| 3 | When the bay's saved Rig passes its quick check, session start skips all fixed-bay steps, asks only for per-session choices (golfer, focus, and worn motion-sensor calibration), and goes straight to Ready. | REQ-DEV-22, REQ-DEV-16 |
 | 4 | The app shows what the rig can measure. | REQ-DEV-26 |
 | 5 | The golfer says what they are working on and their usual miss. | REQ-CAP-20 |
 | 6 | The golfer sets the club, or chooses to take it from the simulator, and may say what kind of session it is. | REQ-CAP-17, REQ-CAP-33, REQ-CAP-31 (proposed) |
@@ -1189,6 +1190,7 @@ These hold everywhere they apply; the use cases above name them only where they 
 | v1.0 | 26 Nov 2026 | Approved and moved into `governance/artefacts/` with the requirements. Nine epics. The accepted gaps are now requirements, each named where its step is; the low sensor battery (UCG-5) is struck and its path removed. Two gaps no longer cite a source that did not say them (UCG-16, UCG-17) | Product Owner[^approved] |
 | v1.1 | 26 Nov 2026 | With the requirements' v1.1: REQ-CAP-36 is won't have, and UC-12's path for a reading paired with the wrong shot says so; REQ-INST-15 is planned, and nothing waits on the Solution Architect; the four counts that named them follow. UC-7's lost-calibration path no longer names a zero: the trunk calibration sets "straight" | the Product Owner[^wont]; the Solution Architect (REQ-INST-15)[^sa-afternoon]; the Product Owner and the Design Lead (the zero)[^c5] |
 | v1.2 | 26 Nov 2026 | With the requirements' v1.2: REQ-REL-9 (keep capturing when the shared library is out of reach) is won't have, and UC-15's and UC-41's paths for it say so; REQ-CAP-21 (every session starts in Capture) is built, not verified. The counts of EP-3, EP-8, UC-11, UC-15 and UC-41 follow. The requirements' release and MoSCoW ratings are not repeated here | the Product Owner[^wont-rel9] |
+| v1.3 | 3 Dec 2026 | With the requirements' v1.3: added REQ-DEV-31 (Rig Setup Wizard) as step 1 of UC-8 (retitled "Set up and calibrate the bay rig"); updated UC-11 step 3 for REQ-DEV-22 (now planned, skipping fixed-bay steps once the saved Rig passes its quick check). Updated counts for EP-2, EP-3, UC-8 and UC-11 (279 requirements, 203 main-path steps) | the Product Owner |
 
 [^approved]: Product Owner, 26 Nov 2026 (the use-case decisions: "agree with your recommendations"): Q1, nine epics; Q2, the gaps; Q4, this page's home.
 [^po]: Product Owner, 26 Nov 2026: "we need a layer above the PRD that organises the requirements into use-cases and epics."
