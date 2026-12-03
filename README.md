@@ -100,7 +100,7 @@ Inside `src/`. The folders follow the architecture's rings (Platform, Vocabulary
 | `Body/`, `Club/`, `Ball/`, `Wrist/`, `Kinematics/`, `Skeleton3d/` | Measurement rules: posture, the club and shaft, the ball, the wrist, the kinematic sequence, the 3-D skeleton |
 | `Diagnostics/` | Fault diagnostics, and in `derived/` the priorities and outcomes built from them |
 | `Coaching/` | The Coaching context: reading results against the golfer's intent and goals (no code yet) |
-| `Buffer/` | The lock-free event buffer that time-aligns every sensor |
+| `Buffer/` | Studio's golf layer over [libbuffer](https://github.com/PinPoint-Golf/libbuffer), the lock-free ring buffer that time-aligns every sensor: the capture formats and the swing window |
 | `IMU/`, `LaunchMonitor/`, `Ppcp/`, `Audio/` | Motion sensors, launch monitors, phone capture, microphones and shot sound |
 | `Stores/` | The stores: the swing, session and athlete files, and the video and zip exports |
 | `STT/`, `TTS/`, `LLM/`, `Secrets/` | Speech, the AI coach, API-key storage |
@@ -127,6 +127,7 @@ These sister repositories are used as dependencies:
 - [libppcp](https://github.com/PinPoint-Golf/libppcp) — the PinPoint Capture Protocol, shared with the phone app
 - [PinPoint Capture](https://github.com/PinPoint-Golf/PinPointCapture) — the iPhone capture app
 - [libwrist](https://github.com/PinPoint-Golf/libwrist) — wearable wrist-sensor driver
+- [libbuffer](https://github.com/PinPoint-Golf/libbuffer) — the lock-free capture ring buffer that time-aligns every sensor
 - [libgspro](https://github.com/PinPoint-Golf/libgspro) — GSPro Open Connect server
 
 ## Licence

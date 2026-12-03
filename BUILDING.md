@@ -549,7 +549,7 @@ cmake --build build/tests -j6
 ctest --test-dir build/tests --output-on-failure
 ```
 
-The Qt prefix is auto-resolved per platform; pass `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.11.x/<abi>` only if Qt is installed somewhere non-standard. Eigen, libwrist and libgspro are found automatically (explicit `-DPP_EIGEN_DIR` / `-DPP_LIBWRIST_DIR` / `-DPP_LIBGSPRO_DIR`, then a sibling checkout or the app build's `build/*/_deps/…`, then a fetch) — configuring the app once first lets the tests reuse its copies with no extra download.
+The Qt prefix is auto-resolved per platform; pass `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.11.x/<abi>` only if Qt is installed somewhere non-standard. Eigen, libwrist, libgspro and libbuffer are found automatically (explicit `-DPP_EIGEN_DIR` / `-DPP_LIBWRIST_DIR` / `-DPP_LIBGSPRO_DIR` / `-DPP_LIBBUFFER_DIR`, then a sibling checkout or the app build's `build/*/_deps/…`, then a fetch) — configuring the app once first lets the tests reuse its copies with no extra download.
 
 > **⚠ An incremental umbrella can report green while testing stale binaries.** Re-using an existing `build/tests` is fine for day-to-day iteration, but it will happily print `100% tests passed` over executables built from an older checkout. Observed 2026-08-16: a run over a pre-existing `build/tests` reported 134/134, and `rm -rf build/tests` followed by a clean reconfigure **at the same commit** immediately surfaced a failure. **Delete `build/tests` before any run whose result you intend to rely on** — cutting a release, confirming a fix, or declaring a suite green. The release runbooks now do this as part of the mandatory gate.
 
@@ -614,6 +614,7 @@ The following are fetched at `cmake ..` time — no manual steps required:
 | Eigen 3.4.0 | Header-only (IMU EKF) | ~few MB | Always |
 | libwrist (`main`) | Built from source (HackMotion wG3 wrist sensor) | ~2 MB | Always — unless a sibling `../libwrist` checkout is found, see below |
 | libgspro (`main`) | Built from source (GSPro Open Connect launch monitor server) | ~1 MB | Always — unless a sibling `../libgspro` checkout is found, see below |
+| libbuffer (`v0.1.2`) | Built from source (lock-free capture ring buffer) | <1 MB | Always — unless a sibling `../libbuffer` checkout is found, see below |
 | `ggml-base.en.bin` | Whisper STT model (Hugging Face) | ~148 MB | Always |
 | MoveNet Lightning | ONNX pose model (Hugging Face) | ~9 MB | Always |
 | MoveNet Thunder | ONNX pose model (Hugging Face) | ~30 MB | Always |
@@ -726,6 +727,37 @@ The umbrella test suite resolves the library the same way and adds `-DPP_LIBGSPR
 an explicit override; `ctest -R gspro` runs the link/ABI check, the message → reading mapping and
 the listener over loopback. The Gui suite's `qml_ui` links it too: it compiles the launch-monitor
 factory, and the factory constructs every connector.
+
+### Co-developing libbuffer
+
+[libbuffer](https://github.com/PinPoint-Golf/libbuffer) is the lock-free capture ring buffer:
+the per-source rings, the merger that time-aligns every sensor, and the swing window. It is a sister
+project (MIT, pure C++20, no Qt). `src/Buffer` keeps only Studio's golf layer over it (the capture
+formats, the `SwingWindow`, the IMU interpolation), built as `pinpoint_buffer`, which links the
+library publicly.
+
+It is embedded as libwrist is, with one difference: **it is pinned to a tag, not `main`**. It sits
+on the capture path and is stable, so a release must be reproducible. Moving the pin (`GIT_TAG` in
+the root `CMakeLists.txt`) is a deliberate commit.
+
+1. `-DPP_LIBBUFFER_DIR=<checkout>`, if given.
+2. A sibling checkout at `../libbuffer`, used automatically while `PP_LIBBUFFER_LOCAL` is on (the
+   default):
+   ```
+   -- libbuffer: 0.1.2 (e2facf8, local) — local /path/to/libbuffer
+   ```
+3. Otherwise the pinned tag from GitHub (`github v0.1.2` in the configure log).
+
+Pass `-DPP_LIBBUFFER_LOCAL=OFF` to ignore a sibling checkout and take the pinned tag.
+
+The same fix-and-push rule applies: edit the sibling clone, never the fetched copy under
+`build/*/_deps/libbuffer-src`. The resolved version and commit appear in the configure log and the
+About box.
+
+The umbrella test suite resolves the library the same way (`pp_require_libbuffer`) and maps
+`PP_SANITIZE` onto the library's own sanitizer switches, so the ring code is instrumented with the
+golf layer. Studio's `src/Buffer/tests` cover only the golf layer; the ring, merger, window,
+wait-flag, watchdog and fuzz suites are the library's own: `ctest --preset dev` in `../libbuffer`.
 
 ---
 
