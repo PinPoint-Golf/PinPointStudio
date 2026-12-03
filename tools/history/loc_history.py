@@ -192,11 +192,11 @@ def bug_counts(repos, days):
 
 
 META_LABELS = {"bug", "enhancement", "edge case", "finding", "follow-up", "engineering", "documentation",
-               "question", "platform refactor"}
+               "question", "platform refactor", "blocks-v1"}
 
 
 def readiness(root, want_issues):
-    """(rt, rows, have_issues, open bugs by area label) for the readiness panel."""
+    """(rt, rows, have_issues, open bugs by area label, blocking defects) for the readiness panel."""
     sys.path.insert(0, str(root / "tools/method"))
     import requirements_table as rt
     rows = rt.read_requirements(root)
@@ -205,6 +205,7 @@ def readiness(root, want_issues):
         print("readiness: issues left off (gh issue list failed)", file=sys.stderr)
     rt.link_issues(rows, issues)
     by_label = None
+    blockers = []
     if issues is not None:
         by_label = defaultdict(int)
         for it in issues.values():
@@ -212,21 +213,51 @@ def readiness(root, want_issues):
                 for lab in it["labels"]:
                     if lab not in META_LABELS and not lab.startswith("priority"):
                         by_label[lab] += 1
-    return rt, rows, issues is not None, by_label
+        col_rank = {"v1 Must": 0, "v1 Should": 1, "v1 Could": 2, "v2": 3}
+        by_bug = {}
+        for r in rows:
+            if r["status"] == "won't have":
+                continue
+            col = rt.column(r)
+            if col not in col_rank:
+                continue
+            for n in r.get("open_bugs", []):
+                info = by_bug.setdefault(n, {"cols": set(), "reqs": []})
+                info["cols"].add(col)
+                info["reqs"].append(r["id"])
+        today = dt.date.today()
+        for n, info in by_bug.items():
+            it = issues[n]
+            created_s = (it.get("created") or "")[:10]
+            age = (today - dt.date.fromisoformat(created_s)).days if len(created_s) == 10 else None
+            cols_sorted = sorted(info["cols"], key=lambda c: col_rank[c])
+            blockers.append(dict(
+                number=n,
+                age=age,
+                top_col=cols_sorted[0],
+                cols=cols_sorted,
+                reqs=info["reqs"],
+                title=it["title"],
+                is_v1=any(c.startswith("v1") for c in cols_sorted),
+            ))
+        # v1 blockers first, then oldest first so lingering defects stand out at the top.
+        blockers.sort(key=lambda b: (0 if b["is_v1"] else 1, -(b["age"] if b["age"] is not None else -1), b["number"]))
+    return rt, rows, issues is not None, by_label, blockers
 
 
-def draw_readiness(axg, rt, rows, have_issues, by_label):
-    """The release-readiness heatmap."""
+def draw_readiness(axg, rt, rows, have_issues, by_label, blockers):
+    """The release-readiness heatmap plus a list of blocking defects (oldest first) below it."""
     from matplotlib.colors import to_rgb
     from matplotlib.patches import FancyBboxPatch
-    RED, INK, MUTED = "#b03a48", "#222", "#666"
+    RED, AMBER, INK, MUTED = "#b03a48", "#9a5b13", "#222", "#666"
     lo, hi = np.array(to_rgb("#eef6f1")), np.array(to_rgb("#2e7a52"))   # one green ramp, light to dark
     cols = ["v1 Must", "v1 Should", "v1 Could", "v2"]
     areas = list(dict.fromkeys(r["area"] for r in rows))
     live = [r for r in rows if r["status"] != "won't have"]
     LABEL_W = 1.05                                   # the area names sit inside the axes, left of the cells
+    extra_h = (0.75 + max(len(blockers), 1) * 0.42) if have_issues else 0.0
     axg.set_xlim(-LABEL_W, len(cols))
-    axg.set_ylim(len(areas), -0.95)
+    axg.set_ylim(len(areas) + extra_h, -0.95)
     axg.axis("off")
     for j, col in enumerate(cols):
         cr = [r for r in live if rt.column(r) == col]
@@ -260,6 +291,29 @@ def draw_readiness(axg, rt, rows, have_issues, by_label):
             if blocked:
                 axg.text(j + 0.5, i + 0.86, f"\u26a0 {blocked} blocked by {'a bug' if blocked == 1 else 'bugs'}", ha="center", va="center",
                          fontsize=7.5, fontweight="bold", color="white" if frac > 0.55 else RED)
+    if have_issues:
+        y_hdr = len(areas) + 0.38
+        axg.plot([-LABEL_W, len(cols)], [len(areas) + 0.12, len(areas) + 0.12], color="#e4e4e4", lw=0.8)
+        axg.text(-LABEL_W, y_hdr, "Blocking defects (oldest first):", ha="left", va="center",
+                 fontsize=9, fontweight="bold", color=INK)
+        if not blockers:
+            axg.text(-LABEL_W + 0.08, y_hdr + 0.42, "None.", ha="left", va="center", fontsize=8.5, color="#2e7a52")
+        else:
+            for k, b in enumerate(blockers):
+                yb = y_hdr + 0.42 + k * 0.42
+                col_c = RED if b["top_col"] == "v1 Must" else (AMBER if b["is_v1"] else MUTED)
+                age_s = f"{b['age']}d" if b["age"] is not None else "?"
+                age_c = RED if (b["age"] is not None and b["age"] >= 14 and b["is_v1"]) else MUTED
+                reqs_s = ", ".join(b["reqs"][:2]) + (f" (+{len(b['reqs']) - 2})" if len(b["reqs"]) > 2 else "")
+                title = b["title"] if len(b["title"]) <= 88 else b["title"][:85] + "…"
+                axg.text(-LABEL_W + 0.02, yb, f"#{b['number']}", ha="left", va="center",
+                         fontsize=8.5, fontweight="bold", color=col_c)
+                axg.text(-LABEL_W + 0.32, yb, age_s, ha="right", va="center",
+                         fontsize=8.5, fontweight="bold" if age_c == RED else "normal", color=age_c)
+                axg.text(-LABEL_W + 0.40, yb, b["top_col"], ha="left", va="center",
+                         fontsize=8, fontweight="bold", color=col_c)
+                axg.text(-LABEL_W + 0.86, yb, f"{title}  [{reqs_s}]", ha="left", va="center",
+                         fontsize=8.2, color=INK if b["is_v1"] else MUTED)
     axg.set_title("Release readiness: requirements by area, release and MoSCoW "
                   "(done = built in main; blocked = open bug)", loc="left", fontsize=11, pad=4)
 
@@ -372,7 +426,8 @@ def main():
     ratios = [3, 1] if bugs is None else [5.45, 1.75, 1.43]   # main panel stays 5.45 in tall either way
     top = 0 if ready is None else 1
     if ready is not None:
-        ratios = [len({r["area"] for r in ready[1]}) * 0.5 + 0.8] + ratios
+        extra_rows = (0.75 + max(len(ready[4]), 1) * 0.42) if ready[2] else 0.0
+        ratios = [(len({r["area"] for r in ready[1]}) + extra_rows) * 0.5 + 0.8] + ratios
         if bugs is not None:
             ratios.insert(3, 1.45)                    # open bugs by area label, under the bugs panel
     fig = plt.figure(figsize=(14, (10 if bugs is None else 13)
@@ -411,7 +466,7 @@ def main():
     if ready is not None:
         fig.suptitle(cfg["title"].split(":")[0] + ": release readiness, growth and bugs", x=0.125, ha="left",
                      fontsize=15, y=0.99)
-        draw_readiness(axg, *ready[:4])
+        draw_readiness(axg, *ready)
         if axl is not None:
             draw_bugs_by_label(axl, ready[2], ready[3])
 
