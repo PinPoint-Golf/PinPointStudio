@@ -79,6 +79,24 @@ def main():
         out.append(line)
     out += ["", "% ready counts done rows with no open bug.", ""]
 
+    if have_bugs:
+        v1_blockers = sorted({n for r in rows if r["release"] == "v1" and r["status"] != "won't have"
+                              for n in r.get("open_bugs", [])})
+        v1_set = set(v1_blockers)
+        missing_lbl = [n for n in v1_blockers if "blocks-v1" not in issues[n]["labels"]]
+        stale_lbl = sorted(n for n, it in issues.items() if it["state"] != "OPEN" and "blocks-v1" in it["labels"])
+        extra_lbl = sorted(n for n, it in issues.items()
+                           if it["state"] == "OPEN" and "blocks-v1" in it["labels"] and n not in v1_set)
+        if missing_lbl or stale_lbl or extra_lbl:
+            out += ["## Blocker label drift (`blocks-v1`)", ""]
+            if missing_lbl:
+                out.append(f"- Open v1-blocking bugs missing `blocks-v1` / `Priority: Urgent`: {nums(missing_lbl)}")
+            if stale_lbl:
+                out.append(f"- Closed issues still carrying `blocks-v1` (remove label): {nums(stale_lbl)}")
+            if extra_lbl:
+                out.append(f"- Open issues labelled `blocks-v1` not blocking a v1 RTM row: {nums(extra_lbl)}")
+            out.append("")
+
     for col in ("v1 Must", "v1 Should"):
         todo = [r for r in rows if rt.column(r) == col and r["status"] != "won't have"
                 and (r["status"] != "done" or r.get("open_bugs"))]

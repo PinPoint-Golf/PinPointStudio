@@ -10,8 +10,17 @@ Routine work is implemented, tested and reported in one pass, with no reviewer.
 *Why:* filing every review finding as an issue produced about 70 open edge-case and finding issues, most of them noise.
 
 **AG-24.** A bug must be filed only for an observed failure (seen, or reported by a user); a predicted failure is never filed as issue type `Bug`: an agent's "likely bug" is a prediction until checked. A prediction is filed at all only when it is a real data-loss risk or concrete follow-up worth doing ([AG-22](review.md)), as issue type `Task` labelled `finding` and marked "reproduce first"[^finding].
-An observed, unexplained result that could change users' data is filed at once, without being asked, saying the cause is unknown. A bug found and not fixed by the end of a session is filed as a GitHub issue before the session closes, never written into an agent's memory: in plain English, with what goes wrong, how to recreate it and its definition of done, issue type `Bug` (not a label), the `Priority` issue field, an area label and the milestone; close it with the fixing commit, which names its evidence ([GIT-14](commit.md))[^ag-24e]. Deferred work goes into its matching `Task` issue.
-*Why:* predicted failures filed as bugs read as known defects; a measured, serious shift went unfiled; one tracker that others can read is the record.[^ag-24]
+An observed, unexplained result that could change users' data is filed at once, without being asked, saying the cause is unknown. A bug found and not fixed by the end of a session is filed as a GitHub issue before the session closes, never written into an agent's memory: in plain English, with what goes wrong, how to recreate it and its definition of done. Deferred work goes into its matching `Task` issue.
+
+**Opening any issue (`Bug`, `Feature`, or `Task`):**
+- Set the native **Issue Type** (`Bug`, `Feature`, or `Task`, never a legacy label), at least one **area label**, and the **milestone** (`v1.0` or `v2.0` from [`requirements.md`](../artefacts/requirements.md); default `v1.0` if unsure).
+- Set the **`Priority`** issue field by rule: `v2.0` issues carry **no priority**; `v1.0` issues linked to a requirement take its highest `v1` MoSCoW (`Must` → `High`, `Should` → `Medium`, `Could` → `Low`); any open `Bug` blocking a `v1` requirement on the RTM heatmap gets **`Priority: Urgent`** and the **`blocks-v1`** label.
+- Include a `Requirement: REQ-…` line in the body whenever the issue implements or blocks a requirement so `make_rtm.py` and `loc_history.py` link it automatically.
+
+**Closing an issue:**
+- Close it with the fixing commit, which names its evidence ([GIT-14](commit.md))[^ag-24e], and **remove the `blocks-v1` label** if present.
+- If the commit finishes building a `partial` or `planned` requirement in `main`, promote that row to `done` in [`requirements.md`](../artefacts/requirements.md) and sync [`uc-map.csv`](../artefacts/uc-map.csv) and [`use_cases.md`](../artefacts/use_cases.md) in the same commit ([GIT-6](commit.md)). Closing a bug on an already-`done` row needs no RTM status edit — `make_rtm.py` and `loc_history.py` unblock it live from GitHub.
+*Why:* predicted failures filed as bugs read as known defects; a measured, serious shift went unfiled; one tracker that stays in step with the RTM and heatmap is the record.[^ag-24]
 
 **UI-17.** Every UI change must be shown as annotated before-and-after review sheets, never raw full-page renders: one sheet per change, a title and two or three caption lines (before, after, what to check), the BEFORE and AFTER panels side by side cropped to the region, boxes on exactly what changed, and a control panel where the claim is that a normal case is untouched.
 Check each sheet yourself before showing it.

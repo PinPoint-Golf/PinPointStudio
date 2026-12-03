@@ -10,7 +10,7 @@ Commit on `main` and push `origin main`; never create a feature branch, local or
 *Why:* the whole history runs on `main`; a branch is churn someone then has to merge or move.[^git-5]
 
 **GIT-6.** A commit must not land until the tests and the docs the change touches are updated, in the same commit as the code.
-Docs include design docs, component pages, READMEs, tool headers and catalogue comments. The commit report lists the tests and docs touched, or says why none were needed. Every brief that changes code says so.
+Docs include design docs, component pages, READMEs, tool headers, catalogue comments, and the requirements trio ([`requirements.md`](../artefacts/requirements.md), [`uc-map.csv`](../artefacts/uc-map.csv), [`use_cases.md`](../artefacts/use_cases.md)) when a change finishes or alters a requirement ([AG-24](review.md)). The commit report lists the tests and docs touched, or says why none were needed. Every brief that changes code says so.
 *Why:* repo integrity. Changes had landed without their tests, and docs drift the same way.[^git-6]
 
 **GIT-7.** Staging must take everything except `build/` (`git add -A -- . ':!build'`), then `git status` must be read and anything the change didn't write left out.
