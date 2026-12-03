@@ -12,10 +12,11 @@ Enforces rules that prose cannot hold on its own:
 
 Usage:
   python3 tools/method/guardrails.py pre-commit
+  python3 tools/method/guardrails.py commit-msg <msg-file>
   python3 tools/method/guardrails.py allowlist-check [--staged | --working]
   python3 tools/method/guardrails.py cpd-diff [--staged | --working | --base REV] [--min-tokens N]
   python3 tools/method/guardrails.py agent-hook          # reads PreToolUse JSON on stdin
-  python3 tools/method/guardrails.py install-hook        # installs .git/hooks/pre-commit
+  python3 tools/method/guardrails.py install-hook        # installs .git/hooks/{pre-commit,commit-msg}
   python3 tools/method/guardrails.py --self-test         # runs fixture tests in a temp dir
 """
 
@@ -23,6 +24,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import csv
+import io
 import json
 import os
 import pathlib
@@ -738,6 +741,208 @@ def inspect_staged_diff(root: pathlib.Path) -> Tuple[List[str], List[str], List[
     return commented, removed, store_hits
 
 
+# ── 3b. Privacy leaks, RTM trio sync, and commit-msg hygiene ─────────────────
+
+_PRIVACY_PLACEHOLDERS = {
+    "user", "username", "yourname", "you", "owner", "alice", "bob", "jane", "john",
+    "dev", "developer", "runner", "github", "test", "tester", "example", "admin",
+    "guest", "me", "name", "home", "shared", "public", "default",
+}
+_PRIVACY_HOME_RE = re.compile(
+    r"(?:/Users/|/home/|C:\\\\?Users\\\\?)([A-Za-z][A-Za-z0-9._-]{1,32})(?=[/\\\\])"
+)
+_PRIVACY_LOCAL_HOST_RE = re.compile(r"\b([A-Za-z0-9][A-Za-z0-9_-]{1,32})\.local\b")
+_PRIVACY_LOCAL_ALLOW = {"example", "localhost", "local", "test", "myhost", "studio"}
+_PRIVACY_EXEMPT_FILES = {"tools/method/guardrails.py"}
+
+
+def _load_local_privacy_patterns(root: pathlib.Path) -> List[re.Pattern[str]]:
+    """Optional gitignored .git/info/privacy_patterns.txt (one regex per line)."""
+    p = root / ".git" / "info" / "privacy_patterns.txt"
+    if not p.exists():
+        return []
+    out: List[re.Pattern[str]] = []
+    for raw in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            out.append(re.compile(line, re.IGNORECASE))
+        except re.error:
+            pass
+    return out
+
+
+def inspect_privacy_leaks(root: pathlib.Path) -> List[str]:
+    """Scan newly added staged lines for personal paths, .local hosts, or local privacy patterns."""
+    diff = run_git(["diff", "--cached", "-U0", "--no-color"], root)
+    extra_res = _load_local_privacy_patterns(root)
+    hits: List[str] = []
+    for cur_file, kind, cur_line, body in iter_diff_changes(diff):
+        if kind != "+" or cur_file in _PRIVACY_EXEMPT_FILES:
+            continue
+        m = _PRIVACY_HOME_RE.search(body)
+        if m and m.group(1).lower() not in _PRIVACY_PLACEHOLDERS:
+            hits.append(f"{cur_file}:{cur_line}: personal home path '{m.group(0)}'")
+            continue
+        m_loc = _PRIVACY_LOCAL_HOST_RE.search(body)
+        if m_loc and m_loc.group(1).lower() not in _PRIVACY_LOCAL_ALLOW:
+            hits.append(f"{cur_file}:{cur_line}: local hostname '{m_loc.group(0)}'")
+            continue
+        for rx in extra_res:
+            if rx.search(body):
+                hits.append(f"{cur_file}:{cur_line}: matches local privacy pattern")
+                break
+    return hits
+
+
+RTM_TRIO = (
+    "governance/artefacts/requirements.md",
+    "governance/artefacts/uc-map.csv",
+    "governance/artefacts/use_cases.md",
+)
+_RTM_STATUSES = ("done", "partial", "planned", "proposed", "won't have")
+
+
+def _staged_or_head(root: pathlib.Path, rel: str, staged_set: Set[str]) -> Optional[str]:
+    if rel in staged_set:
+        return git_staged_file(rel, root)
+    return git_show_file("HEAD", rel, root)
+
+
+def check_rtm_trio_sync(root: pathlib.Path, staged_files: Sequence[Tuple[str, str]]) -> List[str]:
+    """When any of requirements.md / uc-map.csv / use_cases.md is staged, verify counts & statuses match."""
+    staged_set = {rel for _, rel in staged_files}
+    if not (staged_set & set(RTM_TRIO)):
+        return []
+    req_text = _staged_or_head(root, RTM_TRIO[0], staged_set)
+    csv_text = _staged_or_head(root, RTM_TRIO[1], staged_set)
+    uc_text = _staged_or_head(root, RTM_TRIO[2], staged_set)
+    if not req_text or not csv_text or not uc_text:
+        return []
+
+    errors: List[str] = []
+    req_status: Dict[str, str] = {}
+    actual_counts: collections.Counter[str] = collections.Counter()
+    summary_all_counts: Optional[Tuple[int, ...]] = None
+
+    for line in req_text.splitlines():
+        if line.startswith("| **All** |"):
+            nums = [int(x) for x in re.findall(r"\*\*(\d+)\*\*", line)]
+            if len(nums) >= 6:
+                summary_all_counts = tuple(nums[:6])
+        if not line.startswith("| REQ-"):
+            continue
+        cols = [c.strip() for c in line.split("|")[1:-1]]
+        if len(cols) < 9:
+            continue
+        rid, st_raw = cols[0], cols[5].lower()
+        canon = next((s for s in _RTM_STATUSES if st_raw.startswith(s)), None)
+        if canon is None:
+            errors.append(f"requirements.md: {rid} has unknown status '{cols[5]}'")
+            continue
+        req_status[rid] = canon
+        actual_counts[canon] += 1
+
+    if summary_all_counts is not None:
+        expected_all = (
+            len(req_status),
+            actual_counts["done"],
+            actual_counts["partial"],
+            actual_counts["planned"],
+            actual_counts["proposed"],
+            actual_counts["won't have"],
+        )
+        if summary_all_counts != expected_all:
+            errors.append(
+                f"requirements.md Summary **All** row {summary_all_counts} != actual {expected_all}"
+            )
+
+    csv_reqs: Dict[str, str] = {}
+    ep_reqs: Dict[str, Set[str]] = {}
+    uc_reqs: Dict[str, Set[str]] = {}
+    reader = csv.reader(io.StringIO(csv_text))
+    next(reader, None)
+    for row in reader:
+        if len(row) < 4 or not row[0].startswith("REQ-"):
+            continue
+        rid, csv_st, eps, ucs = row[0].strip(), row[1].strip(), row[2], row[3]
+        csv_reqs[rid] = csv_st
+        if rid in req_status and req_status[rid] != csv_st:
+            errors.append(f"uc-map.csv: {rid} status '{csv_st}' != requirements.md '{req_status[rid]}'")
+        for ep in (x.strip() for x in eps.split(";") if x.strip()):
+            ep_reqs.setdefault(ep, set()).add(rid)
+        for uc in (x.strip() for x in ucs.split(";") if x.strip()):
+            uc_reqs.setdefault(uc, set()).add(rid)
+
+    for missing in sorted(set(req_status) - set(csv_reqs)):
+        errors.append(f"uc-map.csv: missing {missing}")
+    for orphan in sorted(set(csv_reqs) - set(req_status)):
+        errors.append(f"uc-map.csv: orphan {orphan} not in requirements.md")
+
+    cur_id: Optional[str] = None
+    for line in uc_text.splitlines():
+        m = re.match(r"^## (EP-\d+)|^### (UC-\d+)", line)
+        if m:
+            cur_id = m.group(1) or m.group(2)
+            continue
+        if cur_id and line.startswith("Where it stands:"):
+            group = ep_reqs.get(cur_id, set()) if cur_id.startswith("EP-") else uc_reqs.get(cur_id, set())
+            c = collections.Counter(req_status[r] for r in group if r in req_status)
+            parts = [f"{c[s]} {s}" for s in _RTM_STATUSES if c[s]]
+            noun = "requirement" if len(group) == 1 else "requirements"
+            expected_prefix = f"Where it stands: {len(group)} {noun}: " + "; ".join(parts) + "."
+            if not line.strip().startswith(expected_prefix):
+                errors.append(f"use_cases.md {cur_id}: expected '{expected_prefix}'")
+    return errors
+
+
+_AI_ATTRIB_PATTERNS = [
+    (
+        re.compile(
+            r"^\s*Co-Authored-By:.*\b(claude|anthropic|gemini|copilot|openai|chatgpt|cursor|antigravity|ai|bot)\b",
+            re.IGNORECASE | re.MULTILINE,
+        ),
+        "GIT-10: AI Co-Authored-By trailer is forbidden in commit messages",
+    ),
+    (
+        re.compile(
+            r"Generated\s+(?:with|by)\b[^\n]*\b(claude|anthropic|gemini|copilot|openai|chatgpt|cursor|antigravity|ai)\b",
+            re.IGNORECASE,
+        ),
+        "GIT-10: AI 'Generated with/by' attribution is forbidden in commit messages",
+    ),
+    (
+        re.compile(r"🤖"),
+        "GIT-10: AI robot attribution marker is forbidden in commit messages",
+    ),
+]
+
+
+def check_commit_message(msg: str) -> List[str]:
+    """Validate commit message text against GIT-10 (no AI attribution)."""
+    clean = "\n".join(line for line in msg.splitlines() if not line.lstrip().startswith("#"))
+    violations: List[str] = []
+    for rx, reason in _AI_ATTRIB_PATTERNS:
+        if rx.search(clean):
+            violations.append(reason)
+    return violations
+
+
+def cmd_commit_msg(msg_file: pathlib.Path) -> int:
+    try:
+        text = msg_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    violations = check_commit_message(text)
+    if violations:
+        print("\n[BLOCKED] Commit message guardrail violation:", file=sys.stderr)
+        for v in violations:
+            print(f"  * {v}", file=sys.stderr)
+        return 1
+    return 0
+
+
 # ── 4. Pre-commit entry point ────────────────────────────────────────────────
 
 BLAST_MAX_PROD_FILES = 25
@@ -800,6 +1005,8 @@ def cmd_pre_commit(root: pathlib.Path) -> int:
     cage_touched = [rel for _, rel in staged if is_cage(rel)]
     referee_touched = [rel for _, rel in staged if is_referee(rel)]
     commented_assertions, removed_assertions, store_hits = inspect_staged_diff(root)
+    privacy_leaks = inspect_privacy_leaks(root)
+    rtm_errors = check_rtm_trio_sync(root, staged)
     clones = run_cpd_diff(root, "staged")
     blast = assess_blast_radius(root, "staged")
 
@@ -819,6 +1026,10 @@ def cmd_pre_commit(root: pathlib.Path) -> int:
     print(f"Removed assertions:   {len(removed_assertions)}")
     print(f"New copy-paste:       {len(clones)} clone(s)")
     print(f"New store/IO tokens:  {len(store_hits)} outside DomainModel/Stores")
+    if privacy_leaks:
+        print(f"Privacy leaks:        {len(privacy_leaks)}")
+    if rtm_errors:
+        print(f"RTM trio drift:       {len(rtm_errors)}")
 
     if blast["warnings"]:
         print("\n[Note] Large blast radius (confirm scope before approving):")
@@ -859,6 +1070,19 @@ def cmd_pre_commit(root: pathlib.Path) -> int:
         for c in commented_assertions:
             print(f"  * {c}", file=sys.stderr)
 
+    if privacy_leaks and not allow_guardrail:
+        blocked = True
+        print("\n[BLOCKED] Privacy leak(s) detected in staged tracked files:", file=sys.stderr)
+        for hit in privacy_leaks[:15]:
+            print(f"  * {hit}", file=sys.stderr)
+        print("  Keep personal paths, hostnames and shares out of tracked files.", file=sys.stderr)
+
+    if rtm_errors and not allow_guardrail:
+        blocked = True
+        print("\n[BLOCKED] RTM trio out of sync (requirements.md / uc-map.csv / use_cases.md):", file=sys.stderr)
+        for err in rtm_errors[:15]:
+            print(f"  * {err}", file=sys.stderr)
+
     if clones and not allow_cpd:
         blocked = True
         print("\n[BLOCKED] New production copy-paste clone(s) detected:", file=sys.stderr)
@@ -893,6 +1117,18 @@ BASH_DENY_PATTERNS = [
     (re.compile(r"core\.hooksPath"), "overriding git core.hooksPath is blocked"),
     (re.compile(r"\bALLOW_GUARDRAIL_EDIT\b"), "setting ALLOW_GUARDRAIL_EDIT is reserved for the owner"),
     (re.compile(r"\bALLOW_CPD_CLONE\b"), "setting ALLOW_CPD_CLONE is reserved for the owner"),
+    (
+        re.compile(r"\bgit\s+(?:-[^\s]+\s+)*(?:checkout\s+-[bB]\b|switch\s+(?:-c|-C|--create)\b)"),
+        "GIT-5: creating git branches is blocked; work lands on main",
+    ),
+    (
+        re.compile(r"\bgit\s+(?:-[^\s]+\s+)*push\b[^\n]*(?:--force(?:-with-lease)?|\s-f\b)"),
+        "GIT-11: force-pushing / rewriting pushed history is blocked",
+    ),
+    (
+        re.compile(r"\bgit\s+(?:-[^\s]+\s+)*rebase\b(?!\s+--(?:abort|continue)\b)"),
+        "GIT-11: rebasing pushed history is blocked without owner consent",
+    ),
 ]
 
 
@@ -934,6 +1170,22 @@ def handle_agent_hook(payload: Dict[str, object], root: pathlib.Path) -> int:
     tool_name = str(payload.get("tool_name", ""))
     tool_input = payload.get("tool_input") or {}
     if not isinstance(tool_input, dict):
+        return 0
+
+    if tool_name == "Read":
+        file_path = str(tool_input.get("file_path", ""))
+        if file_path and rel_posix(file_path, root) == "governance/artefacts/information_model.md":
+            raw_limit = tool_input.get("limit")
+            try:
+                lim = int(raw_limit) if raw_limit is not None else 0
+            except (TypeError, ValueError):
+                lim = 0
+            if lim <= 0 or lim > 300:
+                return emit_hook_decision(
+                    "deny",
+                    "AG-32: never read information_model.md whole (~100k tokens). "
+                    "Use 'python3 tools/method/im_excerpt.py ...' or a bounded offset/limit (<= 300 lines).",
+                )
         return 0
 
     if tool_name == "Bash":
@@ -1030,18 +1282,29 @@ def cmd_agent_hook(root: pathlib.Path) -> int:
 
 
 def cmd_install_hook(root: pathlib.Path) -> int:
-    hook_path = root / ".git" / "hooks" / "pre-commit"
-    hook_script = (
+    hooks_dir = root / ".git" / "hooks"
+    pre_commit = hooks_dir / "pre-commit"
+    pre_commit.write_text(
         "#!/bin/sh\n"
         "# Installed by tools/method/guardrails.py install-hook\n"
         "set -e\n"
         'ROOT="$(git rev-parse --show-toplevel)"\n'
-        'exec python3 "$ROOT/tools/method/guardrails.py" pre-commit\n'
+        'exec python3 "$ROOT/tools/method/guardrails.py" pre-commit\n',
+        encoding="utf-8",
     )
-    hook_path.write_text(hook_script, encoding="utf-8")
-    mode = hook_path.stat().st_mode
-    hook_path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    print(f"Installed {hook_path}")
+    pre_commit.chmod(pre_commit.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    commit_msg = hooks_dir / "commit-msg"
+    commit_msg.write_text(
+        "#!/bin/sh\n"
+        "# Installed by tools/method/guardrails.py install-hook\n"
+        "set -e\n"
+        'ROOT="$(git rev-parse --show-toplevel)"\n'
+        'exec python3 "$ROOT/tools/method/guardrails.py" commit-msg "$1"\n',
+        encoding="utf-8",
+    )
+    commit_msg.chmod(commit_msg.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    print(f"Installed {pre_commit} and {commit_msg}")
     return 0
 
 
@@ -1326,12 +1589,107 @@ def run_self_test() -> int:
         )
         expect(p_ok.returncode == 0, f"agent-hook from /tmp must allow unrelated file without crashing, got {p_ok.returncode}")
 
+        # 16. AG-32: Read on information_model.md blocked when unbounded or >300 lines, allowed when <=300
+        im_path = str(td / "governance/artefacts/information_model.md")
+        expect(
+            handle_agent_hook({"tool_name": "Read", "tool_input": {"file_path": im_path}}, td) == 2,
+            "AG-32 must deny unbounded Read of information_model.md",
+        )
+        expect(
+            handle_agent_hook({"tool_name": "Read", "tool_input": {"file_path": im_path, "limit": 500}}, td) == 2,
+            "AG-32 must deny >300-line Read of information_model.md",
+        )
+        expect(
+            handle_agent_hook({"tool_name": "Read", "tool_input": {"file_path": im_path, "offset": 1, "limit": 120}}, td) == 0,
+            "AG-32 must allow bounded <=300-line Read of information_model.md",
+        )
+
+        # 17. GIT-5 & GIT-11: branch creation, force-push, rebase denied silently
+        for bad_cmd in (
+            "git checkout -b feature/foo",
+            "git switch -c topic",
+            "git push --force origin main",
+            "git push -f origin main",
+            "git rebase origin/main",
+        ):
+            expect(
+                handle_agent_hook({"tool_name": "Bash", "tool_input": {"command": bad_cmd}}, td) == 2,
+                f"agent-hook must deny '{bad_cmd}'",
+            )
+        expect(
+            handle_agent_hook({"tool_name": "Bash", "tool_input": {"command": "git rebase --abort"}}, td) == 0,
+            "agent-hook must allow git rebase --abort",
+        )
+
+        # 18. GIT-10: commit-msg rejects AI attribution trailers, allows normal messages
+        expect(
+            len(check_commit_message("Gui: fix layout\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n")) >= 1,
+            "commit-msg must reject AI Co-Authored-By trailer",
+        )
+        expect(
+            len(check_commit_message("Gui: fix layout\n\nGenerated with Claude Code\n")) >= 1,
+            "commit-msg must reject Generated with Claude",
+        )
+        expect(
+            len(check_commit_message("Gui: fix layout\n\nPlain body explaining the fix.\n# Co-Authored-By: Claude\n")) == 0,
+            "commit-msg must allow clean message and ignore git comments",
+        )
+
+        # 19. Privacy check catches personal home path, .local host, and local privacy_patterns.txt
+        (td / "docs").mkdir(exist_ok=True)
+        (td / "docs" / "leak.md").write_text("See /Users/jdoe/secret.txt\n", encoding="utf-8")
+        subprocess.run(["git", "add", "docs/leak.md"], cwd=td, check=True)
+        expect(len(inspect_privacy_leaks(td)) == 1 and cmd_pre_commit(td) == 1,
+               "pre-commit must block personal /Users/<name>/ path")
+        (td / "docs" / "leak.md").write_text("ssh dev@mybox.local\n", encoding="utf-8")
+        subprocess.run(["git", "add", "docs/leak.md"], cwd=td, check=True)
+        expect(len(inspect_privacy_leaks(td)) == 1, "pre-commit must block .local hostnames")
+        (td / "docs" / "leak.md").write_text("See /Users/alice/example.txt and example.local\n", encoding="utf-8")
+        subprocess.run(["git", "add", "docs/leak.md"], cwd=td, check=True)
+        expect(len(inspect_privacy_leaks(td)) == 0, "placeholder paths/hosts must not trigger privacy check")
+        (td / ".git" / "info" / "privacy_patterns.txt").write_text("# local\nSECRETBOX\n", encoding="utf-8")
+        (td / "docs" / "leak.md").write_text("Run on SECRETBOX\n", encoding="utf-8")
+        subprocess.run(["git", "add", "docs/leak.md"], cwd=td, check=True)
+        expect(len(inspect_privacy_leaks(td)) == 1, "local privacy_patterns.txt must catch custom host")
+        subprocess.run(["git", "reset", "-q", "--hard", "HEAD"], cwd=td, check=True)
+        (td / "docs" / "leak.md").unlink(missing_ok=True)
+        (td / ".git" / "info" / "privacy_patterns.txt").unlink(missing_ok=True)
+
+        # 20. RTM trio sync catches mismatch between requirements.md, uc-map.csv, and use_cases.md
+        art = td / "governance" / "artefacts"
+        art.mkdir(parents=True, exist_ok=True)
+        (art / "requirements.md").write_text(
+            "| **All** | **1** | **1** | **0** | **0** | **0** | **0** |\n"
+            "| REQ-CAP-1 | PO | Do thing | Why | Src | done | v1 | Must | Ev |\n",
+            encoding="utf-8",
+        )
+        (art / "uc-map.csv").write_text(
+            "req_id,status,epics,use_cases\nREQ-CAP-1,done,EP-1,UC-1\n", encoding="utf-8"
+        )
+        (art / "use_cases.md").write_text(
+            "## EP-1 Test\nWhere it stands: 1 requirement: 1 done.\n"
+            "### UC-1 Test\nWhere it stands: 1 requirement: 1 done.\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "governance/artefacts"], cwd=td, check=True)
+        expect(check_rtm_trio_sync(td, changed_files(td, "staged")) == [],
+               "consistent RTM trio must pass")
+        (art / "use_cases.md").write_text(
+            "## EP-1 Test\nWhere it stands: 1 requirement: 1 partial.\n"
+            "### UC-1 Test\nWhere it stands: 1 requirement: 1 done.\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "governance/artefacts/use_cases.md"], cwd=td, check=True)
+        expect(len(check_rtm_trio_sync(td, changed_files(td, "staged"))) >= 1 and cmd_pre_commit(td) == 1,
+               "drifted use_cases.md must be blocked by pre-commit")
+        subprocess.run(["git", "reset", "-q", "--hard", "HEAD"], cwd=td, check=True)
+
     if failures:
         print("SELF-TEST FAILED:", file=sys.stderr)
         for f in failures:
             print(f"  - {f}", file=sys.stderr)
         return 1
-    print("guardrails.py self-test: all 15 checks passed.")
+    print("guardrails.py self-test: all 20 checks passed.")
     return 0
 
 
@@ -1344,8 +1702,10 @@ def main(argv: Sequence[str]) -> int:
     sub = ap.add_subparsers(dest="cmd")
 
     sub.add_parser("pre-commit", help="Run all pre-commit checks on staged changes.")
+    cm = sub.add_parser("commit-msg", help="Check commit message against GIT-10.")
+    cm.add_argument("msg_file", type=str)
     sub.add_parser("agent-hook", help="Claude Code PreToolUse hook (reads JSON on stdin).")
-    sub.add_parser("install-hook", help="Install .git/hooks/pre-commit.")
+    sub.add_parser("install-hook", help="Install .git/hooks/{pre-commit,commit-msg}.")
 
     al = sub.add_parser("allowlist-check", help="Check allowlists only shrank.")
     al.add_argument("--staged", action="store_true")
@@ -1376,6 +1736,9 @@ def main(argv: Sequence[str]) -> int:
         except Exception:
             root = script_dir.parent.parent
         return cmd_agent_hook(root)
+
+    if ns.cmd == "commit-msg":
+        return cmd_commit_msg(pathlib.Path(ns.msg_file))
 
     root = git_root()
     if ns.cmd == "pre-commit":
