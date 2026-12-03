@@ -16,8 +16,8 @@ the growth chart's readiness panel), and writes:
   3. the matrix: every row in scope by area, with its status, release, MoSCoW, linked tests, open bugs and other
      open issues. A row with no linked test says so; that is information, not a failure.
 
-A row is done when it is in main, has shipped in a beta and been used for real, with no open blocking bug
-(governance/artefacts/requirements.md, "Status values").
+A row is done when it is built in main; open bugs against a done row are flagged automatically from GitHub and block
+readiness until closed (governance/artefacts/requirements.md, "Status values").
 """
 import argparse
 import datetime as dt

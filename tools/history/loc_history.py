@@ -261,7 +261,7 @@ def draw_readiness(axg, rt, rows, have_issues, by_label):
                 axg.text(j + 0.5, i + 0.86, f"\u26a0 {blocked} blocked by {'a bug' if blocked == 1 else 'bugs'}", ha="center", va="center",
                          fontsize=7.5, fontweight="bold", color="white" if frac > 0.55 else RED)
     axg.set_title("Release readiness: requirements by area, release and MoSCoW "
-                  "(done = shipped in a beta, used, no open bug)", loc="left", fontsize=11, pad=4)
+                  "(done = built in main; blocked = open bug)", loc="left", fontsize=11, pad=4)
 
 
 

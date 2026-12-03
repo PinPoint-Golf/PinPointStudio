@@ -1,6 +1,6 @@
 # PinPoint Studio use cases
 
-**Version 1.3, 3 Dec 2026; version 1.0 approved by the Product Owner on 26 Nov 2026**[^approved]. It organises the requirements ([`requirements.md`](requirements.md), v1.3) into epics and use cases; it adds no requirement and changes none. The steps it found uncovered are now requirements of their own, named where they occur[^gaps].
+**Version 1.4, 3 Dec 2026; version 1.0 approved by the Product Owner on 26 Nov 2026**[^approved]. It organises the requirements ([`requirements.md`](requirements.md), v1.4) into epics and use cases; it adds no requirement and changes none. The steps it found uncovered are now requirements of their own, named where they occur[^gaps].
 
 | Document control | Value |
 |---|---|
@@ -10,7 +10,7 @@
 | **Traced by** | [`uc-map.csv`](uc-map.csv), beside this page: one row per requirement, with the use cases it is a step of, a path of, or a constraint on.[^home] |
 | **How it changes** | As the requirements do (`requirements.md`, "How a requirement changes"): proposed, approved by the Product Owner, and recorded in this page's change log. A use case that needs a step no requirement covers names the gap and its proposed requirement in the same change (proposed, for the Product Owner) |
 | **Ids** | `EP-n` for an epic and `UC-n` for a use case, numbered once and never reused; a use case keeps its id if it moves to another epic. `UCG-n` numbers a step no requirement covers, fixed once and never reused, so a gap keeps its id when others are added or struck |
-| **Status of this page** | v1.3, 3 Dec 2026: 9 epics, 45 use cases, 203 main-path steps, 69 alternative or failure paths (43 of them could lose a shot, a setting or other work, or misfile it). 279 of the 279 requirements map to a use case; 0 steps and paths have no requirement. Of the 19 gaps the use cases found, 18 are now requirements and 1 is struck |
+| **Status of this page** | v1.4, 3 Dec 2026: 9 epics, 45 use cases, 203 main-path steps, 69 alternative or failure paths (43 of them could lose a shot, a setting or other work, or misfile it). 279 of the 279 requirements map to a use case; 0 steps and paths have no requirement. Of the 19 gaps the use cases found, 18 are now requirements and 1 is struck |
 
 ## How to read a use case
 
@@ -50,7 +50,7 @@ Each step's sentence traces to the requirements in its row. A requirement marked
 
 The studio owner installs the app on the studio's computers and keeps it up to date, without ever losing a session or a golfer's history to an update.
 
-Where it stands: 24 requirements: 2 done; 13 partial; 6 planned; 3 proposed.
+Where it stands: 24 requirements: 10 done; 5 partial; 9 planned.
 
 ### UC-1 Install the app on a studio computer
 
@@ -58,7 +58,7 @@ Where it stands: 24 requirements: 2 done; 13 partial; 6 planned; 3 proposed.
 |---|---|---|
 | Studio owner | A working app on a new machine, ready for a first session. | A new or rebuilt studio computer. |
 
-Where it stands: 9 requirements: 1 done; 7 partial; 1 proposed.
+Where it stands: 9 requirements: 6 done; 2 partial; 1 planned.
 
 **Main path**
 
@@ -75,7 +75,7 @@ Where it stands: 9 requirements: 1 done; 7 partial; 1 proposed.
 | When | What happens | Covered by | At stake |
 |---|---|---|---|
 | The machine has no supported graphics card | Body tracking (the pose engine) runs on the card it has, or on the processor. | REQ-INST-9 | – |
-| The studio owner refuses a permission | The app says what will not work without it and how to grant it later. | REQ-INST-14 (proposed) (the use cases' gap UCG-1) | could stop a device working |
+| The studio owner refuses a permission | The app says what will not work without it and how to grant it later. | REQ-INST-14 (the use cases' gap UCG-1) | could stop a device working |
 
 **Also binds:** REQ-PERF-7
 
@@ -85,7 +85,7 @@ Where it stands: 9 requirements: 1 done; 7 partial; 1 proposed.
 |---|---|---|
 | Studio owner | The latest build, installed safely, with the golfer's history intact. | An update is published on the chosen channel, or the studio owner asks for a check. |
 
-Where it stands: 14 requirements: 1 done; 6 partial; 5 planned; 2 proposed.
+Where it stands: 14 requirements: 4 done; 3 partial; 7 planned.
 
 **Main path**
 
@@ -106,8 +106,8 @@ Where it stands: 14 requirements: 1 done; 6 partial; 5 planned; 2 proposed.
 | The signature does not check | The app refuses the update. | REQ-INST-4 | – |
 | The installed update fails or will not start | The previous version can be put back, with the library untouched, including reading any file the newer version wrote. | REQ-INST-15 (the use cases' gap UCG-2) | could lose other work |
 | The new version changes what a stored field means | The change is caught. | REQ-HON-14 | could lose other work |
-| The app is uninstalled or reinstalled | The library is left untouched. | REQ-INST-16 (proposed) (the use cases' gap UCG-3) | could lose a shot |
-| Any update installs | The studio's settings, the bay's calibration and set-up, the paired phones and the Coaching Lead's edits to the model are all kept. | REQ-INST-17 (proposed) (the use cases' gap UCG-15) | could lose a setting |
+| The app is uninstalled or reinstalled | The library is left untouched. | REQ-INST-16 (the use cases' gap UCG-3) | could lose a shot |
+| Any update installs | The studio's settings, the bay's calibration and set-up, the paired phones and the Coaching Lead's edits to the model are all kept. | REQ-INST-17 (the use cases' gap UCG-15) | could lose a setting |
 
 ### UC-3 Find out which version is running, and get help with a problem
 
@@ -115,7 +115,7 @@ Where it stands: 14 requirements: 1 done; 6 partial; 5 planned; 2 proposed.
 |---|---|---|
 | Studio owner | Enough information for support to solve a problem in the studio. | Something goes wrong, or the studio owner wants to know the version. |
 
-Where it stands: 3 requirements: 2 partial; 1 planned.
+Where it stands: 3 requirements: 1 done; 1 partial; 1 planned.
 
 **Main path**
 
@@ -134,7 +134,7 @@ Where it stands: 3 requirements: 2 partial; 1 planned.
 
 The studio owner connects the cameras, phones, sensors and launch monitor, runs the Rig Setup Wizard and calibrates once for the bay, and sets the app up the way the studio works, so each session can start straight to Ready.
 
-Where it stands: 52 requirements: 9 done; 26 partial; 13 planned; 4 proposed.
+Where it stands: 52 requirements: 24 done; 12 partial; 16 planned.
 
 ### UC-4 Connect and frame the cameras
 
@@ -142,7 +142,7 @@ Where it stands: 52 requirements: 9 done; 26 partial; 13 planned; 4 proposed.
 |---|---|---|
 | Studio owner | Every camera giving a sharp, well-lit, well-framed picture in its role. | A new camera, a moved camera, or a first set-up. |
 
-Where it stands: 8 requirements: 2 done; 4 partial; 2 planned.
+Where it stands: 8 requirements: 5 done; 1 partial; 2 planned.
 
 **Main path**
 
@@ -167,7 +167,7 @@ Where it stands: 8 requirements: 2 done; 4 partial; 2 planned.
 |---|---|---|
 | Studio owner | One or two phones filming as cameras, reconnecting by themselves on later visits. | A phone is to be used as a camera. |
 
-Where it stands: 6 requirements: 4 partial; 1 planned; 1 proposed.
+Where it stands: 6 requirements: 1 done; 3 partial; 2 planned.
 
 **Main path**
 
@@ -184,7 +184,7 @@ Where it stands: 6 requirements: 4 partial; 1 planned; 1 proposed.
 | When | What happens | Covered by | At stake |
 |---|---|---|---|
 | The two apps' versions cannot work together | The app says which one to update. | REQ-CAP-34 | – |
-| The studio no longer uses a phone | The studio owner unpairs it, and it stops reconnecting. | REQ-DEV-29 (proposed) (the use cases' gap UCG-4) | – |
+| The studio no longer uses a phone | The studio owner unpairs it, and it stops reconnecting. | REQ-DEV-29 (the use cases' gap UCG-4) | – |
 
 ### UC-6 Connect the sensors, the launch monitor and the microphone
 
@@ -192,7 +192,7 @@ Where it stands: 6 requirements: 4 partial; 1 planned; 1 proposed.
 |---|---|---|
 | Studio owner | Every sensor and the launch monitor connected, set up the same way each time, and worn where this session needs it. | A session needs sensors or ball data. |
 
-Where it stands: 7 requirements: 3 partial; 4 planned.
+Where it stands: 7 requirements: 3 done; 4 planned.
 
 **Main path**
 
@@ -216,7 +216,7 @@ Where it stands: 7 requirements: 3 partial; 4 planned.
 |---|---|---|
 | Golfer | A calibration the golfer can trust, done without touching the screen. | A sensor is connected, moved, or its calibration is no longer valid. |
 
-Where it stands: 7 requirements: 6 partial; 1 proposed.
+Where it stands: 7 requirements: 3 done; 3 partial; 1 planned.
 
 **Main path**
 
@@ -231,7 +231,7 @@ Where it stands: 7 requirements: 6 partial; 1 proposed.
 
 | When | What happens | Covered by | At stake |
 |---|---|---|---|
-| The calibration stops being valid (a lost link, a re-link, a move to another body segment)[^c5] | The app clears it and tells the golfer. | REQ-DEV-12 (proposed) | could lose a setting |
+| The calibration stops being valid (a lost link, a re-link, a move to another body segment)[^c5] | The app clears it and tells the golfer. | REQ-DEV-12 | could lose a setting |
 | The evidence cannot be saved | The golfer is told. | REQ-REL-5 | could lose other work |
 
 ### UC-8 Set up and calibrate the bay rig
@@ -240,7 +240,7 @@ Where it stands: 7 requirements: 6 partial; 1 proposed.
 |---|---|---|
 | Studio owner | Fixed bay configured and cameras calibrated once per bay, remembered for every later session so 3-D readings are measured and session start skips fixed-bay steps. | A new bay, first set-up, or a camera/device moved. |
 
-Where it stands: 8 requirements: 1 done; 1 partial; 5 planned; 1 proposed.
+Where it stands: 8 requirements: 2 done; 1 partial; 5 planned.
 
 **Main path**
 
@@ -258,7 +258,7 @@ Where it stands: 8 requirements: 1 done; 1 partial; 5 planned; 1 proposed.
 |---|---|---|---|
 | A camera was knocked overnight | The session check says the calibration no longer holds. | REQ-DEV-16 | – |
 | Saving a set-up change fails | The studio owner's change still takes effect, and is not refused. | REQ-DEV-20 | could lose a setting |
-| Saving a set-up change fails | The studio owner is told it was not saved, so it is not lost unnoticed at the next start. | REQ-DEV-30 (proposed) (the use cases' gap UCG-16) | could lose a setting |
+| Saving a set-up change fails | The studio owner is told it was not saved, so it is not lost unnoticed at the next start. | REQ-DEV-30 (the use cases' gap UCG-16) | could lose a setting |
 | The cameras are not calibrated | Readings that need calibration say they are estimated. | REQ-HON-6, REQ-ANA-16 | – |
 
 ### UC-9 Set the app up the way the studio works
@@ -267,7 +267,7 @@ Where it stands: 8 requirements: 1 done; 1 partial; 5 planned; 1 proposed.
 |---|---|---|
 | Studio owner | Screens, words, units, storage and privacy set once for the studio. | A first set-up, or a change of preference. |
 
-Where it stands: 15 requirements: 4 done; 9 partial; 1 planned; 1 proposed.
+Where it stands: 15 requirements: 9 done; 4 partial; 2 planned.
 
 **Main path**
 
@@ -279,7 +279,7 @@ Where it stands: 15 requirements: 4 done; 9 partial; 1 planned; 1 proposed.
 | 4 | The studio owner chooses where the library lives, including a shared folder. | REQ-LIB-15 |
 | 5 | The studio owner chooses what is kept with each shot and at what video quality, and the rules for archiving and emptying the trash. | REQ-LIB-27, REQ-LIB-26 |
 | 6 | The studio owner enters the studio's and the coach's details for reports. | REQ-REV-32 |
-| 7 | The studio owner turns outside services (speech, voice, a language model, email) and crash reports on or off; nothing leaves the machine unless turned on. | REQ-PRIV-2 (proposed), REQ-PRIV-6, REQ-PRIV-1 |
+| 7 | The studio owner turns outside services (speech, voice, a language model, email) and crash reports on or off; nothing leaves the machine unless turned on. | REQ-PRIV-2, REQ-PRIV-6, REQ-PRIV-1 |
 | 8 | Passwords and keys entered go to the system's secure store. | REQ-PRIV-3 |
 
 **Alternative and failure paths**
@@ -309,7 +309,7 @@ Where it stands: 2 requirements: 2 done.
 
 The golfer hits balls at their own pace, hands on the club, and every swing is kept as one shot with everything every device saw, ready for the next swing at once.
 
-Where it stands: 68 requirements: 11 done; 36 partial; 12 planned; 7 proposed; 2 won't have.
+Where it stands: 68 requirements: 28 done; 20 partial; 13 planned; 5 proposed; 2 won't have.
 
 ### UC-11 Start a session
 
@@ -317,7 +317,7 @@ Where it stands: 68 requirements: 11 done; 36 partial; 12 planned; 7 proposed; 2
 |---|---|---|
 | Golfer | Capturing, for the right golfer, with the right club, in under two minutes. | The golfer, or the coach for a pupil, starts a practice or a lesson. |
 
-Where it stands: 17 requirements: 6 done; 6 partial; 2 planned; 3 proposed.
+Where it stands: 17 requirements: 9 done; 3 partial; 3 planned; 2 proposed.
 
 **Main path**
 
@@ -339,7 +339,7 @@ Where it stands: 17 requirements: 6 done; 6 partial; 2 planned; 3 proposed.
 | No golfer is chosen | Shots are kept for a golfer to be assigned later. | REQ-LIB-1 | could file shots under the wrong golfer |
 | The golfer's session is live on another computer | The app does not record into it. | REQ-LIB-16 | could lose a shot |
 | The session starts from another path (continuing today's, or from Home) | It still opens in Capture. | REQ-CAP-21 | – |
-| The disk is nearly full | The app warns before the session starts. | REQ-CAP-35 (proposed) (the use cases' gap UCG-6) | could lose a shot |
+| The disk is nearly full | The app warns before the session starts. | REQ-CAP-35 (the use cases' gap UCG-6) | could lose a shot |
 
 **Also binds:** REQ-PERF-2, REQ-PERF-7
 
@@ -349,7 +349,7 @@ Where it stands: 17 requirements: 6 done; 6 partial; 2 planned; 3 proposed.
 |---|---|---|
 | Golfer | Every real swing kept as one complete shot, with nothing for the golfer to touch. | The golfer swings while the app shows it is capturing. |
 
-Where it stands: 23 requirements: 3 done; 14 partial; 5 planned; 1 won't have.
+Where it stands: 23 requirements: 10 done; 8 partial; 4 planned; 1 won't have.
 
 **Main path**
 
@@ -387,7 +387,7 @@ Where it stands: 23 requirements: 3 done; 14 partial; 5 planned; 1 won't have.
 |---|---|---|
 | Golfer | One shot per ball with both phones' clips, and a clear view of which clips have arrived. | A session with one or two phones as cameras. |
 
-Where it stands: 5 requirements: 3 partial; 2 planned.
+Where it stands: 5 requirements: 2 done; 1 partial; 2 planned.
 
 **Main path**
 
@@ -427,14 +427,14 @@ Where it stands: 3 requirements: 1 done; 1 partial; 1 planned.
 |---|---|---|
 | Golfer | One failure costs at most what failed, never the session. | A device drops out, the shared library goes out of reach, or a problem recurs. |
 
-Where it stands: 5 requirements: 2 partial; 1 planned; 1 proposed; 1 won't have.
+Where it stands: 5 requirements: 2 done; 2 planned; 1 won't have.
 
 **Main path**
 
 | # | Step | Covered by |
 |---|---|---|
 | 1 | The app keeps capturing, tells the golfer which device was lost, and keeps each shot with what remains. | REQ-CAP-14 |
-| 2 | A sensor that re-links has its calibration cleared, and the golfer is told. | REQ-DEV-12 (proposed) |
+| 2 | A sensor that re-links has its calibration cleared, and the golfer is told. | REQ-DEV-12 |
 | 3 | If the shared library goes out of reach, the app keeps working, says so, and catches up when it returns. | REQ-REL-9 (won't have)[^wont-rel9] |
 | 4 | Each problem is reported once. | REQ-REL-8 |
 
@@ -450,7 +450,7 @@ Where it stands: 5 requirements: 2 partial; 1 planned; 1 proposed; 1 won't have.
 |---|---|---|
 | Golfer | A session closed with every shot and its diagnosis on disk. | The golfer presses End, closes the window, quits from the menu, or an update asks to quit. |
 
-Where it stands: 15 requirements: 13 partial; 1 planned; 1 proposed.
+Where it stands: 15 requirements: 4 done; 9 partial; 1 planned; 1 proposed.
 
 **Main path**
 
@@ -501,7 +501,7 @@ Where it stands: 4 requirements: 2 done; 1 partial; 1 proposed.
 |---|---|---|
 | Coach | Pupil after pupil, all day, without the app slowing down or misfiling a shot. | A teaching day. |
 
-Where it stands: 7 requirements: 1 done; 4 partial; 1 planned; 1 proposed.
+Where it stands: 7 requirements: 4 done; 1 partial; 1 planned; 1 proposed.
 
 **Main path**
 
@@ -525,7 +525,7 @@ Where it stands: 7 requirements: 1 done; 4 partial; 1 planned; 1 proposed.
 
 The golfer or coach looks back at a shot: sees it from every camera, reads what the app measured and how far to trust it, and asks what happened on it and how it compares.
 
-Where it stands: 78 requirements: 21 done; 39 partial; 14 planned; 4 proposed.
+Where it stands: 78 requirements: 35 done; 25 partial; 15 planned; 3 proposed.
 
 ### UC-19 Replay a shot
 
@@ -533,7 +533,7 @@ Where it stands: 78 requirements: 21 done; 39 partial; 14 planned; 4 proposed.
 |---|---|---|
 | Golfer | See the swing from every side, in step, with what the app tracked drawn over it. | A shot is captured, or the golfer picks one from the session. |
 
-Where it stands: 9 requirements: 3 done; 6 partial.
+Where it stands: 9 requirements: 6 done; 3 partial.
 
 **Main path**
 
@@ -561,13 +561,13 @@ Where it stands: 9 requirements: 3 done; 6 partial.
 |---|---|---|
 | Golfer | Every reading the shot supports, named and graded in golf words. | The golfer opens a shot's readings. |
 
-Where it stands: 37 requirements: 8 done; 18 partial; 9 planned; 2 proposed.
+Where it stands: 37 requirements: 15 done; 11 partial; 10 planned; 1 proposed.
 
 **Main path**
 
 | # | Step | Covered by |
 |---|---|---|
-| 1 | The app shows the swing positions P1 to P10, named in plain words or explained on hover. | REQ-ANA-3, REQ-ANA-4 (proposed) |
+| 1 | The app shows the swing positions P1 to P10, named in plain words or explained on hover. | REQ-ANA-3, REQ-ANA-4 |
 | 2 | The app shows the body readings: posture, turn, lower and upper body, wrists, tempo and head movement, and the kinematic sequence. | REQ-ANA-5, REQ-ANA-13, REQ-ANA-14, REQ-ANA-15, REQ-ANA-16, REQ-ANA-17, REQ-ANA-21, REQ-ANA-22, REQ-ANA-36, REQ-ANA-24 |
 | 3 | The app shows the club readings: shaft and clubhead from both views, combined in 3-D, the plane and delivery, clubhead speed, low point and the face from the wrist sensor. | REQ-ANA-6, REQ-ANA-7, REQ-ANA-8, REQ-ANA-9, REQ-ANA-11, REQ-ANA-18, REQ-ANA-35 (proposed) |
 | 4 | The app shows set-up aim, ball position and reach, lead-side load and ground force, and the impact camera's numbers. | REQ-ANA-19, REQ-ANA-20, REQ-ANA-25, REQ-ANA-26 |
@@ -592,7 +592,7 @@ Where it stands: 37 requirements: 8 done; 18 partial; 9 planned; 2 proposed.
 |---|---|---|
 | Golfer | Know how sure each number is, and why one is missing. | A reading looks surprising, or is missing. |
 
-Where it stands: 11 requirements: 2 done; 6 partial; 3 planned.
+Where it stands: 11 requirements: 4 done; 4 partial; 3 planned.
 
 **Main path**
 
@@ -618,7 +618,7 @@ Where it stands: 11 requirements: 2 done; 6 partial; 3 planned.
 |---|---|---|
 | Golfer | A plain answer to "what happened there?" after a bad shot. | A shot the golfer did not like. |
 
-Where it stands: 5 requirements: 2 done; 2 partial; 1 planned.
+Where it stands: 5 requirements: 3 done; 1 partial; 1 planned.
 
 **Main path**
 
@@ -636,7 +636,7 @@ Where it stands: 5 requirements: 2 done; 2 partial; 1 planned.
 |---|---|---|
 | Golfer | See how a reading moved through the swing and what changed against another swing. | The golfer asks "what did I change?". |
 
-Where it stands: 13 requirements: 5 done; 5 partial; 1 planned; 2 proposed.
+Where it stands: 13 requirements: 6 done; 4 partial; 1 planned; 2 proposed.
 
 **Main path**
 
@@ -676,7 +676,7 @@ Where it stands: 3 requirements: 1 done; 2 partial.
 
 After or during a session the golfer and coach see what the session showed: the faults and their likely causes, the evidence, what went well, and the few things to work on.
 
-Where it stands: 35 requirements: 9 done; 18 partial; 3 planned; 5 proposed.
+Where it stands: 35 requirements: 15 done; 12 partial; 4 planned; 4 proposed.
 
 ### UC-24 See the session's diagnosis
 
@@ -684,7 +684,7 @@ Where it stands: 35 requirements: 9 done; 18 partial; 3 planned; 5 proposed.
 |---|---|---|
 | Golfer | Know what the session showed, and why, with the evidence to check it. | During a session, or after it, on Home or the session's diagnosis. |
 
-Where it stands: 19 requirements: 7 done; 12 partial.
+Where it stands: 19 requirements: 11 done; 8 partial.
 
 **Main path**
 
@@ -714,7 +714,7 @@ Where it stands: 19 requirements: 7 done; 12 partial.
 |---|---|---|
 | Coach | One or two things to work on, causes before what they cause, that the golfer can take home. | The end of a session or a lesson, or a look at the work-ons. |
 
-Where it stands: 12 requirements: 1 done; 5 partial; 3 planned; 3 proposed.
+Where it stands: 12 requirements: 3 done; 3 partial; 4 planned; 2 proposed.
 
 **Main path**
 
@@ -733,7 +733,7 @@ Where it stands: 12 requirements: 1 done; 5 partial; 3 planned; 3 proposed.
 | When | What happens | Covered by | At stake |
 |---|---|---|---|
 | The coach is teaching a pupil | The app's coaching reasoning stays off the pupil's screen, one step away on the coach's. | REQ-COACH-17 (proposed) | – |
-| The golfer turns on the end-of-session observation | The app gives an observation at the end of the session; nothing goes to an outside service the golfer has not turned on. | REQ-COACH-23, REQ-PRIV-2 (proposed) | – |
+| The golfer turns on the end-of-session observation | The app gives an observation at the end of the session; nothing goes to an outside service the golfer has not turned on. | REQ-COACH-23, REQ-PRIV-2 | – |
 
 **Also binds:** REQ-ACC-5
 
@@ -757,7 +757,7 @@ Where it stands: 4 requirements: 1 done; 1 partial; 2 proposed. **Half or more o
 
 The golfer and coach follow what is being worked on from one session to the next: lessons with a purpose, practice against the one thing prescribed, play, and progress over weeks and months.
 
-Where it stands: 25 requirements: 3 done; 6 partial; 3 planned; 13 proposed. **Half or more of its requirements are proposed: much of this epic is not yet built or scheduled.**
+Where it stands: 25 requirements: 6 done; 3 partial; 3 planned; 13 proposed. **Half or more of its requirements are proposed: much of this epic is not yet built or scheduled.**
 
 ### UC-27 Track progress over weeks and months
 
@@ -785,7 +785,7 @@ Where it stands: 8 requirements: 3 done; 2 partial; 1 planned; 2 proposed.
 |---|---|---|
 | Coach | A lesson with a purpose that concludes with a takeaway and leads into the next. | A pupil arrives for a lesson. |
 
-Where it stands: 7 requirements: 2 partial; 1 planned; 4 proposed. **Half or more of its requirements are proposed: much of this use case is not yet built or scheduled.**
+Where it stands: 7 requirements: 2 done; 1 planned; 4 proposed. **Half or more of its requirements are proposed: much of this use case is not yet built or scheduled.**
 
 **Main path**
 
@@ -820,7 +820,7 @@ Where it stands: 5 requirements: 1 partial; 1 planned; 3 proposed. **Half or mor
 |---|---|---|
 | Golfer | See how the swing holds up in play, without the round polluting practice. | The golfer plays a round on the simulator. |
 
-Where it stands: 4 requirements: 1 partial; 3 proposed. **Half or more of its requirements are proposed: much of this use case is not yet built or scheduled.**
+Where it stands: 4 requirements: 1 done; 3 proposed. **Half or more of its requirements are proposed: much of this use case is not yet built or scheduled.**
 
 **Main path**
 
@@ -849,7 +849,7 @@ Where it stands: 1 requirement: 1 proposed. **Every requirement here is proposed
 
 The golfer leaves with a report, and the golfer's data can leave the app when the golfer chooses: to a coach for review, or out as files, and nothing more than the golfer chose.
 
-Where it stands: 22 requirements: 3 done; 7 partial; 4 planned; 8 proposed.
+Where it stands: 22 requirements: 4 done; 6 partial; 6 planned; 6 proposed.
 
 ### UC-32 Make and send a session report
 
@@ -857,7 +857,7 @@ Where it stands: 22 requirements: 3 done; 7 partial; 4 planned; 8 proposed.
 |---|---|---|
 | Coach | The golfer takes home what happened, what to work on and why, under the studio's name. | The end of a session or lesson. |
 
-Where it stands: 12 requirements: 1 done; 6 partial; 3 planned; 2 proposed.
+Where it stands: 12 requirements: 2 done; 5 partial; 5 planned.
 
 **Main path**
 
@@ -874,7 +874,7 @@ Where it stands: 12 requirements: 1 done; 6 partial; 3 planned; 2 proposed.
 
 | When | What happens | Covered by | At stake |
 |---|---|---|---|
-| The email cannot be sent | The app says so and keeps the report to send again. | REQ-REV-36 (proposed) (the use cases' gap UCG-11) | could lose other work |
+| The email cannot be sent | The app says so and keeps the report to send again. | REQ-REV-36 (the use cases' gap UCG-11) | could lose other work |
 | The golfer has not consented to photos | The report goes without them. | REQ-PRIV-4 | – |
 
 **Also binds:** REQ-PRIV-2
@@ -932,7 +932,7 @@ Where it stands: 4 requirements: 1 done; 1 partial; 2 proposed. **Half or more o
 
 The golfer's and coach's history is never lost, misfiled or removed without their say: through crashes, upgrades and a shared folder, and back again from the trash or an archive.
 
-Where it stands: 29 requirements: 6 done; 15 partial; 3 planned; 4 proposed; 1 won't have.
+Where it stands: 29 requirements: 8 done; 13 partial; 4 planned; 3 proposed; 1 won't have.
 
 ### UC-36 Look after the golfers
 
@@ -983,7 +983,7 @@ Where it stands: 2 requirements: 2 done.
 |---|---|---|
 | Golfer | A shot removed only by choice, and recoverable until the app's own clean-up purges it. | A false shot, or a shot the golfer does not want. |
 
-Where it stands: 3 requirements: 3 partial.
+Where it stands: 3 requirements: 1 done; 2 partial.
 
 **Main path**
 
@@ -1007,7 +1007,7 @@ Where it stands: 3 requirements: 3 partial.
 |---|---|---|
 | Studio owner | A library that fits the disk, with nothing lost that was not chosen. | The disk is filling, or the archiving rules fall due. |
 
-Where it stands: 5 requirements: 1 done; 2 partial; 1 planned; 1 proposed.
+Where it stands: 5 requirements: 3 done; 1 planned; 1 proposed.
 
 **Main path**
 
@@ -1070,7 +1070,7 @@ Where it stands: 3 requirements: 3 partial.
 |---|---|---|
 | Golfer | A golfer's history improves with the app, and says which version made each result. | A new version improves an analysis, or the golfer asks for a re-analysis. |
 
-Where it stands: 7 requirements: 4 partial; 2 planned; 1 proposed.
+Where it stands: 7 requirements: 4 partial; 3 planned.
 
 **Main path**
 
@@ -1086,7 +1086,7 @@ Where it stands: 7 requirements: 4 partial; 2 planned; 1 proposed.
 | When | What happens | Covered by | At stake |
 |---|---|---|---|
 | A re-analysis stops part-way | The app says it did not finish. | REQ-ANA-32 | could lose other work |
-| The golfer asks for a re-analysis | Every input of the golfer's and the coach's (ratings, notes, club corrections, the coach's marks, the reference swing) is kept as it was. | REQ-LIB-31 (proposed) (the use cases' gap UCG-19) | could lose the golfer's own input |
+| The golfer asks for a re-analysis | Every input of the golfer's and the coach's (ratings, notes, club corrections, the coach's marks, the reference swing) is kept as it was. | REQ-LIB-31 (the use cases' gap UCG-19) | could lose the golfer's own input |
 | A swing file written by a much older version | It still opens, with the set-up it was captured with. | REQ-LIB-23 | could lose a shot |
 | An update arrives during the re-analysis | The update waits. | REQ-INST-5 | could lose other work |
 
@@ -1191,6 +1191,7 @@ These hold everywhere they apply; the use cases above name them only where they 
 | v1.1 | 26 Nov 2026 | With the requirements' v1.1: REQ-CAP-36 is won't have, and UC-12's path for a reading paired with the wrong shot says so; REQ-INST-15 is planned, and nothing waits on the Solution Architect; the four counts that named them follow. UC-7's lost-calibration path no longer names a zero: the trunk calibration sets "straight" | the Product Owner[^wont]; the Solution Architect (REQ-INST-15)[^sa-afternoon]; the Product Owner and the Design Lead (the zero)[^c5] |
 | v1.2 | 26 Nov 2026 | With the requirements' v1.2: REQ-REL-9 (keep capturing when the shared library is out of reach) is won't have, and UC-15's and UC-41's paths for it say so; REQ-CAP-21 (every session starts in Capture) is built, not verified. The counts of EP-3, EP-8, UC-11, UC-15 and UC-41 follow. The requirements' release and MoSCoW ratings are not repeated here | the Product Owner[^wont-rel9] |
 | v1.3 | 3 Dec 2026 | With the requirements' v1.3: added REQ-DEV-31 (Rig Setup Wizard) as step 1 of UC-8 (retitled "Set up and calibrate the bay rig"); updated UC-11 step 3 for REQ-DEV-22 (now planned, skipping fixed-bay steps once the saved Rig passes its quick check). Updated counts for EP-2, EP-3, UC-8 and UC-11 (279 requirements, 203 main-path steps) | the Product Owner |
+| v1.4 | 3 Dec 2026 | With the requirements' v1.4 (built in main vs not built yet; "to confirm" retired): refreshed every epic and use case's "Where it stands" count and cleared `(proposed)` tags on requirements now planned or done | the Product Owner |
 
 [^approved]: Product Owner, 26 Nov 2026 (the use-case decisions: "agree with your recommendations"): Q1, nine epics; Q2, the gaps; Q4, this page's home.
 [^po]: Product Owner, 26 Nov 2026: "we need a layer above the PRD that organises the requirements into use-cases and epics."
