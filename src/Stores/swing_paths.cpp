@@ -83,6 +83,13 @@ int SwingPaths::nextSessionCounter(const QString& athleteDir, const QString& bas
     return maxSessionIndex(athleteDir, base) + 1;
 }
 
+QString SwingPaths::sessionFolderBaseOf(const QString& folderName)
+{
+    static const QRegularExpression counted(QStringLiteral("^(.+)_(\\d+)$"));
+    const auto m = counted.match(folderName);
+    return m.hasMatch() ? m.captured(1) : QString();
+}
+
 QString SwingPaths::swingFolderName(int swingNumber)
 {
     if (swingNumber < 1)

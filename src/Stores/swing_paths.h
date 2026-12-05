@@ -33,7 +33,8 @@ namespace pinpoint {
 // The library's names: the one place that COMPOSES a session or swing folder name, reads the number
 // of a `swing_NNNN` folder, and lists a session's swing folders (P7, lint A3; refactor step 2.1,
 // brief §4.2). Reading a SESSION folder's name — its date, type and `_NN` — is SessionIdentity's
-// (src/DomainModel/session_identity.h), and only for a session without a session file.
+// (src/DomainModel/session_identity.h), and only for a session without a session file; the one
+// exception is here, the inverse of the composition: a name's base, for a move that renumbers (#205).
 //
 //   <athleteLibraryPath>/
 //     <athlete-name-sanitised>/          athlete level
@@ -66,6 +67,10 @@ public:
     static QString sessionFolderName(const QString& base, int counter);
     // One past the highest "_NN" of the "<base>_NN" folders under athleteDir (1 when there are none).
     static int nextSessionCounter(const QString& athleteDir, const QString& base);
+    // The "<base>" of a "<base>_NN" session folder name (its "_NN", one digit or more, taken off): the inverse of
+    // sessionFolderName. "" when the name ends in no counter. A session moved into a folder that already holds its
+    // name keeps its base and takes the next free number for it there (#205).
+    static QString sessionFolderBaseOf(const QString& folderName);
 
     // "swing_0007" for 7; "" for a number below 1.
     static QString swingFolderName(int swingNumber);

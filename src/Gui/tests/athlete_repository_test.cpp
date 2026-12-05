@@ -43,6 +43,8 @@
 #include "../../Stores/swing_paths.h"
 #include "../../Stores/swing_store_repository.h"   // the Shots' recordings door (the Wrist ★, step 5.7b)
 #include "../../DomainModel/shot.h"
+#include "../../DomainModel/athlete_diagnostics.h"   // the golfer's work-ons history after a move (#205)
+#include "../../Diagnostics/derived/session_results.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -100,6 +102,28 @@ bool writeBytes(const QString &path, const QByteArray &bytes)
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile f(path);
     return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(bytes) == bytes.size();
+}
+
+// A session's summary (work_ons.json) as its SessionDiagnostics writes it: keyed by the folder's name at the time
+// (FIELD-LIST F1), one listed condition, `shots` shots, started at `startMs` (athlete_diagnostics_test's summaryOf).
+bool writeSummary(const QString &sessionFolder, qint64 startMs, int shots)
+{
+    analysis::SessionResults r;
+    r.workOns.sessionId = QFileInfo(sessionFolder).fileName();
+    r.workOns.startMs = r.workOns.endMs = startMs;
+    r.workOns.shotCount = shots;
+    analysis::PriorityEntry e;
+    e.id = QStringLiteral("test.cond");
+    e.rank = 1;
+    e.fired = e.assessable = shots;
+    r.workOns.entries.push_back(e);
+    analysis::PriorityEvidence ev;
+    ev.id = e.id;
+    ev.state = analysis::SessionEvidence::Pattern;
+    ev.fired = ev.assessable = shots;
+    r.workOns.evidence.push_back(ev);
+    r.hasGrowth = true;
+    return writeBytes(SessionFiles::workOnsFile(sessionFolder), QJsonDocument(analysis::sessionResultsToJson(r)).toJson());
 }
 
 AthleteRecord named(const QString &name)
@@ -1030,8 +1054,9 @@ private slots:
         c.refreshActivity();
         QVERIFY(c.selectAthlete(unassignedAthleteId().toString()));
         QVERIFY(c.currentIsUnassigned() && listed(unassignedAthleteId()));
-        // To a second golfer: a same-day Unassigned session takes the moved one's folder name again (…_Swing_01), which
-        // the first golfer's folder already holds — that refusal is its own finding (NOTES-5.1 E-8), not J-68's.
+        // To a second golfer: a same-day Unassigned session takes the moved one's folder name again (…_Swing_01). The move
+        // to the SAME golfer, whose folder already holds that name, is secondSameDayUnassignedSessionMovesToTheSameGolfer
+        // (#205, NOTES-5.1 E-8).
         Athlete *second = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Second Golfer"))).athlete;
         QVERIFY(second);
         c.refreshActivity();
@@ -1046,6 +1071,122 @@ private slots:
         QVERIFY(!c.moveSessionToAthlete(live->entry()->folder, golfer->id().toString()).isEmpty());
         QVERIFY(QFileInfo::exists(live->entry()->folder));
         live->end();
+    }
+
+    // #205 (NOTES-5.1 E-8): two no-golfer sessions of one day, both moved to the same golfer. The first moves out of
+    // Unassigned, so the second, started that day, takes the same folder name in (unassigned)/ — a name the golfer's
+    // folder already holds. Its move still succeeds: into the golfer's folder under the next free number for its name's
+    // base there (as a new session there would be numbered), its id and its swings kept, and the first session
+    // untouched. The golfer's work-ons history then holds both sessions, each under its own current folder name: the
+    // second's summary, written under its old name (the first's), is keyed by its new one.
+    void secondSameDayUnassignedSessionMovesToTheSameGolfer()
+    {
+        AthleteTestLibrary lib;
+        // One local day whatever the hour the test runs: the store's clock held at midday, a minute on at each read (by
+        // value: the store outlives this function's locals).
+        const QDateTime midday(QDate(2026, 11, 14), QTime(12, 0));
+        lib.sessions.setClockForTest([midday, n = 0]() mutable { return midday.addSecs(60 * n++).toUTC(); });
+        Athlete *golfer = lib.athletes->create(pinpoint::WriteKeysForTests::athlete(), named(QStringLiteral("Real Golfer"))).athlete;
+        QVERIFY(golfer);
+        Athlete *u = lib.athletes->unassigned(pinpoint::WriteKeysForTests::athlete(), /*create=*/true);
+        QVERIFY(u);
+        AthleteController &c = lib.makeController();
+        QSignalSpy moved(&c, &AthleteController::sessionMoved);
+
+        // The first no-golfer session, ended with a swing, moved to the golfer as the app moves it.
+        Session *s1 = u->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
+        QVERIFY(s1 && lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s1->id()).ok() && s1->end().ok());
+        const SessionId id1 = s1->id();
+        const QString from1 = s1->entry()->folder;
+        QVERIFY(writeSummary(from1, 1'000'000, 1));
+        c.refreshActivity();
+        QCOMPARE(c.moveSessionToAthlete(from1, golfer->id().toString()), QString());
+        QCOMPARE(moved.count(), 1);
+        const QString to1 = moved.at(0).at(1).toString();
+        QCOMPARE(clean(QFileInfo(to1).absolutePath()), clean(golfer->folder()));
+        QCOMPARE(QFileInfo(to1).fileName(), QFileInfo(from1).fileName());                              // no clash: its name kept
+        AthleteDiagnostics *d = AthleteDiagnostics::of(golfer);
+        QVERIFY(d);
+        QCOMPARE(d->records().keys(), QList<QString>{ QFileInfo(to1).fileName() });                    // its summary read
+
+        // The second, the same day, with two swings.
+        Session *s2 = u->startSession(QStringLiteral("swing"), QStringLiteral("date-name-type"));
+        QVERIFY(s2 && lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s2->id()).ok()
+                && lib.sessions.allocateSwing(pinpoint::WriteKeysForTests::session(), s2->id()).ok() && s2->end().ok());
+        const SessionId id2 = s2->id();
+        const QString from2 = s2->entry()->folder;
+        QVERIFY(id2 != id1);
+        QVERIFY(writeSummary(from2, 2'000'000, 2));
+
+        // THE PRECONDITION (the issue's): the second takes the first's folder name in (unassigned)/, and the golfer's
+        // folder already holds a session of that name.
+        QCOMPARE(clean(QFileInfo(from2).absolutePath()), clean(u->folder()));
+        QCOMPARE(QFileInfo(from2).fileName(), QFileInfo(from1).fileName());
+        QVERIFY(QFileInfo::exists(golfer->folder() + QLatin1Char('/') + QFileInfo(from2).fileName()));
+        QCOMPARE(SessionIdentity::parseLegacyFolderName(QFileInfo(from2).fileName()).day, midday.date());
+
+        const QMap<QString, QString> firstBefore = treeOf(to1);
+        const QStringList golferBefore = QDir(golfer->folder()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+
+        // The second moved to the same golfer: not refused.
+        c.refreshActivity();
+        QCOMPARE(c.moveSessionToAthlete(from2, golfer->id().toString()), QString());
+        QCOMPARE(moved.count(), 2);
+        const QString to2 = moved.at(1).at(1).toString();
+        QCOMPARE(clean(QFileInfo(to2).absolutePath()), clean(golfer->folder()));                       // the golfer's folder
+        QVERIFY(clean(to2) != clean(to1));
+        QVERIFY(!QFileInfo::exists(from2));
+
+        // Under the next free number for that day: its name is <a base>_NN, one past the highest NN the golfer's folder
+        // held for that base before the move, and of the session's day.
+        const QString name2 = QFileInfo(to2).fileName();
+        const QString base  = SwingPaths::sessionFolderBaseOf(name2);
+        QVERIFY2(!base.isEmpty(), qPrintable(name2));
+        int highest = 0;
+        for (const QString &e : golferBefore)
+            if (SwingPaths::sessionFolderBaseOf(e) == base)
+                highest = std::max(highest, SessionIdentity::parseLegacyFolderName(e).counter);
+        const LegacyFolderName parsed = SessionIdentity::parseLegacyFolderName(name2);
+        QVERIFY2(parsed.isSessionName(), qPrintable(name2));
+        QCOMPARE(parsed.day, midday.date());
+        QCOMPARE(parsed.counter, highest + 1);
+
+        // Its swings and its id kept; the golfer's now; Unassigned empty.
+        QVERIFY(QFileInfo::exists(to2 + QStringLiteral("/swing_0001")) && QFileInfo::exists(to2 + QStringLiteral("/swing_0002")));
+        const QJsonObject file2 = readJson(SessionFiles::sessionFile(to2));
+        QCOMPARE(file2.value(QStringLiteral("athleteId")).toString(), golfer->id().toString());
+        QCOMPARE(file2.value(QStringLiteral("sessionId")).toString(), id2.toString());
+        Session *there2 = golfer->sessionAt(to2);
+        QVERIFY(there2 && there2->id() == id2);
+        QList<SessionId> held;
+        for (const SessionIndexEntry &e : golfer->index())
+            held << e.id();
+        QCOMPARE(held.size(), 2);
+        QVERIFY(held.contains(id1) && held.contains(id2));
+        QVERIFY(u->index().isEmpty());
+
+        // The first untouched: every file and folder as it was, still the first session.
+        QCOMPARE(treeOf(to1), firstBefore);
+        Session *there1 = golfer->sessionAt(to1);
+        QVERIFY(there1 && there1->id() == id1);
+
+        // The golfer's work-ons history (read again on the move's event): both sessions, two records, neither written
+        // over, each under its own current folder name and naming its own session.
+        const QString name1 = QFileInfo(to1).fileName();
+        const QHash<QString, analysis::SessionPriorities> recs = d->records();
+        QList<QString> keys = recs.keys();
+        std::sort(keys.begin(), keys.end());
+        QList<QString> names{ name1, name2 };
+        std::sort(names.begin(), names.end());
+        QCOMPARE(keys, names);
+        QCOMPARE(recs.value(name1).sessionId, name1);
+        QCOMPARE(recs.value(name1).startMs, qint64(1'000'000));
+        QCOMPARE(recs.value(name1).shotCount, 1);
+        QCOMPARE(recs.value(name2).sessionId, name2);
+        QCOMPARE(recs.value(name2).startMs, qint64(2'000'000));
+        QCOMPARE(recs.value(name2).shotCount, 2);
+        QCOMPARE(d->sessionIdOf(name1), id1);
+        QCOMPARE(d->sessionIdOf(name2), id2);
     }
 };
 

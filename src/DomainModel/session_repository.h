@@ -435,7 +435,9 @@ public:
         if (copied) copied->clear();
         return { WriteResult::Status::Failed, QStringLiteral("This library cannot copy a session.") };
     }
-    // The session's folder moved into `to`'s, only its session file's athleteId rewritten. Called only by the Session
+    // The session's folder moved into `to`'s, only its session file's athleteId rewritten. Its folder name is kept; where
+    // `to`'s folder already holds that name, it takes the next free "_NN" for its own base there (#205); a name with no
+    // "_NN" is then refused. `newFolder` says where it went. Called only by the Session
     // (Session::moveTo, its Athlete's moveSessionTo: the shot-ownership plan's phase 5).
     virtual WriteResult moveToAthlete(SessionWriteKey, const SessionId &id, const SessionOwner &to, QString *newFolder = nullptr)
     {

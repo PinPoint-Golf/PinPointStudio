@@ -1009,9 +1009,19 @@ WriteResult SessionStore::moveToAthlete(SessionWriteKey, const SessionId &id, co
     const QString destDir = athleteFolder(to);
     if (!QDir().mkpath(destDir))
         return failed(QStringLiteral("The golfer's folder %1 could not be made.").arg(destDir));
-    const QString target = QDir::cleanPath(destDir + QLatin1Char('/') + QFileInfo(folder).fileName());
-    if (QFileInfo::exists(target))
-        return failed(QStringLiteral("The golfer's folder already holds a session called %1.").arg(QFileInfo(folder).fileName()));
+    // Its name kept; where the golfer's folder already holds it (a same-day no-golfer session numbered again once the
+    // first moved out: #205), the next free number for its own base there, as a new session there would be numbered.
+    const QString name = QFileInfo(folder).fileName();
+    QString target = QDir::cleanPath(destDir + QLatin1Char('/') + name);
+    if (QFileInfo::exists(target)) {
+        const QString base = SwingPaths::sessionFolderBaseOf(name);
+        if (base.isEmpty())
+            return failed(QStringLiteral("The golfer's folder already holds a session called %1.").arg(name));
+        int counter = SwingPaths::nextSessionCounter(destDir, base);
+        target = QDir::cleanPath(destDir + QLatin1Char('/') + SwingPaths::sessionFolderName(base, counter));
+        while (QFileInfo::exists(target))   // another writer took the name since the count
+            target = QDir::cleanPath(destDir + QLatin1Char('/') + SwingPaths::sessionFolderName(base, ++counter));
+    }
     if (!QDir().rename(folder, target)) {
         ppWarn() << "[SessionStore] could not move the session folder" << folder << "to" << target;
         return failed(QStringLiteral("The session %1 could not be moved.").arg(folder));

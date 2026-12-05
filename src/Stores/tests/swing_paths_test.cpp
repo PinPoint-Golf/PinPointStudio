@@ -254,6 +254,16 @@ static void testNames()
             SwingPaths::sessionFolderName(QStringLiteral("b"), 3), QStringLiteral("b_03"));
     checkEq(QStringLiteral("M8 …and more when it needs them"),
             SwingPaths::sessionFolderName(QStringLiteral("b"), 123), QStringLiteral("b_123"));
+    // M8b (#205): a session folder name's base, the inverse of the composition; none for a name with no counter.
+    checkEq(QStringLiteral("M8b the base of a composed name is the base it was composed from"),
+            SwingPaths::sessionFolderBaseOf(SwingPaths::sessionFolderName(QStringLiteral("2026-11-14_unassigned_Swing"), 7)),
+            QStringLiteral("2026-11-14_unassigned_Swing"));
+    checkEq(QStringLiteral("M8c …with a three-digit counter"),
+            SwingPaths::sessionFolderBaseOf(QStringLiteral("b_123")), QStringLiteral("b"));
+    check(QStringLiteral("M8d no base for a name ending in no counter (date-only's base, a hand-named folder)"),
+          SwingPaths::sessionFolderBaseOf(QStringLiteral("2026-11-14")).isEmpty()
+              && SwingPaths::sessionFolderBaseOf(QStringLiteral("my_session")).isEmpty()
+              && SwingPaths::sessionFolderBaseOf(QStringLiteral("_01")).isEmpty());
 
     checkEq(QStringLiteral("M9 swing 7's folder"), SwingPaths::swingFolderName(7), QStringLiteral("swing_0007"));
     checkEq(QStringLiteral("M10 swing 12345's folder"), SwingPaths::swingFolderName(12345), QStringLiteral("swing_12345"));

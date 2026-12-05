@@ -279,6 +279,10 @@ AthleteSessionSummary summaryFrom(const SessionIndexEntry &e, const JsonFileRead
                  << out.place.folder;
         return out;
     }
+    // Keyed by the folder's name NOW (FIELD-LIST F1), never the one stored at its writing: a session renamed since (a move
+    // into a golfer's folder that held its name: #205) would otherwise share its old name — another session's — and one
+    // record would write over the other in records().
+    r.workOns.sessionId = out.place.folder;
     out.read    = true;
     out.results = std::move(r);
     return out;
