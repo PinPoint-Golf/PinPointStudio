@@ -735,6 +735,10 @@ target_include_directories(ppcp_app_tu_syntax_probe PRIVATE
     ${PP_SRC}/Gui ${PP_SRC}/Gui/shot ${PP_SRC}/Gui/session ${PP_SRC}/Gui/athlete)
 target_link_libraries(ppcp_app_tu_syntax_probe PRIVATE
     Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Bluetooth Qt6::Qml ppcp)
+# The buffer layer's headers include libbuffer's (src/Buffer/types.h → libbuffer/types.h): the include folders come
+# from pinpoint_buffer, which carries both. Defined by the umbrella, or below for a standalone configure; this OBJECT
+# probe only compiles, so nothing is linked.
+target_link_libraries(ppcp_app_tu_syntax_probe PRIVATE pinpoint_buffer)
 if(PP_OPENSSL_FOUND)
     target_link_libraries(ppcp_app_tu_syntax_probe PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 endif()
