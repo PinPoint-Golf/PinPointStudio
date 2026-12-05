@@ -93,6 +93,14 @@
 //   C34 THE MOVE TO A GOLFER GOES THROUGH THE SESSION (SES-T15; the shot-ownership plan's phase 5): refused while a swing's
 //       review edit is still being saved on a worker, nothing moved; through once it has landed — and it rewrites no shot
 //       document: field by field only session.json's athleteId changes; every swing's document and media byte-identical
+//   C35 EVERY VIEW SHOWS AN EDIT (REQ-REL-4; DEC-70 as changed 26 Nov 2026; #206): two carousels over ONE Session (the
+//       live one and the review's): a rating, a note and a club edited through the first are on disk, and the second's
+//       row shows each and says so (dataChanged) without a reload. The club (EVT-21) is the control
+//   C36 A RE-ANALYSIS THE GOLFER ASKS FOR KEEPS THEIR INPUT (REQ-LIB-31; #356): through the app's path (C16), a shot
+//       carrying a rating, a note, both club corrections, its other review input, the markup truth of both views and the
+//       Athlete's reference swing is re-analysed; the analysis on disk is the new one, and every input is as it was, on
+//       disk and through its owner. The coach's drawn marks are never stored (the telestrator is in memory only), so
+//       none are checked
 //
 //   cmake --build build/tests --target shot_commands_test -j 6
 //   ctest --test-dir build/tests -R '^shot_commands_test$' --output-on-failure
@@ -246,6 +254,7 @@ struct Rig {
         QObject::connect(s, &Shot::labelCorrected,      s, rec("EVT-06"), Qt::DirectConnection);
         QObject::connect(s, &Shot::shotIntentChanged,   s, rec("EVT-07"), Qt::DirectConnection);
         QObject::connect(s, &Shot::captureCompleted,    s, rec("EVT-22"), Qt::DirectConnection);
+        QObject::connect(s, &Shot::reviewed,            s, rec("EVT-25"), Qt::DirectConnection);
     }
     void listen(Session *s)
     {
@@ -331,7 +340,8 @@ static void shotCommands()
     check(QStringLiteral("C1b …the rating alone: every other review key as it was (no club declared by a rating)"), now == rest);
     w = shot->note(QStringLiteral("felt thin"));
     check(QStringLiteral("C1c note: saved"), w.ok() && reviewOf(rig, ref).value(QStringLiteral("note")).toString() == QStringLiteral("felt thin"));
-    check(QStringLiteral("C1d a rating or a note emits nothing (DEC-70)"), rig.events.isEmpty());
+    check(QStringLiteral("C1d a rating and a note each emit EVT-25 once (GU-15, which changed DEC-70)"),
+          rig.events == QStringList{ ev("EVT-25", ref), ev("EVT-25", ref) });
 
     // C2
     rig.events.clear();
@@ -541,7 +551,8 @@ static void doorAndCarousel()
     check(QStringLiteral("C12b the rating saved by the Shot"), after.value(QStringLiteral("rating")).toInt() == 5);
     after.remove(QStringLiteral("rating"));
     check(QStringLiteral("C12c …the rating alone: every other review key as it was"), after == before);
-    check(QStringLiteral("C12d …and no event"), rig.events.isEmpty());
+    check(QStringLiteral("C12d …and EVT-25 once (GU-15)"), rig.events == QStringList{ ev("EVT-25", ref) });
+    rig.events.clear();
     model.setClub(id, QStringLiteral("9 IRON"));
     model.setLmClubOverride(id, QStringLiteral("PITCHING WEDGE"));
     model.setLmExcluded(id, true);
@@ -1190,6 +1201,142 @@ static void reanalysisThroughTheShot()
     quitting.reanalyse(QVariantList{ q2->folder() });
     waitFor([] { return false; }, 100);
     check(QStringLiteral("C16h4 after the stop, nothing more starts"), g_stubCalls.load() == 1 && !quitting.holds(q2->folder()));
+}
+
+// ── C36: a re-analysis the golfer asks for keeps what the golfer put on the shot (REQ-LIB-31; #356) ──────────────
+// The app's path, as C16: ReanalysisController → persistReanalysis → `app` → Shot::applyAnalysis → writeAnalysis →
+// SwingDocWriter::writeDocument; only the analysis half (reanalyzeShot) is the stub above. Every input is set to a value
+// the fixture does not hold (its rating is 4, its club the 7 iron, its note empty), so a reset or a re-seed would show.
+// The coach's drawn marks (the telestrator, Gui/cameras/AnnotationTool.qml) are held in memory only and never stored,
+// so nothing of them is checked here: C36j is the markup truth (FILE-SHOT-12), not the coach's marks.
+static void reanalysisKeepsTheGolfersInput()
+{
+    std::printf("\nC36: a re-analysis keeps every rating, note, club correction, markup truth and reference swing (REQ-LIB-31)\n");
+    Rig rig;
+    Session *s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+    Shot *shot = s ? shotWithDocument(s, rig) : nullptr;
+    check(QStringLiteral("C36a a session and a camera shot with its document"), shot != nullptr);
+    if (!shot) return;
+    const ShotRef ref    = shot->ref();
+    const QString folder = shot->folder();
+    const auto bytes = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+
+    // What the golfer and the coach put on the shot, each through its owner's command.
+    const QString note = QStringLiteral("thin, felt the trail hip stall");
+    const bool reading = shot->completeCapture(::reading("C36")).ok();   // a reading, so the board's club means something
+    const bool rated   = shot->rate(2).ok();
+    const bool noted   = shot->note(note).ok();
+    const bool club    = shot->setDeclaredClub(QStringLiteral("6 IRON")).ok();   // review.club
+    const bool board   = shot->correctClub(QStringLiteral("5 IRON")).ok();      // review.clubOverride
+    const bool exclude = shot->excludeReading(true).ok();
+    const bool intent  = shot->setShotIntent(QStringLiteral("fade")).ok();
+    LabelCorrectionNote why;
+    why.family = QStringLiteral("direction"); why.detected = QStringLiteral("push"); why.corrected = QStringLiteral("pull");
+    const bool label = shot->correctLabel({ LabelCorrection{ QStringLiteral("direction"), QStringLiteral("push"),
+                                                             QStringLiteral("pull") } }, why).ok();
+    const QJsonObject truthFo{ { QStringLiteral("meta"), QJsonObject{ { QStringLiteral("source"), QStringLiteral("hand") } } },
+                               { QStringLiteral("events"), QJsonArray{ QJsonObject{ { QStringLiteral("name"), QStringLiteral("impact") },
+                                                                                    { QStringLiteral("frame"), 121 } } } } };
+    QJsonObject truthDtl = truthFo;
+    truthDtl[QStringLiteral("events")] = QJsonArray{ QJsonObject{ { QStringLiteral("name"), QStringLiteral("top") },
+                                                                  { QStringLiteral("frame"), 88 } } };
+    const bool marked = shot->setMarkupTruth(TruthView::FaceOn, truthFo).ok()
+                        && shot->setMarkupTruth(TruthView::DownTheLine, truthDtl).ok();
+    AthleteRecord record = rig.athlete->record();
+    record.wristReference = ref;
+    const bool referenced = rig.athlete->editRecord(record).ok();
+    check(QStringLiteral("C36b every input saved through its owner (reading %1, rating %2, note %3, club %4, board's club %5, "
+                         "exclusion %6, intent %7, label %8, markup truth %9, reference swing %10)")
+              .arg(int(reading)).arg(int(rated)).arg(int(noted)).arg(int(club)).arg(int(board)).arg(int(exclude))
+              .arg(int(intent)).arg(int(label)).arg(int(marked)).arg(int(referenced)),
+          reading && rated && noted && club && board && exclude && intent && label && marked && referenced);
+
+    // What the shot holds before the re-analysis.
+    const QString truthFoPath  = folder + QLatin1Char('/') + SwingStoreRecordingRepository::truthFileName(TruthView::FaceOn);
+    const QString truthDtlPath = folder + QLatin1Char('/') + SwingStoreRecordingRepository::truthFileName(TruthView::DownTheLine);
+    const QString athleteFile  = AthleteFiles::athleteFile(rig.athlete->folder());
+    const QJsonObject reviewBefore   = reviewOf(rig, ref);
+    const QJsonObject analysisBefore = SwingStore::load(folder).value(QStringLiteral("analysis")).toObject();
+    const QByteArray  truthFoBefore  = bytes(truthFoPath), truthDtlBefore = bytes(truthDtlPath);
+    const QByteArray  athleteBefore  = bytes(athleteFile);
+    const QByteArray  tuningBefore   = bytes(rig.tuningLog());
+    const int scoreBefore = analysisBefore.value(QStringLiteral("score")).toObject().value(QStringLiteral("overall")).toInt();
+    check(QStringLiteral("C36c the review on disk before: rating 2, the note, the 6 iron, the board's 5 iron"),
+          reviewBefore.value(QStringLiteral("rating")).toInt() == 2
+              && reviewBefore.value(QStringLiteral("note")).toString() == note
+              && reviewBefore.value(QStringLiteral("club")).toString() == QStringLiteral("6 IRON")
+              && reviewBefore.value(QStringLiteral("clubOverride")).toString() == QStringLiteral("5 IRON"));
+    check(QStringLiteral("C36c …both views' markup truth, and the reference swing on athlete.json's record"),
+          !truthFoBefore.isEmpty() && !truthDtlBefore.isEmpty()
+              && QJsonDocument::fromJson(athleteBefore).object().value(QStringLiteral("record")).toObject()
+                         .value(QStringLiteral("wristReference")).toString() == ref.toString());
+
+    // The re-analysis the golfer asks for: the carousel's funnel, the Shot's write-back through `app`.
+    QObject::connect(shot, &Shot::reanalysed, shot,
+                     [&rig](const ShotRef &r) { rig.events << QStringLiteral("EVT-02 ") + r.toString(); },
+                     Qt::DirectConnection);
+    WriteBackCountingApp door([&rig] { return rig.athlete; });
+    ReanalysisController ctrl;
+    ctrl.setShotCommands(&door);
+    int ok = -1, failed = -1;
+    QObject::connect(&ctrl, &ReanalysisController::reanalyseFinished, &ctrl,
+                     [&ok, &failed](int a, int b, const QString &) { ok = a; failed = b; });
+    const int kScore = 37;
+    g_stubResult = analysis::ReanalyzeResult{};
+    g_stubResult.ok = true;
+    g_stubResult.analysis.score  = kScore;
+    g_stubResult.analysis.detail = std::make_shared<analysis::SwingAnalysis>();
+    g_stubResult.analysis.detail->timeBase      = analysis::TimeBase::Window;
+    g_stubResult.analysis.detail->score.overall = kScore;
+    g_stubWaitForStop = false;
+    g_stubCalls = 0;
+    rig.events.clear();
+    ctrl.reanalyse(QVariantList{ folder });
+    waitFor([&ok] { return ok >= 0; }, 5000);
+
+    // It ran, and it changed the analysis: a pass that wrote nothing could not pass the checks below by default.
+    const QJsonObject analysisAfter = SwingStore::load(folder).value(QStringLiteral("analysis")).toObject();
+    const int scoreAfter = analysisAfter.value(QStringLiteral("score")).toObject().value(QStringLiteral("overall")).toInt();
+    check(QStringLiteral("C36d the re-analysis ran and was written back by the Shot: one read, one write-back, EVT-02 once"),
+          ok == 1 && failed == 0 && g_stubCalls == 1 && g_stubReadShot == ref && door.writeBacks == 1
+              && rig.events == QStringList{ ev("EVT-02", ref) });
+    check(QStringLiteral("C36e …and the analysis on disk is the new one (score %1 → %2, want %3)").arg(scoreBefore).arg(scoreAfter).arg(kScore),
+          scoreBefore != kScore && scoreAfter == kScore && analysisAfter != analysisBefore);
+
+    // Each input, on disk and through its owner.
+    const QJsonObject reviewAfter = reviewOf(rig, ref);
+    const ShotSummary &sum = shot->summary();
+    check(QStringLiteral("C36f the rating kept: review.rating %1, the Shot's summary %2 (want 2)")
+              .arg(reviewAfter.value(QStringLiteral("rating")).toInt()).arg(sum.rating),
+          reviewAfter.value(QStringLiteral("rating")).toInt() == 2 && sum.ok && sum.rating == 2);
+    check(QStringLiteral("C36g the note kept: on disk and in the Shot's summary"),
+          reviewAfter.value(QStringLiteral("note")).toString() == note && sum.note == note);
+    const ShotReview held = rig.recordings->readReview(ref);
+    check(QStringLiteral("C36h the club corrections kept: the declared club (review.club %1, summary %2) and the board's "
+                         "(review.clubOverride %3, summary %4, the review read %5)")
+              .arg(reviewAfter.value(QStringLiteral("club")).toString(), sum.club,
+                   reviewAfter.value(QStringLiteral("clubOverride")).toString(), sum.lmClubOverride, held.lmClubOverride),
+          reviewAfter.value(QStringLiteral("club")).toString() == QStringLiteral("6 IRON") && sum.club == QStringLiteral("6 IRON")
+              && reviewAfter.value(QStringLiteral("clubOverride")).toString() == QStringLiteral("5 IRON")
+              && sum.lmClubOverride == QStringLiteral("5 IRON") && held.ok && held.lmClubOverride == QStringLiteral("5 IRON"));
+    check(QStringLiteral("C36i every other golfer input kept: the whole review block as it was (exclusion, intent, label "
+                         "corrections), and the tuning log's correction line untouched"),
+          reviewAfter == reviewBefore && held.lmExcluded && held.shotIntent == QStringLiteral("fade")
+              && held.labelCorrections.size() == 1 && !tuningBefore.isEmpty() && bytes(rig.tuningLog()) == tuningBefore);
+    check(QStringLiteral("C36j the hand marks kept: the markup truth (FILE-SHOT-12) of both views byte-identical, and read "
+                         "back through the Shot as set"),
+          bytes(truthFoPath) == truthFoBefore && bytes(truthDtlPath) == truthDtlBefore
+              && shot->markupTruth(TruthView::FaceOn) == truthFo && shot->markupTruth(TruthView::DownTheLine) == truthDtl);
+    Session *refSession = rig.athlete->session(ref.session());
+    Shot    *refShot    = refSession ? refSession->shot(ref) : nullptr;
+    check(QStringLiteral("C36k the reference swing kept: the Athlete's record names this shot, athlete.json byte-identical, "
+                         "and the reference still reaches this shot's folder"),
+          rig.athlete->record().wristReference == ref && bytes(athleteFile) == athleteBefore
+              && refShot == shot && refShot && QDir::cleanPath(refShot->folder()) == QDir::cleanPath(folder)
+              && QFileInfo::exists(folder));
 }
 
 // C17 (refactor step 5.1; J-67 1: a session belongs to its athlete whoever is current): a late reading — the launch
@@ -2518,6 +2665,82 @@ static void moveGoesThroughTheSession()
     check(QStringLiteral("C34f the golfer holds it, under the same id"), there && there->id() == id && !u->loadedSession(id));
 }
 
+// ── C35: every view of a shot shows its edit ──────────────────────────────────────────────────────────────────
+
+static void everyViewShowsAnEdit()
+{
+    std::printf("\nC35: two views of one Session — an edit through one is on disk, and the other shows it (#206)\n");
+    Rig rig;
+    Session *s = rig.athlete ? rig.athlete->startSession(kSwing, kPat) : nullptr;
+    Shot *shot = s ? shotWithDocument(s, rig) : nullptr;
+    check(QStringLiteral("C35a a session and a shot with its document"), shot != nullptr);
+    if (!shot) return;
+    pinpoint::SessionTestAccess::announce(*s, shot->ref());
+    const ShotRef ref = shot->ref();
+
+    // Two views of the same Session, each through its own port (the live carousel and the review's): after the Rig,
+    // so both let go of the Session before it goes.
+    ShotListModel a, b;
+    a.setSource(shotSourceOf(s));
+    b.setSource(shotSourceOf(s));
+    const int idA = a.idOfShotRef(ref), idB = b.idOfShotRef(ref);
+    const int rowB = b.rowCount() == 1 ? 0 : -1;
+    check(QStringLiteral("C35a both views list the shot"), idA > 0 && idB > 0 && rowB == 0 && a.rowCount() == 1);
+    if (rowB < 0) return;
+    const auto shownB = [&b, rowB](int role) { return b.data(b.index(rowB), role); };
+    QSignalSpy changedA(&a, &QAbstractItemModel::dataChanged);
+    QSignalSpy changedB(&b, &QAbstractItemModel::dataChanged);
+    QSignalSpy resetB(&b, &QAbstractItemModel::modelReset);
+    // B said its row changed, for this role (an empty role list is "every role").
+    const auto toldB = [&changedB, rowB](int role) {
+        for (const QList<QVariant> &args : changedB) {
+            const QModelIndex from = args.at(0).value<QModelIndex>(), to = args.at(1).value<QModelIndex>();
+            const QList<int> roles = args.at(2).value<QList<int>>();
+            if (from.row() <= rowB && rowB <= to.row() && (roles.isEmpty() || roles.contains(role)))
+                return true;
+        }
+        return false;
+    };
+
+    // The rating: the fixture's is 4, so 2 is an edit.
+    check(QStringLiteral("C35b the fixture's rating is not the edit's"), shownB(ShotListModel::RatingRole).toInt() != 2);
+    a.setRating(idA, 2);
+    check(QStringLiteral("C35b the rating through view A: on disk"),
+          reviewOf(rig, ref).value(QStringLiteral("rating")).toInt() == 2);
+    check(QStringLiteral("C35b …view A says its row changed"), changedA.count() == 1);
+    check(QStringLiteral("C35b …view B's row reads the new rating (%1)").arg(shownB(ShotListModel::RatingRole).toInt()),
+          shownB(ShotListModel::RatingRole).toInt() == 2);
+    check(QStringLiteral("C35b …and view B says its row changed (dataChanged %1)").arg(changedB.count()),
+          toldB(ShotListModel::RatingRole));
+    changedA.clear();
+    changedB.clear();
+
+    // The note.
+    const QString note = QStringLiteral("a second view should see this");
+    a.setNote(idA, note);
+    check(QStringLiteral("C35c the note through view A: on disk"),
+          reviewOf(rig, ref).value(QStringLiteral("note")).toString() == note);
+    check(QStringLiteral("C35c …view A says its row changed"), changedA.count() == 1);
+    check(QStringLiteral("C35c …view B's row reads the new note"), shownB(ShotListModel::NoteRole).toString() == note);
+    check(QStringLiteral("C35c …and view B says its row changed (dataChanged %1)").arg(changedB.count()),
+          toldB(ShotListModel::NoteRole));
+    changedA.clear();
+    changedB.clear();
+
+    // The club, the control: EVT-21 reaches view B today. The fixture's is the 7 iron, so the 6 iron is an edit.
+    const QString club = QStringLiteral("6 IRON");
+    check(QStringLiteral("C35d the fixture's club is not the edit's"),
+          shownB(ShotListModel::RecordedClubRole).toString() != club && ShotListModel::clubOptions().contains(club));
+    a.setClub(idA, club);
+    check(QStringLiteral("C35d the club through view A: on disk"),
+          reviewOf(rig, ref).value(QStringLiteral("club")).toString() == club);
+    check(QStringLiteral("C35d …view A says its row changed"), changedA.count() == 1);
+    check(QStringLiteral("C35d …view B's row reads the new club"), shownB(ShotListModel::ClubRole).toString() == club);
+    check(QStringLiteral("C35d …and view B says its row changed (dataChanged %1)").arg(changedB.count()),
+          toldB(ShotListModel::ClubRole));
+    check(QStringLiteral("C35e view B never reloaded"), resetB.isEmpty() && b.rowCount() == 1);
+}
+
 int main(int argc, char **argv)
 {
     // ppSettings() is IniFormat/UserScope: pointed at a scratch folder before the first QSettings (never the live INI).
@@ -2537,6 +2760,7 @@ int main(int argc, char **argv)
     carouselView();
     lateClipOnTheCard();
     reanalysisThroughTheShot();
+    reanalysisKeepsTheGolfersInput();
     lateWriteAfterASwitch();
     measurementsFollowTheShot();
     spellingsReachTheShot();
@@ -2555,6 +2779,7 @@ int main(int argc, char **argv)
     unreadableStubStaysArchived();
     lostStubComesBack();
     moveGoesThroughTheSession();
+    everyViewShowsAnEdit();
     std::printf("\n%s: %d of %d checks failed\n", g_fail ? "FAIL" : "PASS", g_fail, g_run);
     return g_fail ? 1 : 0;
 }

@@ -525,7 +525,7 @@ Where it stands: 7 requirements: 4 done; 1 partial; 1 planned; 1 proposed.
 
 The golfer or coach looks back at a shot: sees it from every camera, reads what the app measured and how far to trust it, and asks what happened on it and how it compares.
 
-Where it stands: 78 requirements: 35 done; 25 partial; 15 planned; 3 proposed.
+Where it stands: 78 requirements: 36 done; 24 partial; 15 planned; 3 proposed.
 
 ### UC-19 Replay a shot
 
@@ -657,7 +657,7 @@ Where it stands: 13 requirements: 6 done; 4 partial; 1 planned; 2 proposed.
 |---|---|---|
 | Golfer | The golfer's own feel about a shot kept with the shot. | The golfer reviews a shot. |
 
-Where it stands: 3 requirements: 1 done; 2 partial.
+Where it stands: 3 requirements: 2 done; 1 partial.
 
 **Main path**
 
@@ -932,7 +932,7 @@ Where it stands: 4 requirements: 1 done; 1 partial; 2 proposed. **Half or more o
 
 The golfer's and coach's history is never lost, misfiled or removed without their say: through crashes, upgrades and a shared folder, and back again from the trash or an archive.
 
-Where it stands: 29 requirements: 8 done; 13 partial; 4 planned; 3 proposed; 1 won't have.
+Where it stands: 29 requirements: 8 done; 14 partial; 3 planned; 3 proposed; 1 won't have.
 
 ### UC-36 Look after the golfers
 
@@ -1070,7 +1070,7 @@ Where it stands: 3 requirements: 3 partial.
 |---|---|---|
 | Golfer | A golfer's history improves with the app, and says which version made each result. | A new version improves an analysis, or the golfer asks for a re-analysis. |
 
-Where it stands: 7 requirements: 4 partial; 3 planned.
+Where it stands: 7 requirements: 5 partial; 2 planned.
 
 **Main path**
 

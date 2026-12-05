@@ -53,7 +53,8 @@
 // Shot never keeps the parsed swing document (28–33 MB); it reads through its repository when asked.
 //
 // ITS COMMANDS FOR ITS OWN FACTS (refactor step 3.4b-i; CLS-SHOT; DEC-94, DEC-103, DEC-187; P10):
-//   rate(stars), note(text)      the review's rating and note; no event (DEC-70: no derived fact reads them)
+//   rate(stars), note(text)      the review's rating and note; EVT-25 (GU-15): every view shows them, and no derived
+//                                fact reads them, so nothing is recomputed
 //   setDeclaredClub(club)        the review's declared club (the popover's pick)          EVT-21
 //   correctClub(club)            the launch monitor board's club for the shot ("" = none)  EVT-04
 //   excludeReading(excluded)     the board leaves the shot's reading out of its figures    EVT-05
@@ -318,6 +319,7 @@ signals:
     void shotIntentChanged(const pinpoint::ShotRef &shot);     // EVT-07 ShotIntentChanged
     void captureCompleted(const pinpoint::ShotRef &shot);      // EVT-22 ShotCaptureCompleted
     void reanalysed(const pinpoint::ShotRef &shot);            // EVT-02 ShotReanalysed
+    void reviewed(const pinpoint::ShotRef &shot);              // EVT-25 ShotReviewed: a rating or a note saved (GU-15)
 
 private:
     friend class Session;   // P10: made, held and removed by its Session only
@@ -333,7 +335,7 @@ private:
     std::optional<ShotRestoreMark>  m_archivedFacts;
 
     enum class Event { None, DeclaredClub, ClubCorrected, ReadingExcluded, LabelCorrected, ShotIntent,
-                       CaptureCompleted, Reanalysed };
+                       CaptureCompleted, Reanalysed, Reviewed };
     // A save's result: logged when it failed, the event emitted once when it changed the fact.
     WriteResult finish(const WriteResult &result, Event event, const char *command);
     WriteResult saveReview(const ReviewEdit &edit, Event event, const char *command);

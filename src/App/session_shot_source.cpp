@@ -81,6 +81,7 @@ void SessionShotSource::hear(Shot *shot)
     QObject::connect(shot, &Shot::readingExcluded,     &m_context, plain);   // EVT-05
     QObject::connect(shot, &Shot::labelCorrected,      &m_context, plain);   // EVT-06
     QObject::connect(shot, &Shot::shotIntentChanged,   &m_context, plain);   // EVT-07
+    QObject::connect(shot, &Shot::reviewed,            &m_context, plain);   // EVT-25: a rating or a note (#206)
     QObject::connect(shot, &Shot::captureCompleted,    &m_context, rewritten);   // EVT-22
     QObject::connect(shot, &Shot::reanalysed,          &m_context, rewritten);   // EVT-02
     QObject::connect(shot, &QObject::destroyed, &m_context, [this, shot] { m_heard.remove(shot); });

@@ -1681,6 +1681,7 @@ pp_add_test(shot_commands_test
     COMPILE_OPTIONS -DPP_LIVE_SWINGS_DIR="${DIAG}/tests/data/live_swings")
 set_tests_properties(shot_commands_test PROPERTIES
     ENVIRONMENT "PINPOINT_CORE_PACK=${DIAGRES}/core.json;PINPOINT_CORE_NORMS=${DIAGRES}/norms.json;PINPOINT_CORE_FLIGHT_NORMS=${DIAGRES}/flight_norms.json;PINPOINT_CORE_CONTEXTS=${DIAGRES}/contexts.json;PINPOINT_CORE_SCREENS=${DIAGRES}/screens.json;PINPOINT_CORE_DRILLS=${DIAGRES}/drills.json;PINPOINT_CORE_GATE_WORDS=${DIAGRES}/gate_words.json;PINPOINT_CORE_REFERENCES=${DIAGRES}/references.json")
+pp_requirement(shot_commands_test REQ-REL-4 REQ-LIB-31)   # C35: every view shows a rating, note or club edit (#206); C36: a re-analysis keeps the golfer's input (#356)
 
 
 # THE WRITE KEYS' LOCK (the shot-ownership plan's phase 3b; src/DomainModel/write_keys.h): a write round its owner does

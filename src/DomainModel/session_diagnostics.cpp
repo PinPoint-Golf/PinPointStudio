@@ -441,7 +441,7 @@ void SessionDiagnostics::hearShot(Shot *shot)
     m_heard.insert(shot->swingNumber());
     // Its own commands re-ask it (§4.4 step 2): each saved change to what its findings or derived data read. A label
     // correction and an intent change read no finding, but their values are read with the readings (FiringReader), so
-    // they ask a fire too (NOTES-3.5-i.md J5). A rating or note asks nothing (DEC-70).
+    // they ask a fire too (NOTES-3.5-i.md J5). A rating or a note (EVT-25) asks nothing: neither is read by a finding.
     const ShotRef ref = shot->ref();
     const auto again = [this, ref](const ShotRef &) { fire(ref); };
     connect(shot, &Shot::declaredClubChanged, this, again, Qt::DirectConnection);   // EVT-21

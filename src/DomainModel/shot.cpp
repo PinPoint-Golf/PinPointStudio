@@ -134,6 +134,7 @@ void Shot::emitEvent(Event event)
     case Event::ShotIntent:       emit shotIntentChanged(m_ref);   return;   // EVT-07
     case Event::CaptureCompleted: emit captureCompleted(m_ref);    return;   // EVT-22
     case Event::Reanalysed:       emit reanalysed(m_ref);          return;   // EVT-02
+    case Event::Reviewed:         emit reviewed(m_ref);            return;   // EVT-25
     }
 }
 
@@ -211,14 +212,14 @@ WriteResult Shot::rate(int stars)
 {
     ReviewEdit e;
     e.rating = stars;
-    return saveReview(e, Event::None, "rate");          // no event (DEC-70)
+    return saveReview(e, Event::Reviewed, "rate");      // EVT-25: every view shows it (GU-15, which changed DEC-70)
 }
 
 WriteResult Shot::note(const QString &text)
 {
     ReviewEdit e;
     e.note = text;
-    return saveReview(e, Event::None, "note");          // no event (DEC-70)
+    return saveReview(e, Event::Reviewed, "note");      // EVT-25: every view shows it (GU-15, which changed DEC-70)
 }
 
 WriteResult Shot::setDeclaredClub(const QString &club)
